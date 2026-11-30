@@ -45,8 +45,8 @@ deployment, `merged` ends at the confirmed merge.
 A delivery request authorizes the in-scope development, validation, publication,
 feedback handling and Git operations needed for its endpoint. For `merged`
 that includes the merge and the repository's configured integration path.
-Preserve explicit limits,
-repository protections and existing authorization. An earlier endpoint does not
+Preserve the endpoint the [delivery settings](#delivery-settings) resolve,
+other explicit limits, repository protections and existing authorization. An earlier endpoint does not
 authorize later operations. Complete independent work before asking for a
 specific unresolved destination, provider, new infrastructure, spending or other
 [material](#decisions-that-belong-to-the-person)
@@ -68,8 +68,12 @@ this skill directory. It reads the frontmatter of `ORCHESTRATION.md` beside
 
 Settings apply in this order, highest first:
 
-1. A request in the prompt decides that one run in either direction, for example
-   a later or earlier endpoint, read-only or one step.
+1. The person's request for this work item decides it in either direction, for
+   example a later or earlier endpoint, read-only or one step. It holds for
+   that item only: a later request in the same session resolves this order
+   again, and an earlier item's endpoint does not carry over. A brief or
+   packet another agent wrote lowers the endpoint only where it quotes the
+   person's own words naming it.
 2. The project's `ORCHESTRATION.md`.
 3. A default the person states in their standing global agent instructions for
    repositories that set none. Apply it to each `defaulted` key, and only to
@@ -153,6 +157,11 @@ publication or merge commands such as `gh pr create` or `gh pr merge`; those
 bypass the skill's gates, native stack detection and readiness checks. Each
 packet names who repairs what the lane's change breaks outside its own scope:
 by default the lane itself, with the smallest edit called out in its result.
+Each packet states the endpoint this delivery resolved for the work item,
+neither lower nor higher, and its source: the person's quoted words for that
+item, or the setting it came from. A packet that hands over only some steps
+names them; its lane returns after them, and the coordinator carries the item
+on to its endpoint.
 Each packet records the capability tier its lane runs on. Read
 [capability tiers](../milestone-rush/references/orchestration.md#capability-tiers)
 when you write a packet, run one, or receive a lane's escalation. Include the

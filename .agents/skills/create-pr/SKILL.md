@@ -95,20 +95,19 @@ readiness. Recording a walkthrough does not replace behavior testing.
 3. If currently on the base branch, create a focused branch named from the issue
    or change.
 4. Establish the PR claim and publication requirements before publishing
-   anything. Read the explicit request, linked issue or confirmed mini-spec,
-   applicable project instructions, product docs, ADRs or durable decisions,
+   anything. Read the explicit request, linked issue,
+   applicable project instructions, product docs, ADRs,
    the nearest `DEFINITION_OF_READY.md`, and the completion evidence supplied by
    the implementation workflow. If no source states the claim, reconstruct the
    narrowest claim supported by the commits and diff and label it as inferred.
 5. Apply `/code-review fix-all` and `/test-against-spec fix` to the current
-   requirements and change. Reuse only results whose content, command,
+   requirements and change. Reuse only their results whose content, command,
    environment and coverage still match; run missing or stale review and
    real-interface checks. If the claim was inferred from the diff,
    establish explicit expected behavior before specification testing. Resolve a
    material ambiguity without inventing requirements from the implementation.
 6. Repair every verified in-scope requirement, fidelity, test and compatibility
-   gap, regardless of severity, through `/implement`'s development loop; use the
-   same documented checks directly if a companion skill is unavailable. After
+   gap, regardless of severity, through `/implement`'s development loop. After
    edits, obtain renewed review and specification results for the affected
    scope before publication or readiness. Targeted finding revalidation can
    reuse unchanged review coverage; fixing a finding does not itself renew the

@@ -85,9 +85,9 @@ The complete stack is `ready` only when all conditions are simultaneously true:
 
 - the final native snapshot has the same stack identity, base, order, and exact
   heads used by the final evidence pass;
-- every current member is reviewed and covered;
-- every required behavior has observed black-box evidence on the final
-  integrated top tree;
+- every current member is reviewed by a completed `/code-review` and covered;
+- every required behavior has a current passing `/test-against-spec` result
+  on the final integrated top tree;
 - the declared project gate passed for that same final content;
 - every check on every member's head is terminal and passed, counted as the
   [PR gate](pr-readiness.md#terminal-exact-head-gate) counts them;

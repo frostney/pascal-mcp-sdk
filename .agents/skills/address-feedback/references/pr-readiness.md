@@ -10,14 +10,13 @@ to verify, not gate state.
 Record the repository, PR number or URL, and final head object ID. A PR is
 `ready` only when all conditions are simultaneously observed for that head:
 
-- every required behavior has current observed functional evidence for the
-  final content;
+- every required behavior has a current passing `/test-against-spec` result
+  for the final content;
 - every requirement without executable behavior has current evidence from code
   review or the project gate;
 - the repository's declared gate passed for that same final content;
-- that final content has a completed code review, from `/code-review` or the
-  reviewer the repository or the person's instructions name, with every
-  finding fixed or dispositioned;
+- that final content has a completed `/code-review`, with every finding fixed
+  or dispositioned; another reviewer's review does not replace it;
 - every check and commit status on that head is terminal and passed, whether
   or not the repository requires it for merging; skipped and neutral count as
   passed, and of several runs from one source only the newest counts;
