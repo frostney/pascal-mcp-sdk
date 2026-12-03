@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { codeToHtml } from 'shiki';
 import { LogoMark } from '@/components/logo';
 import { TerminalCast } from '@/components/terminal-cast';
+import { castSize, docsCast } from '@/lib/remark-casts.mjs';
 import { basePath, gitConfig, siteUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
@@ -149,6 +150,7 @@ export default async function HomePage() {
         />
         <TerminalCast
           src={`${basePath}/docs-casts/hero.cast`}
+          {...castSize(docsCast('hero.cast'))}
           label="A real session: build the demo server, call a tool"
         />
         <p className="mt-3 text-sm text-fd-muted-foreground text-center">

@@ -17,7 +17,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { visit } from 'unist-util-visit';
-import { isLocalCast } from '../lib/remark-casts.mjs';
+import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
 
 // Mirrors basePath, siteUrl and docsContentRoute in lib/shared.ts.
@@ -70,16 +70,27 @@ function title(markdown) {
   return h1 ? flatten(h1) : undefined;
 }
 // The recordings the terminal players in some HTML play, in order, as
-// absolute URLs: each player's caption links the file it plays
-// (components/terminal-cast.tsx).
+// absolute URLs, each with the terminal size its box is reserved at:
+// each player's caption links the file it plays, and its screen carries
+// the size (components/terminal-cast.tsx).
 // A player that does not link the player's licence reads as
-// '(no licence link)'.
+// '(no licence link)', one without a reserved size as
+// '<url> (no reserved size)'.
 function recordings(html) {
   return [...html.matchAll(/<figure class="terminal-cast"[\s\S]*?<\/figure>/g)].map((m) => {
     const hrefs = [...m[0].matchAll(/<a\s[^>]*href="([^"]+)"/g)].map((a) => decode(a[1]));
     if (!hrefs.includes(`${basePath}/licenses/terminal-player.txt`)) return '(no licence link)';
-    return hrefs[0] ? new URL(hrefs[0], `${siteOrigin}/`).href : '(no link)';
+    if (!hrefs[0]) return '(no link)';
+    const size = m[0].match(/<div class="terminal-cast-screen" style="--cast-cols:(\d+);--cast-rows:(\d+)"/);
+    return `${new URL(hrefs[0], `${siteOrigin}/`).href} ${size ? `${size[1]}x${size[2]}` : '(no reserved size)'}`;
   });
+}
+// A recording under docs/casts/: its absolute URL, and the player
+// recordings() should list for it.
+function recording(castFile) {
+  const url = `${siteUrl}/docs-casts/${rel(path.join(docsSource, 'casts'), castFile)}`;
+  const { cols, rows } = castSize(castFile);
+  return { url, player: `${url} ${cols}x${rows}` };
 }
 const sameSet = (where, actual, expected) => {
   const missing = [...expected].filter((url) => !actual.has(url));
@@ -175,10 +186,10 @@ if (!notices.includes('Apache License') || !/MIT License[\s\S]*Ryan Carniato/.te
 
 // The home page plays the hero recording.
 const home = path.join(out, 'index.html');
-const heroUrl = `${siteUrl}/docs-casts/hero.cast`;
+const hero = recording(path.join(docsSource, 'casts', 'hero.cast')).player;
 const homePlayers = fs.existsSync(home) ? recordings(read(home)) : [];
-if (homePlayers.join(' ') !== heroUrl) {
-  fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${heroUrl}`);
+if (homePlayers.join(', ') !== hero) {
+  fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${hero}`);
 }
 
 // The llms.txt section a page is listed under: the title in the
@@ -219,12 +230,14 @@ for (const page of pages) {
   // recording is checked with every other href in step 1.
   let fences = 0;
   page.castUrls = [];
+  const castPlayers = [];
   visit(parse(read(page.source)), ['code', 'paragraph'], (node) => {
     if (node.type === 'code' && node.lang === 'mermaid') fences += 1;
     const [only] = node.type === 'paragraph' && node.children.length === 1 ? node.children : [];
     if (only?.type === 'link' && isLocalCast(only.url)) {
-      const recording = rel(path.join(docsSource, 'casts'), path.resolve(path.dirname(page.source), only.url));
-      page.castUrls.push(`${siteUrl}/docs-casts/${recording}`);
+      const { url, player } = recording(path.resolve(path.dirname(page.source), only.url));
+      page.castUrls.push(url);
+      castPlayers.push(player);
     }
   });
   const light = (article.match(/\sid="mermaid-light-\d+"/g) ?? []).length;
@@ -236,8 +249,8 @@ for (const page of pages) {
   const sized = (article.match(/<svg\s[^>]*id="mermaid-(?:light|dark)-\d+"[^>]*--mermaid-width:[0-9.]+px/g) ?? []).length;
   if (sized !== 2 * fences) fail(`${where}: ${2 * fences - sized} diagram(s) without --mermaid-width (lib/rehype-mermaid-dual.mjs)`);
   const players = recordings(article);
-  if (players.join(' ') !== page.castUrls.join(' ')) {
-    fail(`${where}: its source plays ${page.castUrls.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
+  if (players.join(', ') !== castPlayers.join(', ')) {
+    fail(`${where}: its source plays ${castPlayers.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
   }
 
   // 3. Every heading has an id, and the table of contents lists every
