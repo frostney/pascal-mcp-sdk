@@ -16,8 +16,9 @@ import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { chromium } from 'playwright';
 import { visit } from 'unist-util-visit';
-import { isLocalCast } from '../lib/remark-casts.mjs';
+import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
 
 // Mirrors basePath, siteUrl and docsContentRoute in lib/shared.ts.
@@ -70,16 +71,38 @@ function title(markdown) {
   return h1 ? flatten(h1) : undefined;
 }
 // The recordings the terminal players in some HTML play, in order, as
-// absolute URLs: each player's caption links the file it plays
-// (components/terminal-cast.tsx).
+// absolute URLs, each with the terminal size its box is reserved at:
+// each player's caption links the file it plays, and its screen carries
+// the size as --cast-cols and --cast-rows (components/terminal-cast.tsx).
 // A player that does not link the player's licence reads as
-// '(no licence link)'.
+// '(no licence link)', one without a reserved size as
+// '<url> (no reserved size)'.
 function recordings(html) {
   return [...html.matchAll(/<figure class="terminal-cast"[\s\S]*?<\/figure>/g)].map((m) => {
     const hrefs = [...m[0].matchAll(/<a\s[^>]*href="([^"]+)"/g)].map((a) => decode(a[1]));
     if (!hrefs.includes(`${basePath}/licenses/terminal-player.txt`)) return '(no licence link)';
-    return hrefs[0] ? new URL(hrefs[0], `${siteOrigin}/`).href : '(no link)';
+    if (!hrefs[0]) return '(no link)';
+    const screen = m[0].match(/<div\s[^>]*class="terminal-cast-screen"[^>]*>/)?.[0] ?? '';
+    const style = Object.fromEntries(
+      decode(screen.match(/\sstyle="([^"]*)"/)?.[1] ?? '')
+        .split(';')
+        .map((declaration) => declaration.split(':').map((part) => part.trim())),
+    );
+    const [cols, rows] = [style['--cast-cols'], style['--cast-rows']];
+    const size = /^\d+$/.test(cols ?? '') && /^\d+$/.test(rows ?? '') ? `${cols}x${rows}` : '(no reserved size)';
+    return `${new URL(hrefs[0], `${siteOrigin}/`).href} ${size}`;
   });
+}
+// A recording under docs/casts/: its absolute URL, and the player
+// recordings() should list for it, sized from the header of the copy in
+// the export, which is the file the player fetches.
+function recording(castFile) {
+  const fromCasts = rel(path.join(docsSource, 'casts'), castFile);
+  const url = `${siteUrl}/docs-casts/${fromCasts}`;
+  const exported = path.join(out, 'docs-casts', fromCasts);
+  if (!fs.existsSync(exported)) return { url, player: `${url} (not in the export)` };
+  const { cols, rows } = castSize(exported);
+  return { url, player: `${url} ${cols}x${rows}` };
 }
 const sameSet = (where, actual, expected) => {
   const missing = [...expected].filter((url) => !actual.has(url));
@@ -175,11 +198,14 @@ if (!notices.includes('Apache License') || !/MIT License[\s\S]*Ryan Carniato/.te
 
 // The home page plays the hero recording.
 const home = path.join(out, 'index.html');
-const heroUrl = `${siteUrl}/docs-casts/hero.cast`;
+const hero = recording(path.join(docsSource, 'casts', 'hero.cast')).player;
 const homePlayers = fs.existsSync(home) ? recordings(read(home)) : [];
-if (homePlayers.join(' ') !== heroUrl) {
-  fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${heroUrl}`);
+if (homePlayers.join(', ') !== hero) {
+  fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${hero}`);
 }
+// The pages with a terminal player, whose reserved boxes step 11
+// measures.
+const playerPages = homePlayers.length > 0 ? [{ url: `${siteUrl}/`, where: 'index.html' }] : [];
 
 // The llms.txt section a page is listed under: the title in the
 // meta.json of its top-level docs/ folder, or of docs/ itself.
@@ -219,12 +245,14 @@ for (const page of pages) {
   // recording is checked with every other href in step 1.
   let fences = 0;
   page.castUrls = [];
+  const castPlayers = [];
   visit(parse(read(page.source)), ['code', 'paragraph'], (node) => {
     if (node.type === 'code' && node.lang === 'mermaid') fences += 1;
     const [only] = node.type === 'paragraph' && node.children.length === 1 ? node.children : [];
     if (only?.type === 'link' && isLocalCast(only.url)) {
-      const recording = rel(path.join(docsSource, 'casts'), path.resolve(path.dirname(page.source), only.url));
-      page.castUrls.push(`${siteUrl}/docs-casts/${recording}`);
+      const { url, player } = recording(path.resolve(path.dirname(page.source), only.url));
+      page.castUrls.push(url);
+      castPlayers.push(player);
     }
   });
   const light = (article.match(/\sid="mermaid-light-\d+"/g) ?? []).length;
@@ -236,9 +264,10 @@ for (const page of pages) {
   const sized = (article.match(/<svg\s[^>]*id="mermaid-(?:light|dark)-\d+"[^>]*--mermaid-width:[0-9.]+px/g) ?? []).length;
   if (sized !== 2 * fences) fail(`${where}: ${2 * fences - sized} diagram(s) without --mermaid-width (lib/rehype-mermaid-dual.mjs)`);
   const players = recordings(article);
-  if (players.join(' ') !== page.castUrls.join(' ')) {
-    fail(`${where}: its source plays ${page.castUrls.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
+  if (players.join(', ') !== castPlayers.join(', ')) {
+    fail(`${where}: its source plays ${castPlayers.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
   }
+  if (players.length > 0) playerPages.push({ url: page.url, where });
 
   // 3. Every heading has an id, and the table of contents lists every
   // h2 and h3 and links only to the article's headings.
@@ -439,6 +468,54 @@ else {
   }
 }
 
+// 11. Each terminal player's box is reserved before the player loads
+// (issue #143). Chromium renders each page with a player from the
+// export with JavaScript off, so the player never mounts, at a phone's
+// and a laptop's window width. Each .terminal-cast-screen must already
+// be as tall as asciinema-player 3 draws its terminal at that width
+// (app/global.css): (rows + 7/6) / (cols + 2.5) x 20/9 of the width,
+// plus the 32 px control bar. Anything in the stylesheets that drops,
+// overrides or invalidates that height fails here.
+if (playerPages.length > 0) {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [390, 1280]) {
+      const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width, height: 800 } });
+      // Serve the export as GitHub Pages would, and nothing else.
+      await context.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        const file = url.origin === siteOrigin ? served(url.pathname) : undefined;
+        await (file ? route.fulfill({ path: file }) : route.abort());
+      });
+      const page = await context.newPage();
+      for (const { url, where } of playerPages) {
+        await page.goto(url, { waitUntil: 'load' });
+        const boxes = await page.$$eval('.terminal-cast-screen', (screens) =>
+          screens.map((screen) => {
+            const style = getComputedStyle(screen);
+            const { width: boxWidth, height } = screen.getBoundingClientRect();
+            const [cols, rows] = ['--cast-cols', '--cast-rows'].map((name) => Number(style.getPropertyValue(name)));
+            return { boxWidth, height, cols, rows };
+          }),
+        );
+        if (boxes.length === 0) fail(`${where}: no .terminal-cast-screen at a ${width} px window`);
+        for (const { boxWidth, height, cols, rows } of boxes) {
+          const expected = ((boxWidth * (rows + 7 / 6)) / (cols + 2.5)) * (20 / 9) + 32;
+          if (!(Math.abs(height - expected) <= 1)) {
+            fail(
+              `${where}: at a ${width} px window its terminal player's box is ${height.toFixed(1)} px tall ` +
+                `before the player loads, ${expected.toFixed(1)} px expected (app/global.css)`,
+            );
+          }
+        }
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 if (failures.length > 0) {
   console.error(`check-export: ${failures.length} problem(s) in ${out}`);
   for (const failure of failures) console.error(`  - ${failure}`);
@@ -447,5 +524,6 @@ if (failures.length > 0) {
 console.log(
   `check-export: ${htmlFiles.length} pages, ${pages.length} of them docs pages, and ` +
     `${markdownFiles.length} Markdown files OK (links, anchors, tables, heading ids, ` +
-    'tables of contents, diagrams, recordings, page actions, JSON-LD, llms files, sitemap, search)',
+    'tables of contents, diagrams, recordings and their reserved boxes, page actions, JSON-LD, ' +
+    'llms files, sitemap, search)',
 );

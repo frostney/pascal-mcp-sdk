@@ -308,7 +308,12 @@ record: landing page + docs site in one deployment, `basePath`
 - **Terminal recordings**: `.cast` files under `docs/casts/` play
   through a self-hosted asciinema-player wrapper (no CDN); the
   recordings are real captures of the built binaries — see
-  `tools/casts/`.
+  `tools/casts/`. The player loads after the page renders, so its box
+  is reserved from the start: `remark-casts` reads the recording's
+  terminal size from its header line and passes it to the player,
+  whose CSS sizes the box from it, and a recording without one fails
+  the build. The post-build check measures each box in headless
+  Chromium with JavaScript off, before any player could load.
 - A `prebuild`/`predev` script syncs `docs/images/` into `public/`;
   the app also emits the SEO/AEO surfaces (sitemap, robots, per-page
   OG images, `llms.txt` / `llms-full.txt`, JSON-LD).
@@ -317,7 +322,7 @@ record: landing page + docs site in one deployment, `basePath`
   render, every heading has an id and its table of contents lists the
   h2 and h3 headings, every in-site link, anchor and search result is
   served, its Mermaid fences rendered to SVG and its casts have their
-  player and recording, and its page actions, JSON-LD, sitemap entry,
+  player, recording and reserved size, and its page actions, JSON-LD, sitemap entry,
   `llms.txt` entry and Markdown copy name its own URL, with only
   absolute URLs in `llms.txt`, `llms-full.txt` and the copies. No ADR
   reaches the export.
