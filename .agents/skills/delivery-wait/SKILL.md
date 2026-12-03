@@ -119,7 +119,11 @@ python3 scripts/delivery_wait.py wait checks-terminal --repo <owner/repo> \
 
 `wait <kind> --repo <owner/repo> --deadline <ISO 8601> [--interval <seconds>]
 [--state <path>] [--json]` runs a wait; `inspect <kind>` takes the
-same identity flags without `--deadline`, `--interval`, or `--state`. Each kind
+same identity flags without `--deadline`, `--interval`, or `--state`. Every
+`<sha>` is a commit's full SHA: GitHub lists runs only by it, and a short SHA
+matches no run without an error, so the helper refuses one, in every kind and
+before asking GitHub, and names the full SHA's source (`git rev-parse`). An
+uppercase full SHA names the same commit and is read in lowercase. Each kind
 requires its own identity flags, which `--help` also lists:
 
 - `checks-terminal`: `--head <sha>`, and `--all-workflows`, one
@@ -127,7 +131,7 @@ requires its own identity flags, which `--help` also lists:
   exits with an operational error instead of waiting. With `--pr <number>` it
   waits on that pull request's head. Without `--pr` it waits on the commit
   itself, such as a merge commit on the default branch after a merge:
-  `--head` is then the full commit SHA, which `pr-merged` reports as
+  `--head` is then the commit SHA, which `pr-merged` reports as
   `mergeCommit`, and `--check` reads that commit's own checks and statuses.
   A commit has no head to move, so the head-lag rules below do not apply.
   - `--all-workflows` needs no check names. It finds every GitHub Actions
@@ -186,6 +190,65 @@ requires its own identity flags, which `--help` also lists:
     record and wait on it with `workflow-terminal`, or name the commit status
     it posts on your commit with `--check`. A `pull_request_target` run is
     recorded on the pull request's head and counts.
+  - Some workflows cancel their own run by design and are started again,
+    such as a build that cancels itself while an image it needs waits for a
+    runner and is rerun once the image is pushed. A repository declares them
+    by name in the frontmatter of the `ORCHESTRATION.md` at its root on the
+    default branch, as `restarted-after-cancel: ["Data Plane Shadow Build"]`,
+    a block list of `- name` lines, or one name. The wait reads that file
+    only once a census holds a cancelled run, and a file it cannot read
+    declares nothing. A cancelled run of a declared workflow with no job that
+    failed another way is decided by its restart: a newer run of the same
+    workflow on the head, of any event, that started after the cancel
+    (`restartedAs`); on the default branch's tip, where GitHub records them,
+    a newer `workflow_run` or `repository_dispatch` run of that workflow
+    that started after the cancel, by its own result; or, with neither yet,
+    its next attempt, while it is marked `restartsAfterCancel` and keeps the
+    wait waiting. A run that started with the cancelled one, such as its
+    push run, a scheduled run or one whose jobs all skipped is no restart,
+    and a restart that cancels again keeps the wait waiting. An unbound
+    restart's own checks never reach the census, so a named check of the run
+    it restarts passes once that restart has passed. A declared run whose jobs show `cancelled`
+    before the run completes waits for its conclusion. Its cancelled named
+    checks wait with it. If no restart comes, the wait runs to its deadline;
+    the observation's runs mark the one it waited for, and `inspect` names it.
+  - GitHub sends a pull request's `pull_request` event, which its workflows
+    start from, only once it has computed the pull request's mergeability.
+    For a pull request it never computes, as seen on a stack layer that
+    `gh stack link` opened, no run appears at all, not even a queued one.
+    With `--all-workflows --pr`, while the head has no workflow run the
+    observation's `noRuns` records the mergeability GitHub reports and, in
+    `wait`, since when, kept in the checkpoint. After ten minutes with no run,
+    when mergeability is `UNKNOWN`, the wait reports `stalled`, with
+    `noRuns.dispatch`: the head's `branch`, the active workflows that run on
+    `pull_request` and take `workflow_dispatch` (`candidates`), the
+    `pull_request` workflows that do not (`notDispatchable`), the workflow
+    files it could not read (`unread`), and `fork`, true when the head's
+    branch is in a fork, which gets no candidates. Only the event names at the
+    first level of a workflow's top-level `on:` count, not its inputs or
+    filters; workflows without `pull_request` there,
+    `pull_request_target` ones included, are left out, and branch, path and
+    type filters are not evaluated. A wait resumed after a `stalled` result
+    reports it again only after two more minutes with no run from the resume,
+    so dispatched runs have time to appear. A
+    run on the head ends the silence. Ten minutes with no run while GitHub has
+    computed mergeability goes on waiting: the repository may run nothing for
+    the pull request.
+  - GitHub's run listing filtered by a commit can leave out its runs for an
+    hour after they finished, while the commit's check suites name them, as
+    seen on 2 Dec 2026. GitHub Actions gives every workflow run a check suite
+    of its own on its commit, so each census checks the listing against the
+    commit's GitHub Actions check suites and reads a run the listing leaves
+    out by its id. The observation's `listingLag` then names the suites the
+    listing left out (`suites`), the runs read by id (`readById`) and the
+    suites whose run GitHub does not name yet (`unread`), and a `satisfied`
+    reason says how many runs were read by id. While a suite is `unread` the
+    census waits, naming it: its run may still be going, so a cancelled
+    duplicate is not yet `recoverable`, and the head is not silent. A suite
+    listing that is incomplete, overlaps or changes its count while it is
+    read is read again, never taken as the whole. While GraphQL is
+    rate limited, REST names the suites but not their runs, so each one the
+    listing leaves out is `unread` until GraphQL answers again.
   - `--all-workflows` does not cover commit statuses or check runs from other
     apps, such as CodeRabbit or Vercel. Add a `--check` for each one the caller
     needs; the wait then also requires those contexts to succeed.
@@ -242,9 +305,22 @@ If `gh run rerun` reports that the run is already running, the rerun was
 accepted; wait again. The wait sees only the head's own runs, so a group that
 spans other branches can still lose a run elsewhere to the rerun. A rerun
 retries the same commit; it is never a reason to bypass a required check or
-merge protection. `invalidated` means the
+merge protection. `stalled`, from
+`checks-terminal --all-workflows --pr`, means GitHub has started no workflow
+run for the head in ten minutes and has not computed the pull request's
+mergeability, so it has not sent the event the workflows start from. Start
+the candidates that give the pull request its checks with
+`gh workflow run FILE --repo REPO --ref BRANCH`, then wait again on the same
+head: the dispatched runs are on the head and count in its census. Read what a
+workflow's `workflow_dispatch` does first; a dispatch can do more than its
+pull request run, such as deploying, and jobs that run only for `pull_request`
+events skip, which the census counts as passing. A dispatched run whose jobs
+all skipped is no evidence. A workflow without `workflow_dispatch`
+cannot start that way; if it is required, if a needed one is in `unread`, or
+if there is no candidate, as for a fork's branch, report the stall. `invalidated` means the
 expected head, ref, or saved identity no longer matches, `timed-out` means the
-deadline passed, and `cancelled` means the wait was interrupted. These exit 0;
+deadline passed, its reason giving what the wait still waited for and, when its
+last read failed or GitHub's budget held the next one, why it read no more, and `cancelled` means the wait was interrupted. These exit 0;
 `operational-error` exits 2. `inspect` can also report `waiting`.
 
 GitHub moves a pull request's head to a pushed commit some seconds after
@@ -281,6 +357,7 @@ fact, or when GitHub exposes the fact only through REST.
 Every agent and person signed in to one GitHub account shares its hourly REST
 budget of 5,000 requests, and the publication guard and reviews need some of
 it. A workflow census reads the head's runs and each run's jobs through REST,
+and the commit's check suites through GraphQL,
 so the helper keeps that use low:
 
 - Each REST read repeats the ETag of its last answer. GitHub answers an

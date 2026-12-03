@@ -92,8 +92,8 @@ the flagged line. Optional improvements do not expand the work item. Review judg
 remains independent.
 
 Preserve unrelated work. Never amend, use raw rebase or force-push, or change
-review policy. Reuse passing local checks and behavior evidence for matching
-content, command, environment, and requirements. This caller owns the final
+review policy. Reuse passing local checks for matching content, command,
+environment, and requirements. This caller owns the final
 aggregate gate; rerun only missing or invalidated checks after changes,
 failures, or unresolved concerns. Required checks and reviews must belong to
 the exact current head; a successful automation check is not proof that its

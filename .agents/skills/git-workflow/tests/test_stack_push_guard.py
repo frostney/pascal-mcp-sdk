@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 import urllib.parse
@@ -931,13 +933,24 @@ class StandaloneTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.repo / ".git/kgr-push-guards").exists())
 
-    def run_with_native_cli(self, version_output, arguments=("submit", "--auto", "--remote", "origin"), version_exit=0):
+    def native_cli(self, version_output="gh stack version 0.3.0\n", version_exit=0, silent=False):
         # Native argv routing is tested here with a tiny gh stand-in; live tests
         # separately exercise the installed official extension against GitHub.
+        # SILENT models gh-stack v0.3.0: git's output is captured and shown only
+        # inside gh's error after a failed push.
+        push = f"git push origin {shlex.quote(self.ref + ':' + self.ref)}"
+        if silent:
+            errors = shlex.quote(str(self.root / "git-stderr"))
+            push = (f"{push} >/dev/null 2>{errors} && exit 0\n"
+                    f"printf 'failed to push: failed to run git: ' >&2; cat {errors} >&2; exit 1")
         gh = self.root / "gh"
         gh.write_text(f'#!/bin/sh\nif [ "$2" = "--version" ]; then printf %s {shlex.quote(version_output)}; exit {version_exit}; fi\n'
-                      f'exec git push origin {shlex.quote(self.ref + ":" + self.ref)}\n')
+                      f'{"" if silent else "exec "}{push}\n')
         gh.chmod(0o755)
+        return gh
+
+    def run_with_native_cli(self, version_output, arguments=("submit", "--auto", "--remote", "origin"), version_exit=0):
+        gh = self.native_cli(version_output, version_exit)
         return subprocess.run([sys.executable, str(self.helper), "run", "--admission", "-", "--", str(gh),
                                "stack", *arguments],
                               input=json.dumps(self.admission), capture_output=True, text=True)
@@ -962,6 +975,108 @@ class StandaloneTests(unittest.TestCase):
         receipt = json.loads(next((self.repo / ".git/kgr-push-guards").glob("*/run.json")).read_text())
         self.assertEqual(receipt["command"][2:], ["link", "1639", "1644", branch, "--remote", "origin"])
 
+    def install_gate(self, body):
+        hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+        hooks.mkdir(parents=True, exist_ok=True)
+        gate = hooks / "pre-push"
+        gate.write_text("#!/bin/sh\n" + body)
+        gate.chmod(0o755)
+
+    def silent_gh(self):
+        return [sys.executable, str(self.helper), "run", "--admission", "-", "--", str(self.native_cli(silent=True)),
+                "stack", "submit", "--auto", "--remote", "origin"]
+
+    def run_silently_with_a_gate(self, gate_exit):
+        self.install_gate(f"echo 'gate: lint passed'\necho 'gate: 3 tests failed' >&2\nexit {gate_exit}\n")
+        result = subprocess.run(self.silent_gh(), input=json.dumps(self.admission), capture_output=True, text=True)
+        log = next((self.repo / ".git/kgr-push-guards").glob("*/pre-push.log"))
+        return result, log
+
+    def test_run_shows_and_keeps_the_gate_output_that_gh_stack_discards(self):
+        result, log = self.run_silently_with_a_gate(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"kept in {log}", result.stderr)
+        for line in ["gate: lint passed", "gate: 3 tests failed", "Push guard: push admitted"]:
+            self.assertIn(line, result.stderr)
+            self.assertIn(line, log.read_text())
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", self.ref), f"{self.head}\t{self.ref}")
+
+    def test_run_shows_why_the_gate_rejected_the_push(self):
+        result, log = self.run_silently_with_a_gate(1)
+        self.assertNotEqual(result.returncode, 0)
+        for line in ["gate: lint passed", "gate: 3 tests failed",
+                     "Error: Push guard: original pre-push hook rejected publication"]:
+            self.assertIn(line, result.stderr)
+            self.assertIn(line, log.read_text())
+        # gh's error repeats git's stderr; under run the gate is shown once, streamed.
+        self.assertIn("failed to push: failed to run git:", result.stderr)
+        self.assertEqual(result.stderr.count("gate: 3 tests failed"), 1)
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", self.ref), "")
+
+    def test_a_plain_push_after_prepare_shows_the_gate_on_its_stderr(self):
+        self.install_gate("echo 'gate: lint passed'\necho 'gate: 3 tests failed' >&2\n")
+        result = self.push(self.prepare())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gate: lint passed", result.stderr)
+        self.assertIn("gate: 3 tests failed", result.stderr)
+
+    def test_a_process_the_gate_leaves_running_does_not_hold_the_push(self):
+        # The background sleep inherits the hook's output pipe.
+        self.install_gate("echo 'gate: started a watcher'\n(sleep 30) &\nexit 0\n")
+        started = time.monotonic()
+        result = subprocess.run(self.silent_gh(), input=json.dumps(self.admission), capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn("gate: started a watcher", result.stderr)
+
+    def test_the_hook_logs_a_refusal_raised_before_its_receipt(self):
+        # A frozen guard that no longer matches its digest is refused first.
+        self.install_gate("exit 0\n")
+        prepared = self.prepare()
+        frozen = Path(prepared["directory"]) / "guard.py"
+        frozen.write_text(frozen.read_text() + "\n# changed\n")
+        result = self.push(prepared)
+        self.assertNotEqual(result.returncode, 0)
+        log = (Path(prepared["directory"]) / "pre-push.log").read_text()
+        self.assertIn("Error: Push guard: frozen guard configuration or runtime changed", log)
+
+    def test_a_log_that_cannot_be_written_never_refuses_a_push(self):
+        self.install_gate("echo 'gate: lint passed'\n")
+        prepared = self.prepare()
+        (Path(prepared["directory"]) / "pre-push.log").mkdir()
+        result = self.push(prepared)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gate: lint passed", result.stderr)
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", self.ref), f"{self.head}\t{self.ref}")
+
+    def test_an_invalid_hook_invocation_is_logged_in_its_guard_directory(self):
+        prepared = self.prepare()
+        config = Path(prepared["directory"]) / "admission.json"
+        result = subprocess.run([sys.executable, str(Path(prepared["directory"]) / "guard.py"), "_hook", str(config)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Error: Push guard: invalid hook invocation",
+                      (Path(prepared["directory"]) / "pre-push.log").read_text())
+
+    def test_run_streams_the_gate_while_it_is_still_running(self):
+        marker = self.root / "seen"
+        # The gate goes on only once the test has seen its first line, so the
+        # line must arrive while the push is still running.
+        self.install_gate(f"echo 'gate: first'\nfor i in $(seq 600); do [ -e {shlex.quote(str(marker))} ] && break; sleep 0.1; done\n"
+                          f"[ -e {shlex.quote(str(marker))} ] || exit 7\necho 'gate: second'\n")
+        process = subprocess.Popen(self.silent_gh(), stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process.stdin.write(json.dumps(self.admission))
+        process.stdin.close()
+        lines = []
+        for line in process.stderr:
+            lines.append(line)
+            if "gate: first" in line:
+                marker.write_text("1")
+        process.stderr.close()
+        self.assertEqual(process.wait(timeout=120), 0, "".join(lines))
+        self.assertIn("gate: second", "".join(lines))
+
     def test_command_that_is_not_gh_stack_runs_nothing(self):
         for output, code in [("gh version 2.83.0 (2026-10-01)\n", 0), ("gh stack version \n", 0),
                              ("gh stack version 0.2.1\nanother line\n", 0), ("gh-stack 0.2.1\n", 0),
@@ -974,6 +1089,56 @@ class StandaloneTests(unittest.TestCase):
                 self.assertIn("command is not the gh-stack extension", result.stderr)
                 self.assertEqual(self.git("ls-remote", "--heads", "origin", self.ref), "")
                 self.assertFalse((self.repo / ".git/kgr-push-guards").exists())
+
+
+class HookOutputTests(unittest.TestCase):
+    def test_a_stalled_reader_of_stderr_neither_truncates_the_log_nor_refuses_the_push(self):
+        # A plain push whose stderr reader stops, such as `git push 2>&1 | less`
+        # on a gate that prints more than a pipe holds.
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "pre-push.log"
+            script = Path(directory) / "child.py"
+            script.write_text(
+                "import importlib.util, os, sys, time\n"
+                f"spec = importlib.util.spec_from_file_location('guard', {str(SKILL / 'scripts/stack_push_guard.py')!r})\n"
+                "guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)\n"
+                "os.environ.pop(guard.STREAMED, None)\n"
+                "started = time.monotonic()\n"
+                f"with open({str(log)!r}, 'ab') as log:\n"
+                "    code = guard.run_logged(['python3', '-c', \"import sys; sys.stdout.write('x' * 200000)\"], b'', dict(os.environ), log)\n"
+                "print(f'returned {code} {time.monotonic() - started:.1f}', flush=True)\n"
+            )
+            child = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                # Read nothing from stderr until the child has finished its hook.
+                lines = []
+                reader = threading.Thread(target=lambda: lines.append(child.stdout.readline()), daemon=True)
+                reader.start()
+                reader.join(60)
+                self.assertTrue(lines and lines[0], "the hook held on to a stalled stderr")
+                returned = lines[0].split()
+                time.sleep(1)
+                _, errors = child.communicate(timeout=60)
+                self.assertEqual(child.returncode, 0, errors[-500:])
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+            self.assertEqual(returned[:2], ["returned", "0"])
+            self.assertLess(float(returned[2]), 10)
+            self.assertEqual(log.read_bytes(), b"x" * 200000)
+
+    def test_a_log_whose_writes_fail_never_decides_the_hook(self):
+        class FailingLog:
+            def write(self, _):
+                raise OSError(28, "No space left on device")
+
+            def flush(self):
+                raise OSError(28, "No space left on device")
+
+        guard.note(FailingLog(), "Push guard: line\n")
+        self.assertEqual(guard.run_logged([sys.executable, "-c", "print('gate: ok')"], b"", dict(os.environ), FailingLog()), 0)
+        self.assertEqual(guard.run_logged([sys.executable, "-c", "raise SystemExit(3)"], b"", dict(os.environ), FailingLog()), 3)
 
 
 if __name__ == "__main__":
