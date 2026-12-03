@@ -16,6 +16,7 @@ import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import postcss from 'postcss';
 import { visit } from 'unist-util-visit';
 import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
@@ -103,19 +104,50 @@ function recording(castFile) {
   const { cols, rows } = castSize(exported);
   return { url, player: `${url} ${cols}x${rows}` };
 }
-// Whether the stylesheets some HTML links size a player's reserved box
-// from its --cast-cols and --cast-rows (app/global.css): the figure is
-// the size container and the screen's height is computed from both.
+// The export files of the stylesheets some HTML links for screens: each
+// <link rel="stylesheet"> with no media query, or "all" or "screen".
+function screenStylesheets(html) {
+  const files = [];
+  visit(fromHtml(html), 'element', (node) => {
+    if (node.tagName !== 'link' || !String(node.properties.rel ?? '').split(/[\s,]+/).includes('stylesheet')) return;
+    const media = String(node.properties.media ?? 'all').trim().toLowerCase();
+    const file = ['all', 'screen'].includes(media) ? served(String(node.properties.href ?? '')) : undefined;
+    if (file) files.push(file);
+  });
+  return files;
+}
+const parsedCss = new Map();
+// Whether the stylesheets some HTML links for screens size a player's
+// reserved box (app/global.css): .terminal-cast is the size container
+// (container-type: inline-size), and .terminal-cast-screen's height is
+// computed from both --cast-cols and --cast-rows. A rule counts only
+// outside conditional at-rules such as @media and @supports.
 function sizesPlayers(html) {
-  const css = [...html.matchAll(/<link\s[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
-    .map((m) => served(decode(m[1])))
-    .filter((file) => file !== undefined)
-    .map(read)
-    .join('\n');
-  return (
-    /\.terminal-cast\{[^}]*container-type:\s*inline-size/.test(css) &&
-    /\.terminal-cast-screen\{[^}]*height:\s*calc\([^;}]*var\(--cast-rows\)[^;}]*var\(--cast-cols\)/.test(css)
-  );
+  let container = false;
+  let height = false;
+  for (const file of screenStylesheets(html)) {
+    if (!parsedCss.has(file)) parsedCss.set(file, postcss.parse(read(file)));
+    parsedCss.get(file).walkDecls((decl) => {
+      const rule = decl.parent;
+      if (rule?.type !== 'rule') return;
+      for (let up = rule.parent; up && up.type !== 'root'; up = up.parent) {
+        if (up.type !== 'atrule' || up.name !== 'layer') return;
+      }
+      const value = decl.value.replace(/\s+/g, '');
+      if (rule.selectors.includes('.terminal-cast') && decl.prop === 'container-type' && value === 'inline-size') {
+        container = true;
+      }
+      if (
+        rule.selectors.includes('.terminal-cast-screen') &&
+        decl.prop === 'height' &&
+        value.includes('var(--cast-cols)') &&
+        value.includes('var(--cast-rows)')
+      ) {
+        height = true;
+      }
+    });
+  }
+  return container && height;
 }
 const sameSet = (where, actual, expected) => {
   const missing = [...expected].filter((url) => !actual.has(url));

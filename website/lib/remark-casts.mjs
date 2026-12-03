@@ -108,6 +108,9 @@ export function remarkCasts() {
 
       const label = labelText(link) || 'Terminal session';
       const src = `${basePath}/docs-casts/${fromCasts.split(path.sep).join('/')}`;
+      // The page now depends on the recording's header: a changed
+      // recording rebuilds it rather than reusing its cached output.
+      file.data._compiler?.addDependency(resolved);
       const { cols, rows } = castSize(resolved);
       parent.children[index] = {
         type: 'mdxJsxFlowElement',
