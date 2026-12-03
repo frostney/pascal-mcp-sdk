@@ -4,8 +4,9 @@ name: Update project Agent Skills
 # refresh, validation and publishing. It refreshes the skills that
 # skills-lock.json lists (.agents/skills; .claude/skills is a symlink
 # into that tree), regenerates the AGENTS.md skills block when an
-# installed skill declares one, and opens or updates one draft pull
-# request when something changed; it never merges. An upstream
+# installed skill declares one, and opens one draft pull request
+# when something changed, or adds a commit to the open one and returns it
+# to draft; it never merges. An upstream
 # deletion or rename stops the run for a person to migrate (see the
 # maintain-project-skills runbook in known-good-route).
 #
@@ -22,15 +23,17 @@ on:
 
 # The maximum the called workflow may use: it narrows its refresh job to
 # contents: read, and only its publish job reads the artifact and writes
-# the branch and the pull request.
+# the branch and the pull request. Its report job holds
+# issues: write for the blocked-refresh issue.
 permissions:
   actions: read
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
   update:
-    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@70d1b117e5fd56219ce148e3987fbec20c8acff3
+    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@8ee85dc5e42a2ce52c99c21a0aefd8748f98b0c1
     with:
       skills-root: "."
       skills-cli-version: "1.5.23"
