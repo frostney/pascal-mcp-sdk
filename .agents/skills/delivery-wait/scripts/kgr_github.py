@@ -48,6 +48,30 @@ SECONDARY_BACKOFF = 60
 # A retry for a follow-up read that is already due waits this long first.
 FOLLOW_UP_RETRY = 5
 NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+# A commit's full object ID: SHA-1, or SHA-256 in a repository that uses it.
+FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def commit_sha(value: str, flag: str = "--head") -> str:
+    """VALUE as GitHub names a commit: its full object ID, in lowercase.
+
+    GitHub lists workflow runs only by a commit's full SHA: a short one
+    matches no run and gets no error, so a wait would see a commit with
+    no CI. It also reports a pull request's, run's or tag's commit in full
+    and lowercase, which a short or uppercase SHA never equals. Git accepts
+    either case, so an uppercase full SHA is the same commit; anything
+    shorter is refused here, before GitHub is asked.
+    """
+    if not value.strip():
+        # An empty variable must not turn an optional check into no check.
+        raise WaitError(f"{flag} is empty: pass the commit SHA, or leave {flag} out where it is optional")
+    if not FULL_SHA.fullmatch(value.lower()):
+        raise WaitError(
+            f"{flag} {value!r} is not a full commit SHA: GitHub matches commits by their full 40-character "
+            f"SHA (64 in a SHA-256 repository), and a short one matches no workflow run; pass the full SHA, "
+            f"such as `git rev-parse {value}` prints"
+        )
+    return value.lower()
 
 
 def utc_now() -> str:
@@ -735,6 +759,18 @@ def wait_for_transition(
         for key, item in (keep or {}).items():
             if prior:
                 item.restore(prior.get(key))
+        # What the latest observation still waited for, kept in the checkpoint,
+        # so a deadline that ends the wait unmet can say it even when the
+        # last read failed or never happened in this run.
+        last_reason = prior.get("reason") if prior else None
+
+        def unmet(*notes: str) -> str:
+            """The deadline result's reason: what the wait still waited for, then why it read no more."""
+            parts = [deadline_result[1]]
+            if deadline_result[0] != "satisfied" and last_reason:
+                parts.append(last_reason)
+            return "; ".join(parts + list(notes))
+
         blocked = not_before() if not_before else None
         if blocked is not None:
             # A hold an earlier run learned comes before this run's first read.
@@ -745,14 +781,14 @@ def wait_for_transition(
             if stopped:
                 observation = prior.get("observation", {}) if prior else {}
                 result = result_envelope(kind, "cancelled", identity, observation, metrics, "interrupted")
-                save(state_path, {"schemaVersion": 1, "kind": kind, "identity": identity, "observation": observation, "digest": prior.get("digest") if prior else None, "updatedAt": utc_now(), "terminalResult": result})
+                save(state_path, {"schemaVersion": 1, "kind": kind, "identity": identity, "observation": observation, "digest": prior.get("digest") if prior else None, "reason": last_reason, "updatedAt": utc_now(), "terminalResult": result})
                 return result
             if held is not None and time.time() >= deadline:
                 observation = prior.get("observation", {}) if prior else {}
                 at = datetime.fromtimestamp(held, timezone.utc).isoformat().replace("+00:00", "Z")
                 result = result_envelope(
                     kind, deadline_result[0], identity, observation, metrics,
-                    f"{deadline_result[1]}; the GitHub REST budget held the next observation until {at}",
+                    unmet(f"the GitHub REST budget held the next observation until {at}"),
                 )
                 base = prior or {"schemaVersion": 1, "kind": kind, "identity": identity, "observation": {}, "digest": None}
                 save(state_path, {**base, "updatedAt": utc_now(), "terminalResult": result})
@@ -769,7 +805,7 @@ def wait_for_transition(
                         identity,
                         observation,
                         metrics,
-                        deadline_result[1],
+                        unmet(f"the last read failed: {error}"),
                     )
                     save(
                         state_path,
@@ -779,6 +815,7 @@ def wait_for_transition(
                             "identity": identity,
                             "observation": observation,
                             "digest": prior.get("digest") if prior else None,
+                            "reason": last_reason,
                             "updatedAt": utc_now(),
                             "connectivity": {
                                 "state": "unavailable",
@@ -799,6 +836,7 @@ def wait_for_transition(
                         "identity": identity,
                         "observation": prior.get("observation", {}) if prior else {},
                         "digest": prior.get("digest") if prior else None,
+                        "reason": last_reason,
                         "updatedAt": utc_now(),
                         "connectivity": {
                             "state": "retrying",
@@ -822,6 +860,7 @@ def wait_for_transition(
             terminal, reason = classify(observation)
             if terminal == "waiting":
                 delay = follow_up(observation, delay)
+                last_reason = reason
             key = transition_key(observation) if transition_key else observation
             # A key of None marks an observation with nothing to compare, such
             # as a pull request head GitHub has not moved to the pushed commit
@@ -834,6 +873,7 @@ def wait_for_transition(
                 "identity": identity,
                 "observation": observation,
                 "digest": digest,
+                "reason": reason,
                 "updatedAt": utc_now(),
                 "nextAttemptAt": datetime.fromtimestamp(
                     min(deadline, time.time() + delay), timezone.utc
@@ -865,7 +905,7 @@ def wait_for_transition(
                     identity,
                     observation,
                     metrics,
-                    deadline_result[1],
+                    unmet(),
                 )
                 checkpoint["terminalResult"] = result
                 save(state_path, checkpoint)

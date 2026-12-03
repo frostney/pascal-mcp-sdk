@@ -10,14 +10,13 @@ to verify, not gate state.
 Record the repository, PR number or URL, and final head object ID. A PR is
 `ready` only when all conditions are simultaneously observed for that head:
 
-- every required behavior has current observed functional evidence for the
-  final content;
+- every required behavior has a current passing `/test-against-spec` result
+  for the final content;
 - every requirement without executable behavior has current evidence from code
   review or the project gate;
 - the repository's declared gate passed for that same final content;
-- that final content has a completed code review, from `/code-review` or the
-  reviewer the repository or the person's instructions name, with every
-  finding fixed or dispositioned;
+- that final content has a completed `/code-review`, with every finding fixed
+  or dispositioned; another reviewer's review does not replace it;
 - every check and commit status on that head is terminal and passed, whether
   or not the repository requires it for merging; skipped and neutral count as
   passed, and of several runs from one source only the newest counts;
@@ -42,7 +41,7 @@ reports on the checks merging requires and ignores the rest. Only repository
 policy can declare a check advisory; without that, a check that failed, was
 cancelled, timed out or needs action keeps the PR from ready, and one still
 queued or running keeps it pending. Await the whole set through
-`delivery-wait`'s `checks-terminal`: `--all-workflows` where the repository
+`delivery-wait`'s `checks-terminal` with the PR's `--pr`: `--all-workflows` where the repository
 runs GitHub Actions on the head, and one `--check` for each commit status or
 other app's check on it. Where nothing runs in Actions, or policy declares an
 Actions workflow advisory, name every other check with `--check` instead,
@@ -50,9 +49,16 @@ because `--all-workflows` waits for a run to appear and counts every
 workflow. A `recoverable` result names a cancelled duplicate run that GitHub
 counts in place of an older run that passed: rerun it with the command the
 result gives and await `checks-terminal` again on the same head, one rerun
-at a time when it names several. The PR
-stays pending until that wait reports `satisfied`. The rerun needs no
-decision from the person, and the cancelled run never justifies bypassing a
+at a time when it names several. A `stalled` result means GitHub started no
+workflow for the head and never computed the PR's mergeability: dispatch on
+the head's branch the candidate workflows it names that give the PR its
+checks, after reading what each one's dispatch does and checking that its jobs
+run rather than skip outside `pull_request` events, and await
+`checks-terminal` again on the same head. Report the stall when there is no
+candidate, a required workflow cannot be dispatched, or a needed one's file
+could not be read (`unread`). The PR
+stays pending until that wait reports `satisfied`. A `recoverable` rerun needs
+no decision from the person, and the cancelled run never justifies bypassing a
 required check.
 
 Resolving without replying does not satisfy the gate. An automation's reply to

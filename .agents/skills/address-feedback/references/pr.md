@@ -70,9 +70,9 @@ it is no gate and its adapter posts no trigger.
    checks, applicable project instructions, active review automation,
    terminal states, unresolved-thread count, and unanswered inline-automation-
    thread count. Establish the complete PR specification from the user request,
-   linked issue or confirmed mini-spec, required behavior, PR body, product
-   docs, ADRs or durable decisions, and the nearest Definitions of Ready and
-   Done. Label any claim inferred from the current change rather than a source.
+   linked issue, required behavior, product docs, ADRs, and the nearest
+   Definitions of Ready and Done. Label any claim inferred from the current
+   change rather than a source.
 2. If an ordinary branch needs a baseline update under `git-workflow`'s
    [up-to-date rule](../../git-workflow/SKILL.md#update-commit-and-push),
    merge the remote base by following `/update-pr`'s no-rebase workflow, but
@@ -101,8 +101,8 @@ it is no gate and its adapter posts no trigger.
    finding only when both axes pass and, where such a policy exists, it
    selects the finding; otherwise classify it as invalid, obsolete, duplicate,
    out of scope, not selected by policy, or a material decision, with
-   evidence. A valid finding about a different defect, one this PR neither
-   caused nor addresses, is out of scope here and is still
+   evidence. A valid finding about a defect this PR did not cause and that
+   does not affect its requested result is out of scope here and is still
    [filed and fixed](../../deliver/SKILL.md#defects-the-work-did-not-cause)
    as its own work item; its reply names that issue, or the decision or
    missing authority that keeps it unfiled. Reply inline to every automation
@@ -117,14 +117,11 @@ it is no gate and its adapter posts no trigger.
    in-scope requirement gap except a finding step 4 classified as not
    selected by policy; that classification stands. Continue established repairs; stop dependent work
    only for a material decision or a blocker after safe alternatives are
-   exhausted. An unresolved required finding prevents readiness. If
-   `/code-review` is unavailable, perform the same bounded review and fix pass
-   directly.
-6. Run `/test-against-spec fix` when it is available, even when the project
-   gate passes. Otherwise perform the same black-box test directly against the
-   explicit PR specification. Do not use source, unit tests, mocks or
-   snapshots as proof of behavior, including those the gate runs. Prefer an exact-revision preview deployment when
-   available, then use the local environment. Record each requirement,
+   exhausted. An unresolved required finding prevents readiness.
+6. Run `/test-against-spec fix`, even when the project gate passes. Do not use
+   source, unit tests, mocks or snapshots as proof of behavior, including those
+   the gate runs. Prefer an exact-revision preview deployment when available,
+   then use the local environment. Record each requirement,
    environment, setup, action or command, input, expected result, observed
    result, and limitation. If neither environment nor a route in the project's
    docs and scripts can reproduce required behavior, report it as unverified.

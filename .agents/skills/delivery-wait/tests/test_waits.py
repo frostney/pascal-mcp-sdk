@@ -21,18 +21,39 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 DELIVERY = ROOT / "delivery-wait" / "scripts" / "delivery_wait.py"
+# A wait a test expects to end on its own, such as satisfied or invalidated,
+# gets a deadline it should never reach, and a helper process a limit it
+# should never reach: both only catch a hang, so a loaded machine, where a
+# helper that takes a fraction of a second can take several, passes them too.
+# Tests of the deadline itself pass a short one of their own.
+WAIT_GUARD = 60
+PROCESS_GUARD = 120
+# A test that needs the helper to act before a moment passes, such as reading
+# a lagging head before its grace ends or learning a hold before its deadline,
+# leaves it this long, which covers a helper's start on a loaded machine. What
+# happens at that moment is then driven by the fake GitHub, not by sleeping.
+STARTUP_ROOM = 5
 REVIEW = ROOT / "address-feedback" / "scripts" / "review_wait.py"
+sys.path.insert(0, str(DELIVERY.parent))
+from kgr_github import FOLLOW_UP_RETRY, HEAD_GRACE  # noqa: E402
 
 
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
+from datetime import datetime
+
+
+def sleep_until(moment):
+    """Answer only once MOMENT, an ISO time such as the end of a grace, has passed."""
+    time.sleep(max(0.0, datetime.fromisoformat(moment).timestamp() - time.time()))
 
 scenario = json.loads(pathlib.Path(os.environ["FAKE_GH_SCENARIO"]).read_text())
 counter_path = pathlib.Path(os.environ["FAKE_GH_COUNTER"])
 counter = int(counter_path.read_text()) if counter_path.exists() else 0
-counter_path.write_text(str(counter + 1))
 args = sys.argv[1:]
 stdin = sys.stdin.read() if "--input" in args else ""
+if "checkSuites(" not in stdin:
+    counter_path.write_text(str(counter + 1))
 # A REST GET asks for headers and may repeat an ETag, as GitHub's API answers them.
 include = "--include" in args
 sent_etag = None
@@ -42,8 +63,11 @@ if "--header" in args:
     del args[at:at + 2]
 args = [arg.removeprefix("https://api.github.com/") for arg in args if arg != "--include"]
 with open(os.environ["FAKE_GH_COUNTER"] + ".log", "a") as log:
-    log.write(json.dumps({"args": args, "etag": sent_etag}) + "\n")
-if counter < scenario.get("transientFailures", 0):
+    log.write(json.dumps({"args": args, "etag": sent_etag, "at": time.time()}) + "\n")
+if counter < scenario.get("transientFailures", 0) or counter >= scenario.get("failFrom", float("inf")):
+    if "transientUntil" in scenario:
+        # Fail only once that moment has come, as a slow failing read does.
+        sleep_until(scenario["transientUntil"])
     print("connection reset by peer", file=sys.stderr)
     sys.exit(1)
 
@@ -91,6 +115,12 @@ def with_connection_counts(value):
 if args[:2] == ["api", "graphql"]:
     request = json.loads(stdin)
     query = request.get("query", "")
+    if "mergeable headRefName" in query:
+        with open(os.environ["FAKE_GH_COUNTER"] + ".mergeability", "a") as asked:
+            asked.write("1\n")
+    if scenario.get("mergeabilityRateLimited") and "mergeable headRefName" in query:
+        print("GraphQL API rate limit exceeded", file=sys.stderr)
+        sys.exit(1)
     if scenario.get("graphqlRateLimited") and counter == 0:
         print("GraphQL API rate limit exceeded", file=sys.stderr)
         sys.exit(1)
@@ -123,6 +153,33 @@ if args[:2] == ["api", "graphql"]:
         for review in scenario["review"]["reviews"]["nodes"]:
             review.setdefault("comments", {"nodes":[], "pageInfo":{"hasNextPage":False}})
         output({"data":{"repository":{"pullRequest":with_connection_counts(scenario["review"])}}})
+    if "checkSuites(" in query and scenario.get("suitesRateLimited"):
+        print("GraphQL API rate limit exceeded", file=sys.stderr)
+        sys.exit(1)
+    if "checkSuites(" in query:
+        # A commit's GitHub Actions check suites: "suites" when the scenario
+        # gives them, else one for each listed run that names its suite, as
+        # GitHub keeps them. It is not counted as a request, so scenarios
+        # sequenced by request number see the same order as before.
+        suites = scenario.get("suites")
+        if suites is None:
+            census_path = pathlib.Path(os.environ["FAKE_GH_COUNTER"] + ".census")
+            index = max(0, int(census_path.read_text()) - 1) if census_path.exists() else 0
+            states = scenario.get("census") or [{"runPages": [scenario.get("restWorkflowRuns", {"total_count": 0, "workflow_runs": []})]}]
+            listed = [run for page in states[min(index, len(states) - 1)]["runPages"] for run in page["workflow_runs"]]
+            suites = [{"databaseId": run["check_suite_id"], "workflowRun": {"databaseId": run["id"]}}
+                      for run in listed if run.get("check_suite_id") is not None]
+        nodes = [{"repository": {"nameWithOwner": "owner/repo"}, **suite} for suite in suites]
+        page = {"totalCount":len(nodes),"pageInfo":{"hasNextPage":False,"endCursor":None},"nodes":nodes}
+        if "suitePages" in scenario:
+            # Pages as GitHub might send them, the cursor "pN" asking for page N.
+            index = int((request["variables"].get("after") or "p0")[1:])
+            given = scenario["suitePages"][index]
+            nodes = [{"repository": {"nameWithOwner": "owner/repo"}, **suite} for suite in given["nodes"]]
+            following = index + 1 < len(scenario["suitePages"])
+            page = {"totalCount": given["totalCount"], "nodes": nodes,
+                    "pageInfo": {"hasNextPage": following, "endCursor": f"p{index + 1}" if following else None}}
+        output({"data":{"repository":{"object":{"__typename":"Commit","oid":request["variables"]["oid"],"checkSuites":page}}}})
     if "releaseAssets" in query:
         output({"data":{"repository":scenario["tag"]}})
     if "object(oid:" in query and "commitPages" in scenario:
@@ -170,6 +227,8 @@ if "/compare/" in endpoint:
     # GitHub's comparison of the observed head with the expected one, keyed "observed...expected".
     import time
     time.sleep(scenario.get("compareSeconds", 0))
+    if "compareUntil" in scenario:
+        sleep_until(scenario["compareUntil"])
     unavailable = pathlib.Path(os.environ["FAKE_GH_COUNTER"] + ".compare-unavailable")
     if scenario.get("compareUnavailableOnce") and not unavailable.exists():
         unavailable.write_text("1")
@@ -193,6 +252,9 @@ if re.fullmatch(r"repos/[^/]+/[^/]+/commits/[^/?]+", endpoint):
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
         sys.exit(1)
     output(scenario["restCommit"])
+if "/check-suites?" in endpoint:
+    suites = scenario.get("restSuites", [])
+    output(pages=[{"total_count": len(suites), "check_suites": suites}])
 if "/check-runs" in endpoint:
     # GitHub numbers each check run and counts the list, as the census needs.
     page = scenario.get("restChecks", {"check_runs":[]})
@@ -206,6 +268,29 @@ if endpoint.endswith("/comments?per_page=100"):
     output(pages=[scenario.get("comments", [])])
 if endpoint.endswith("/replies"):
     output({"id":901,"body":"created"})
+if "/actions/workflows?" in endpoint:
+    workflows = scenario.get("workflows", [])
+    output(pages=[{"total_count": len(workflows), "workflows": workflows}])
+if "/contents/" in endpoint:
+    import base64
+    from urllib.parse import unquote
+    path = unquote(endpoint.split("/contents/", 1)[1].split("?", 1)[0])
+    flaky = pathlib.Path(os.environ["FAKE_GH_COUNTER"] + ".contents-flaky")
+    if scenario.get("contentsTransientOnce") and not flaky.exists():
+        flaky.write_text("1")
+        print("connection reset by peer", file=sys.stderr)
+        sys.exit(1)
+    if path in scenario.get("forbiddenFiles", []):
+        print("HTTP/2.0 403 Forbidden\r\n\r\n" + json.dumps({"message": "Resource not accessible"}))
+        print("gh: Resource not accessible (HTTP 403)", file=sys.stderr)
+        sys.exit(1)
+    if path in scenario.get("largeFiles", []):
+        output({"content": "", "encoding": "none", "size": 2000000})
+    if path not in scenario.get("workflowFiles", {}):
+        print("HTTP/2.0 404 Not Found\r\n\r\n" + json.dumps({"message": "Not Found"}))
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    output({"content": base64.b64encode(scenario["workflowFiles"][path].encode()).decode()})
 if "/actions/runs?" in endpoint:
     census_path = pathlib.Path(os.environ["FAKE_GH_COUNTER"] + ".census")
     index = int(census_path.read_text()) if census_path.exists() else 0
@@ -221,8 +306,12 @@ if "/actions/runs/" in endpoint and "/jobs" in endpoint:
     states = scenario["census"]
     run_id = endpoint.split("/actions/runs/", 1)[1].split("/", 1)[0]
     output(pages=states[min(index, len(states) - 1)]["jobPages"][run_id])
+if "/actions/runs/" in endpoint and endpoint.split("/actions/runs/", 1)[1] in scenario.get("runsById", {}):
+    # A run read by its id, as GitHub answers it whatever its listings show.
+    output(scenario["runsById"][endpoint.split("/actions/runs/", 1)[1]])
 if "/actions/runs/" in endpoint:
-    output(scenario["workflow"])
+    later = scenario.get("workflowLater")
+    output(later["workflow"] if later and counter >= later["after"] else scenario["workflow"])
 print("unexpected fake gh invocation: " + repr(args), file=sys.stderr)
 sys.exit(3)
 '''
@@ -283,7 +372,7 @@ def workflow_run(
     jobs: list[dict],
     status: str = "completed",
     conclusion: str | None = "success",
-    head: str = "head-1",
+    head: str = "b111111111111111111111111111111111111111",
     name: str = "PR",
     workflow_id: int | None = None,
     event: str = "pull_request",
@@ -385,7 +474,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.temp.cleanup()
 
     def deadline(self) -> str:
-        return (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat()
+        return (datetime.now(timezone.utc) + timedelta(seconds=WAIT_GUARD)).isoformat()
 
     def run_json(self, script: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         result = subprocess.run(
@@ -394,25 +483,25 @@ class WaitCommandsTest(unittest.TestCase):
             capture_output=True,
             cwd=self.directory,
             env=self.environment,
-            timeout=6,
+            timeout=PROCESS_GUARD,
         )
         self.assertTrue(result.stdout, result.stderr)
         return result, json.loads(result.stdout)
 
     def write_scenario(self, **values: object) -> None:
         defaults = {
-            "pull": pull("head-1", [check("CI", "COMPLETED", "SUCCESS")]),
-            "restPull": {"head":{"sha":"head-1"},"merged":False,"merged_at":None,"merge_commit_sha":None},
+            "pull": pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SUCCESS")]),
+            "restPull": {"head":{"sha":"b111111111111111111111111111111111111111"},"merged":False,"merged_at":None,"merge_commit_sha":None},
             "review": {
-                "headRefOid":"head-1",
+                "headRefOid":"b111111111111111111111111111111111111111",
                 "comments":{"nodes":[],"pageInfo":{"hasNextPage":False}},
                 "reviews":{"nodes":[],"pageInfo":{"hasNextPage":False}},
                 "reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":False}},
                 "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[check("Automated review","COMPLETED","SUCCESS")],"pageInfo":{"hasNextPage":False}}}}}]},
             },
             "tag":{"ref":None,"release":None},
-            "workflow":{"id":44,"head_sha":"head-1","status":"completed","conclusion":"success","html_url":"https://example.invalid/run"},
-            "thread":{"id":"thread-1","isResolved":False,"pullRequest":{"number":7,"headRefOid":"head-1","repository":{"nameWithOwner":"owner/repo"}}},
+            "workflow":{"id":44,"head_sha":"b111111111111111111111111111111111111111","status":"completed","conclusion":"success","html_url":"https://example.invalid/run"},
+            "thread":{"id":"thread-1","isResolved":False,"pullRequest":{"number":7,"headRefOid":"b111111111111111111111111111111111111111","repository":{"nameWithOwner":"owner/repo"}}},
         }
         defaults.update(values)
         self.scenario.write_text(json.dumps(defaults))
@@ -421,7 +510,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario()
         result, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(result.returncode, 0)
         self.assertEqual(output["state"], "satisfied")
@@ -431,27 +520,74 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario()
         result, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(result.returncode, 0)
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(output["metrics"]["observations"], 1)
 
+    def test_a_short_head_is_refused_by_every_kind_before_github_is_asked(self) -> None:
+        # GitHub lists runs only by a full SHA, so a short one would find a
+        # commit with no CI, and it never equals the head GitHub reports.
+        self.write_scenario()
+        short = "b111111"
+        kinds = {
+            "pull request checks": ("checks-terminal", "--pr", "7", "--check", "CI"),
+            "pull request census": ("checks-terminal", "--pr", "7", "--all-workflows"),
+            "commit census": ("checks-terminal", "--all-workflows"),
+            "merge": ("pr-merged", "--pr", "7"),
+            "workflow run": ("workflow-terminal", "--run-id", "44"),
+            "tag": ("tag-target", "--tag", "v1"),
+            "release": ("release-assets", "--tag", "v1", "--asset", "a.zip"),
+        }
+        for name, (kind, *extra) in kinds.items():
+            for command in ("inspect", "wait"):
+                state = self.directory / f"{kind}-{command}.json"
+                waiting = ("--deadline", self.deadline(), "--state", str(state)) if command == "wait" else ()
+                with self.subTest(kind=name, command=command):
+                    result, output = self.run_json(
+                        DELIVERY, command, kind, "--repo", "owner/repo", "--head", short, *extra, *waiting,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(output["state"], "operational-error")
+                    self.assertIn("'b111111' is not a full commit SHA", output["reason"])
+                    self.assertIn("git rev-parse b111111", output["reason"])
+                    self.assertEqual(output["metrics"]["apiRequests"], 0)
+                    self.assertEqual(output["identity"]["head"], short)
+                    self.assertFalse(state.exists())
+
+    def test_an_uppercase_full_head_names_the_same_commit_in_every_kind(self) -> None:
+        upper = "B111111111111111111111111111111111111111"
+        self.write_scenario(
+            pull=pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SUCCESS")], merged=True),
+            tag={"ref": {"target": {"oid": "b111111111111111111111111111111111111111"}}, "release": None},
+        )
+        for kind, *extra in (
+            ("checks-terminal", "--pr", "7", "--check", "CI"),
+            ("pr-merged", "--pr", "7"),
+            ("workflow-terminal", "--run-id", "44"),
+            ("tag-target", "--tag", "v1"),
+        ):
+            with self.subTest(kind=kind):
+                result, output = self.run_json(DELIVERY, "inspect", kind, "--repo", "owner/repo", "--head", upper, *extra)
+                self.assertEqual(output["state"], "satisfied", output["reason"])
+                self.assertEqual(output["identity"]["head"], upper.lower())
+
     def test_completed_check_with_stale_status_satisfies_inspect_and_wait(self) -> None:
         completed_at = "2026-08-12T08:01:00Z"
         self.write_scenario(
             pull=pull(
-                "head-1",
+                "b111111111111111111111111111111111111111",
                 [check("CI", "IN_PROGRESS", "SUCCESS", completed_at=completed_at)],
             )
         )
         _, inspected = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         _, waited = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(inspected["state"], "satisfied")
         self.assertEqual(waited["state"], "satisfied")
@@ -461,18 +597,18 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_success_without_completion_remains_waiting(self) -> None:
         self.write_scenario(
-            pull=pull("head-1", [check("CI", "IN_PROGRESS", "SUCCESS")])
+            pull=pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", "SUCCESS")])
         )
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(output["state"], "waiting")
 
     def test_a_running_context_keeps_its_check_name_waiting(self) -> None:
         self.write_scenario(
             pull=pull(
-                "head-1",
+                "b111111111111111111111111111111111111111",
                 [
                     check("CI", "COMPLETED", "SUCCESS", "2026-08-12T08:00:00Z"),
                     check("CI", "IN_PROGRESS", None, "2026-08-12T08:01:00Z"),
@@ -481,7 +617,7 @@ class WaitCommandsTest(unittest.TestCase):
         )
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(output["state"], "waiting")
 
@@ -489,7 +625,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario()
         result, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
             "--deadline", "2026-08-12T12:00:00", "--interval", "0.01",
         )
         self.assertEqual(result.returncode, 2)
@@ -497,20 +633,20 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertIn("timezone", output["reason"])
 
     def test_head_change_invalidates(self) -> None:
-        self.write_scenario(pull=pull("head-2", []), compare={"head-2...head-1": {"status": "behind"}})
+        self.write_scenario(pull=pull("c222222222222222222222222222222222222222", []), compare={"c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "behind"}})
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(output["state"], "invalidated")
-        self.assertEqual(output["observation"]["head"], "head-2")
+        self.assertEqual(output["observation"]["head"], "c222222222222222222222222222222222222222")
         self.assertIn("a later commit than the expected one", output["reason"])
         self.assertEqual(output["metrics"]["observations"], 1)
 
-    def lagging_head_wait(self, *selector: str, state: Path | None = None, seconds: float = 3) -> dict:
+    def lagging_head_wait(self, *selector: str, state: Path | None = None, seconds: float = WAIT_GUARD) -> dict:
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
         return self.run_json(
-            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             *(selector or ("--check", "CI")), "--deadline", deadline, "--interval", "0.05",
             *(("--state", str(state)) if state else ()),
         )[1]
@@ -520,35 +656,35 @@ class WaitCommandsTest(unittest.TestCase):
         for relation, status in (("ancestor", "ahead"), ("diverged", "diverged")):
             with self.subTest(relation=relation):
                 self.counter.unlink(missing_ok=True)
-                before = pull("head-0", [check("CI", "COMPLETED", "SUCCESS")])
+                before = pull("a000000000000000000000000000000000000000", [check("CI", "COMPLETED", "SUCCESS")])
                 self.write_scenario(
-                    pullsByRequest=[before] * 4 + [pull("head-1", [check("CI", "IN_PROGRESS", None)])] * 4
-                    + [pull("head-1", [check("CI", "COMPLETED", "SUCCESS")])],
-                    compare={"head-0...head-1": {"status": status}},
+                    pullsByRequest=[before] * 4 + [pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None)])] * 4
+                    + [pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SUCCESS")])],
+                    compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": status}},
                 )
                 output = self.lagging_head_wait(state=self.directory / f"{relation}.json")
                 self.assertEqual(output["state"], "satisfied", output["reason"])
-                self.assertEqual(output["observation"]["head"], "head-1")
+                self.assertEqual(output["observation"]["head"], "b111111111111111111111111111111111111111")
                 self.assertGreaterEqual(output["metrics"]["observations"], 4)
 
     def test_a_lagging_head_is_reported_as_waiting_with_its_relation(self) -> None:
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         _, inspected = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(inspected["state"], "waiting")
         self.assertIn("an ancestor of the expected commit", inspected["reason"])
         self.assertEqual(inspected["observation"]["headLag"]["relation"], "ancestor")
         # A commit GitHub does not know yet is given the same grace.
-        self.write_scenario(pull=pull("head-0", []))
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []))
         state = self.directory / "wait.json"
         output = self.lagging_head_wait(state=state, seconds=0.3)
         self.assertEqual(output["state"], "timed-out")
         self.assertEqual(output["observation"]["headLag"]["relation"], "missing")
 
     def test_a_resumed_wait_keeps_the_grace_its_first_lagging_observation_started(self) -> None:
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         state = self.directory / "wait.json"
         first = self.lagging_head_wait(state=state, seconds=0.3)
         self.assertEqual(first["state"], "timed-out")
@@ -563,7 +699,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.counter.with_name("counter.log").unlink()
         expired = self.lagging_head_wait(state=state)
         self.assertEqual(expired["state"], "invalidated")
-        self.assertIn("expected head head-1, observed head-0", expired["reason"])
+        self.assertIn("expected head b111111111111111111111111111111111111111, observed a000000000000000000000000000000000000000", expired["reason"])
         self.assertIn("check that the push reached", expired["reason"])
         self.assertEqual(expired["metrics"]["observations"], 1)
         # GitHub is not asked again once the grace has passed.
@@ -571,13 +707,13 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_head_that_moves_off_the_expected_one_invalidates_at_once(self) -> None:
         # Seen by this wait, then replaced: even an ancestor is not a lag.
-        self.write_scenario(pull=pull("head-1", [check("CI", "IN_PROGRESS", None)]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None)]))
         state = self.directory / "wait.json"
         self.assertEqual(self.lagging_head_wait(state=state, seconds=0.3)["state"], "timed-out")
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         output = self.lagging_head_wait(state=state)
         self.assertEqual(output["state"], "invalidated")
-        self.assertEqual(output["reason"], "expected head head-1, observed head-0, after this wait had seen the expected head")
+        self.assertEqual(output["reason"], "expected head b111111111111111111111111111111111111111, observed a000000000000000000000000000000000000000, after this wait had seen the expected head")
         # The checkpoint keeps that the expected head was seen, so a rerun gives no grace either.
         again = self.lagging_head_wait(state=state)
         self.assertEqual(again["state"], "invalidated")
@@ -588,8 +724,8 @@ class WaitCommandsTest(unittest.TestCase):
         # The census for head-1 is incomplete, then GitHub reports head-0.
         incomplete = {"runPages": [{"total_count": 2, "workflow_runs": []}], "jobPages": {}}
         self.write_scenario(
-            pullsByRequest=[pull("head-1", [])] * 2 + [pull("head-0", [])],
-            census=[incomplete], compare={"head-0...head-1": {"status": "ahead"}},
+            pullsByRequest=[pull("b111111111111111111111111111111111111111", [])] * 2 + [pull("a000000000000000000000000000000000000000", [])],
+            census=[incomplete], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}},
         )
         _, output = self.census_wait()
         self.assertEqual(output["state"], "invalidated")
@@ -597,11 +733,11 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_the_expected_head_stays_seen_when_every_census_after_it_failed(self) -> None:
         incomplete = {"runPages": [{"total_count": 2, "workflow_runs": []}], "jobPages": {}}
-        self.write_scenario(pull=pull("head-1", []), census=[incomplete])
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []), census=[incomplete])
         state = self.directory / "wait.json"
         self.assertEqual(self.lagging_head_wait("--all-workflows", state=state, seconds=0.3)["state"], "timed-out")
         self.assertEqual(json.loads(state.read_text()).get("expectedHead", {}).get("seen"), True)
-        self.write_scenario(pull=pull("head-0", []), census=[incomplete], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), census=[incomplete], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         output = self.lagging_head_wait("--all-workflows", state=state)
         self.assertEqual(output["state"], "invalidated")
         self.assertIn("after this wait had seen the expected head", output["reason"])
@@ -609,103 +745,104 @@ class WaitCommandsTest(unittest.TestCase):
     def test_the_checks_of_another_head_are_not_read(self) -> None:
         # Through the REST fallback, no check runs or statuses are read for a lagging head.
         self.write_scenario(
-            graphqlRateLimited=True, restPull={"head": {"sha": "head-0"}, "merged": False, "merged_at": None, "merge_commit_sha": None},
-            compare={"head-0...head-1": {"status": "ahead"}},
+            graphqlRateLimited=True, restPull={"head": {"sha": "a000000000000000000000000000000000000000"}, "merged": False, "merged_at": None, "merge_commit_sha": None},
+            compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}},
         )
         _, output = self.run_json(
-            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--check", "CI",
+            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(output["state"], "waiting", output["reason"])
         log = self.counter.with_name("counter.log").read_text()
         self.assertNotIn("/check-runs", log)
         self.assertNotIn("/statuses", log)
         # Nor are more than 100 contexts on a lagging head an error.
-        crowded = pull("head-0", [])
+        crowded = pull("a000000000000000000000000000000000000000", [])
         crowded["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] = {"hasNextPage": True}
-        self.write_scenario(pull=crowded, compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=crowded, compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         _, output = self.run_json(
-            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--check", "CI",
+            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
         )
         self.assertEqual(output["state"], "waiting", output["reason"])
 
     def test_a_retry_after_a_lagging_head_still_looks_again_when_its_grace_ends(self) -> None:
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
         state = self.directory / "wait.json"
-        self.lagging_head_wait(state=state, seconds=0.3)
-        checkpoint = json.loads(state.read_text())
-        almost = (datetime.now(timezone.utc) - timedelta(seconds=299)).isoformat().replace("+00:00", "Z")
-        soon = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
-        checkpoint.setdefault("expectedHead", {})["since"] = almost
-        checkpoint["observation"]["headLag"].update(since=almost, until=soon)
-        state.write_text(json.dumps(checkpoint))
-        self.counter.unlink()
+        grace_ends = self.grace_nearly_over(state, STARTUP_ROOM).timestamp()
+        # The first read fails a second before the grace ends, so a retry after
+        # FOLLOW_UP_RETRY would come well after it.
         self.write_scenario(
-            pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}}, transientFailures=1,
+            pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}}, transientFailures=1,
+            transientUntil=datetime.fromtimestamp(grace_ends - 1, timezone.utc).isoformat(),
         )
-        deadline = (datetime.now(timezone.utc) + timedelta(seconds=5.5)).isoformat()
-        started = time.monotonic()
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=WAIT_GUARD)).isoformat()
         _, output = self.run_json(
-            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--check", "CI", "--deadline", deadline, "--interval", "600", "--state", str(state),
         )
         self.assertEqual(output["state"], "invalidated", output["reason"])
         self.assertEqual(output["metrics"]["retries"], 1)
-        self.assertLess(time.monotonic() - started, 4)
+        # It looked again when the grace ended, not FOLLOW_UP_RETRY after the failure.
+        self.assertGreaterEqual(self.graphql_times()[-1], grace_ends - 1)
+        self.assertLess(self.graphql_times()[-1] - grace_ends, FOLLOW_UP_RETRY / 2)
 
-    def grace_nearly_over(self, state: Path, seconds_left: float) -> None:
-        """A checkpoint of a lagging wait whose grace ends SECONDS_LEFT from now."""
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+    def grace_nearly_over(self, state: Path, seconds_left: float) -> datetime:
+        """A checkpoint of a lagging wait whose grace ends SECONDS_LEFT from now, which it returns."""
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         self.lagging_head_wait(state=state, seconds=0.3)
         checkpoint = json.loads(state.read_text())
-        since = datetime.now(timezone.utc) - timedelta(seconds=300 - seconds_left)
+        since = datetime.now(timezone.utc) - timedelta(seconds=HEAD_GRACE - seconds_left)
         checkpoint["expectedHead"]["since"] = since.isoformat().replace("+00:00", "Z")
         checkpoint["observation"]["headLag"].update(
             since=checkpoint["expectedHead"]["since"],
-            until=(since + timedelta(seconds=300)).isoformat().replace("+00:00", "Z"),
+            until=(since + timedelta(seconds=HEAD_GRACE)).isoformat().replace("+00:00", "Z"),
         )
         state.write_text(json.dumps(checkpoint))
         self.counter.unlink()
+        return since + timedelta(seconds=HEAD_GRACE)
 
-    def slow_wait(self, state: Path, seconds: float) -> tuple[dict, float]:
-        deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
-        started = time.monotonic()
-        result = subprocess.run(
-            [sys.executable, str(DELIVERY), "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-             "--head", "head-1", "--check", "CI", "--deadline", deadline, "--interval", "600",
-             "--state", str(state), "--json"],
-            text=True, capture_output=True, cwd=self.directory, env=self.environment, timeout=seconds + 5,
-        )
-        return json.loads(result.stdout), time.monotonic() - started
+    def slow_wait(self, state: Path) -> dict:
+        """A wait on a lagging head that only the fake GitHub's moments can end before its deadline."""
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=WAIT_GUARD)).isoformat()
+        return self.run_json(
+            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", deadline, "--interval", "600",
+            "--state", str(state),
+        )[1]
 
     def test_a_head_read_before_the_grace_ended_is_read_again_before_it_expires_the_wait(self) -> None:
         # The comparison finishes after the grace ends; the head GitHub then reports decides.
         state = self.directory / "wait.json"
-        self.grace_nearly_over(state, 0.5)
-        arrived = pull("head-1", [check("CI", "COMPLETED", "SUCCESS")])
+        grace_ends = self.grace_nearly_over(state, STARTUP_ROOM)
+        arrived = pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SUCCESS")])
         self.write_scenario(
-            pullsByRequest=[pull("head-0", [])] * 2 + [arrived],
-            compare={"head-0...head-1": {"status": "ahead"}}, compareSeconds=1,
+            pullsByRequest=[pull("a000000000000000000000000000000000000000", [])] * 2 + [arrived],
+            compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}},
+            compareUntil=(grace_ends + timedelta(seconds=0.2)).isoformat(),
         )
-        output, elapsed = self.slow_wait(state, 6)
+        output = self.slow_wait(state)
         self.assertEqual(output["state"], "satisfied", output["reason"])
-        self.assertLess(elapsed, 4)
+        # It read the head again as soon as the comparison ended, not after a retry delay.
+        self.assertGreaterEqual(self.graphql_times()[-1], grace_ends.timestamp())
+        self.assertLess(self.graphql_times()[-1] - grace_ends.timestamp(), FOLLOW_UP_RETRY / 2)
 
     def test_a_comparison_that_fails_at_the_end_of_the_grace_is_retried_promptly(self) -> None:
         state = self.directory / "wait.json"
-        self.grace_nearly_over(state, 0.5)
-        arrived = pull("head-1", [check("CI", "COMPLETED", "SUCCESS")])
+        grace_ends = self.grace_nearly_over(state, STARTUP_ROOM)
+        arrived = pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SUCCESS")])
         self.write_scenario(
-            pullsByRequest=[pull("head-0", [])] * 2 + [arrived],
-            compare={"head-0...head-1": {"status": "ahead"}}, compareUnavailableOnce=True, compareSeconds=1,
+            pullsByRequest=[pull("a000000000000000000000000000000000000000", [])] * 2 + [arrived],
+            compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}}, compareUnavailableOnce=True,
+            compareUntil=(grace_ends + timedelta(seconds=0.2)).isoformat(),
         )
-        output, elapsed = self.slow_wait(state, 10)
+        output = self.slow_wait(state)
         self.assertEqual(output["state"], "satisfied", output["reason"])
         self.assertEqual(output["metrics"]["retries"], 1)
-        # FOLLOW_UP_RETRY seconds later, not at the deadline.
-        self.assertLess(elapsed, 8.5)
+        # FOLLOW_UP_RETRY seconds after the failed comparison, not at once and not at the deadline.
+        retried = self.graphql_times()[-1] - grace_ends.timestamp()
+        self.assertGreater(retried, FOLLOW_UP_RETRY - 1)
+        self.assertLess(retried, WAIT_GUARD / 2)
 
     def test_the_expected_head_stays_seen_after_an_operational_error(self) -> None:
-        crowded = pull("head-1", [])
+        crowded = pull("b111111111111111111111111111111111111111", [])
         crowded["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] = {"hasNextPage": True}
         # Pages past the helper's limit are an error, not a retry.
         endless = {("" if n == 0 else f"c{n}"): {"contexts": {"nodes": [], "totalCount": 0, "pageInfo": {"hasNextPage": True, "endCursor": f"c{n + 1}"}}}
@@ -713,13 +850,13 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(pull=crowded, commitPages=endless)
         state = self.directory / "wait.json"
         self.assertEqual(self.lagging_head_wait(state=state, seconds=0.3)["state"], "operational-error")
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         output = self.lagging_head_wait(state=state)
         self.assertEqual(output["state"], "invalidated")
         self.assertIn("after this wait had seen the expected head", output["reason"])
 
     def test_a_checkpoint_digest_of_no_head_is_no_baseline(self) -> None:
-        self.write_scenario(pull=pull("head-1", [check("CI", "IN_PROGRESS", None)]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None)]))
         state = self.directory / "wait.json"
         self.lagging_head_wait(state=state, seconds=0.3)
         checkpoint = json.loads(state.read_text())
@@ -731,52 +868,53 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_checkpoint_digest_of_another_head_is_no_baseline(self) -> None:
         # An earlier helper saved the stale head's digest when it invalidated the wait.
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         for selector in (("--check", "CI"), ("--all-workflows",)):
             with self.subTest(selector=selector):
                 state = self.directory / f"{selector[0]}.json"
-                self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+                self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
                 self.lagging_head_wait(*selector, state=state, seconds=0.3)
                 checkpoint = json.loads(state.read_text())
                 checkpoint["observation"].pop("headLag")
                 checkpoint["digest"] = "0" * 64
                 for lagging in (True, False):
                     state.write_text(json.dumps(checkpoint))
-                    arrived = [pull("head-1", [check("CI", "IN_PROGRESS", None)])]
+                    arrived = [pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None)])]
                     self.write_scenario(
-                        pullsByRequest=([pull("head-0", [])] * 2 if lagging else []) + arrived,
+                        pullsByRequest=([pull("a000000000000000000000000000000000000000", [])] * 2 if lagging else []) + arrived,
                         census=[census(workflow_run(101, matrix_jobs(1, "in_progress", None), status="in_progress", conclusion=None))],
-                        compare={"head-0...head-1": {"status": "ahead"}},
+                        compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}},
                     )
                     self.counter.unlink(missing_ok=True)
                     output = self.lagging_head_wait(*selector, state=state, seconds=0.5)
                     self.assertEqual(output["state"], "timed-out", output["reason"])
 
     def test_a_lagging_head_is_looked_at_again_when_its_grace_ends(self) -> None:
-        self.write_scenario(pull=pull("head-0", []), compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(pull=pull("a000000000000000000000000000000000000000", []), compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         state = self.directory / "wait.json"
         self.lagging_head_wait(state=state, seconds=0.3)
         checkpoint = json.loads(state.read_text())
-        almost = datetime.now(timezone.utc) - timedelta(seconds=299)
+        almost = datetime.now(timezone.utc) - timedelta(seconds=HEAD_GRACE - STARTUP_ROOM)
         checkpoint["expectedHead"]["since"] = almost.isoformat().replace("+00:00", "Z")
         state.write_text(json.dumps(checkpoint))
-        deadline = (datetime.now(timezone.utc) + timedelta(seconds=5.5)).isoformat()
-        started = time.monotonic()
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=WAIT_GUARD)).isoformat()
         _, output = self.run_json(
-            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--check", "CI", "--deadline", deadline, "--interval", "600", "--state", str(state),
         )
         self.assertEqual(output["state"], "invalidated", output["reason"])
         self.assertEqual(output["metrics"]["observations"], 2)
         # It looked again when the grace ended, not at the deadline or after the interval.
-        self.assertLess(time.monotonic() - started, 4)
+        grace_ends = almost.timestamp() + HEAD_GRACE
+        self.assertGreaterEqual(self.graphql_times()[-1], grace_ends)
+        self.assertLess(self.graphql_times()[-1] - grace_ends, FOLLOW_UP_RETRY / 2)
 
     def test_deadline_performs_a_final_authoritative_observation(self) -> None:
         self.write_scenario()
         past = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
             "--deadline", past, "--interval", "0.01",
         )
         self.assertEqual(output["state"], "satisfied")
@@ -790,7 +928,7 @@ class WaitCommandsTest(unittest.TestCase):
         )
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(output["metrics"]["rateLimitFallbacks"], 1)
@@ -807,7 +945,7 @@ class WaitCommandsTest(unittest.TestCase):
         )
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(output["metrics"]["observations"], 1)
@@ -815,16 +953,16 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertEqual(output["observation"]["checks"][0]["completedAt"], completed_at)
 
     def test_checkpoint_reconciliation_reports_missed_change(self) -> None:
-        self.write_scenario(pull=pull("head-1", []))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []))
         state = self.directory / "wait.json"
         state.write_text(json.dumps({
             "schemaVersion":1, "kind":"checks-terminal",
-            "identity":{"repo":"owner/repo","pr":7,"head":"head-1","runId":None,"tag":None,"checks":["CI"],"assets":[]},
-            "observation":{"head":"head-1","checks":[]}, "digest":"old", "updatedAt":"earlier",
+            "identity":{"repo":"owner/repo","pr":7,"head":"b111111111111111111111111111111111111111","runId":None,"tag":None,"checks":["CI"],"assets":[]},
+            "observation":{"head":"b111111111111111111111111111111111111111","checks":[]}, "digest":"old", "updatedAt":"earlier",
         }))
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01", "--state", str(state),
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01", "--state", str(state),
         )
         self.assertEqual(output["state"], "changed")
 
@@ -832,7 +970,7 @@ class WaitCommandsTest(unittest.TestCase):
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
         return self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", *(part for name in checks for part in ("--check", name)),
+            "--head", "b111111111111111111111111111111111111111", *(part for name in checks for part in ("--check", name)),
             "--deadline", deadline, "--interval", "0.05",
             *(("--state", str(state)) if state else ()),
         )[1]
@@ -841,19 +979,20 @@ class WaitCommandsTest(unittest.TestCase):
         pending = check("CI", "IN_PROGRESS", None)
         others = [check(f"other {conclusion}", "COMPLETED", conclusion) for conclusion in ("SKIPPED", "NEUTRAL", "FAILURE")]
         with self.subTest("one wait"):
-            self.write_scenario(pullsByRequest=[pull("head-1", [pending]), pull("head-1", [pending, *others])])
-            output = self.named_check_wait("CI", seconds=2)
+            self.write_scenario(pullsByRequest=[pull("b111111111111111111111111111111111111111", [pending]), pull("b111111111111111111111111111111111111111", [pending, *others])])
+            # Room to start and read twice; the wait still times out, as checks still run.
+            output = self.named_check_wait("CI", seconds=STARTUP_ROOM)
             self.assertEqual(output["state"], "timed-out")
             self.assertEqual(len(output["observation"]["checks"]), 4)
         with self.subTest("resumed checkpoint"):
             state = self.directory / "wait.json"
-            self.write_scenario(pull=pull("head-1", [pending]))
+            self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [pending]))
             self.assertEqual(self.named_check_wait("CI", state=state)["state"], "timed-out")
-            self.write_scenario(pull=pull("head-1", [pending, *others]))
+            self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [pending, *others]))
             self.assertEqual(self.named_check_wait("CI", state=state)["state"], "timed-out")
 
     def test_named_checks_are_judged_alone_and_pass_when_skipped_or_neutral(self) -> None:
-        self.write_scenario(pull=pull("head-1", [
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [
             check("CI", "COMPLETED", "SKIPPED"),
             check("Lint", "COMPLETED", "NEUTRAL"),
             check("optional", "COMPLETED", "FAILURE"),
@@ -865,10 +1004,10 @@ class WaitCommandsTest(unittest.TestCase):
     def test_named_check_failure_wakes_the_wait_while_another_named_check_runs(self) -> None:
         deploy = check("Deploy", "IN_PROGRESS", None)
         self.write_scenario(pullsByRequest=[
-            pull("head-1", [check("CI", "IN_PROGRESS", None), deploy]),
-            pull("head-1", [check("CI", "COMPLETED", "FAILURE"), deploy]),
+            pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None), deploy]),
+            pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "FAILURE"), deploy]),
         ])
-        output = self.named_check_wait("CI", "Deploy", seconds=3)
+        output = self.named_check_wait("CI", "Deploy", seconds=WAIT_GUARD)
         self.assertEqual(output["state"], "changed")
         self.assertIn("non-success terminal result: CI", output["reason"])
         self.assertEqual(output["metrics"]["observations"], 2)
@@ -876,22 +1015,22 @@ class WaitCommandsTest(unittest.TestCase):
     def test_named_check_that_ends_skipped_or_neutral_does_not_wake_the_wait(self) -> None:
         deploy = check("Deploy", "IN_PROGRESS", None)
         state = self.directory / "wait.json"
-        self.write_scenario(pull=pull("head-1", [check("CI", "IN_PROGRESS", None), check("Lint", "IN_PROGRESS", None), deploy]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "IN_PROGRESS", None), check("Lint", "IN_PROGRESS", None), deploy]))
         self.assertEqual(self.named_check_wait("CI", "Lint", "Deploy", state=state)["state"], "timed-out")
-        self.write_scenario(pull=pull("head-1", [check("CI", "COMPLETED", "SKIPPED"), check("Lint", "COMPLETED", "NEUTRAL"), deploy]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "SKIPPED"), check("Lint", "COMPLETED", "NEUTRAL"), deploy]))
         self.assertEqual(self.named_check_wait("CI", "Lint", "Deploy", state=state)["state"], "timed-out")
 
     def test_named_check_that_already_failed_ends_the_wait_while_others_run(self) -> None:
-        self.write_scenario(pull=pull("head-1", [
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [
             check("CI", "COMPLETED", "FAILURE"), check("Deploy", "IN_PROGRESS", None),
         ]))
         _, inspected = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--check", "CI", "--check", "Deploy",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--check", "Deploy",
         )
         self.assertEqual(inspected["state"], "changed")
         self.assertIn("CI", inspected["reason"])
-        output = self.named_check_wait("CI", "Deploy", seconds=3)
+        output = self.named_check_wait("CI", "Deploy", seconds=WAIT_GUARD)
         self.assertEqual(output["state"], "changed")
         self.assertEqual(output["metrics"]["observations"], 1)
 
@@ -906,7 +1045,7 @@ class WaitCommandsTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 shutil.rmtree(self.directory / ".agent", ignore_errors=True)
-                self.write_scenario(pull=pull("head-1", [
+                self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [
                     check("test", "COMPLETED" if conclusion else "IN_PROGRESS", conclusion, f"2026-08-12T08:00:0{index}Z",
                           app=app, event=event, suite_id=10 + index, workflow=workflow)
                     for index, (event, workflow, app, conclusion) in enumerate(runs)
@@ -924,14 +1063,14 @@ class WaitCommandsTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 shutil.rmtree(self.directory / ".agent", ignore_errors=True)
-                self.write_scenario(pull=pull("head-1", [
+                self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [
                     check("conventional-title", "COMPLETED", newer, newer_started, event="pull_request", suite_id=12),
                     check("conventional-title", "COMPLETED", older, "2026-09-08T07:43:25Z", event="pull_request", suite_id=11),
                 ]))
                 self.assertEqual(self.named_check_wait("conventional-title", seconds=3)["state"], expected)
 
     def test_jobs_with_one_name_in_one_suite_all_count(self) -> None:
-        self.write_scenario(pull=pull("head-1", [
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [
             check("test", "COMPLETED", "SUCCESS", "2026-08-12T08:00:05Z", event="pull_request", suite_id=11),
             check("test", "COMPLETED", "FAILURE", "2026-08-12T08:00:00Z", event="pull_request", suite_id=11),
         ]))
@@ -968,10 +1107,10 @@ class WaitCommandsTest(unittest.TestCase):
         # Both are conclusions in GitHub's GraphQL CheckConclusionState.
         for conclusion in ("STARTUP_FAILURE", "STALE"):
             with self.subTest(conclusion=conclusion):
-                self.write_scenario(pull=pull("head-1", [check("CI", "COMPLETED", conclusion)]))
+                self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", conclusion)]))
                 _, output = self.run_json(
                     DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-                    "--pr", "7", "--head", "head-1", "--check", "CI",
+                    "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--check", "CI",
                 )
                 self.assertEqual(output["state"], "changed")
 
@@ -1000,54 +1139,55 @@ class WaitCommandsTest(unittest.TestCase):
         # The earlier key listed every terminal check that did not succeed.
         pending = check("CI", "IN_PROGRESS", None)
         skipped = check("optional", "COMPLETED", "SKIPPED")
-        self.write_scenario(pull=pull("head-1", [pending, skipped]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [pending, skipped]))
         state = self.directory / "wait.json"
         self.assertEqual(self.named_check_wait("CI", state=state)["state"], "timed-out")
         checkpoint = json.loads(state.read_text())
-        earlier = {"head": "head-1", "nonSuccess": ["optional"], "terminal": False}
+        earlier = {"head": "b111111111111111111111111111111111111111", "nonSuccess": ["optional"], "terminal": False}
         checkpoint["digest"] = hashlib.sha256(
             json.dumps(earlier, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         state.write_text(json.dumps(checkpoint))
         self.assertEqual(self.named_check_wait("CI", state=state)["state"], "timed-out")
-        self.write_scenario(pull=pull("head-1", [check("CI", "COMPLETED", "FAILURE"), skipped]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [check("CI", "COMPLETED", "FAILURE"), skipped]))
         state.write_text(json.dumps(checkpoint))
         self.assertEqual(self.named_check_wait("CI", state=state)["state"], "changed")
         # A wait for other checks on the same state file leaves it untouched.
-        self.write_scenario(pull=pull("head-1", [pending, skipped]))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [pending, skipped]))
         state.write_text(json.dumps(checkpoint))
         self.assertEqual(self.named_check_wait("optional", state=state)["state"], "invalidated")
         self.assertEqual(json.loads(state.read_text())["digest"], checkpoint["digest"])
         self.assertEqual(self.named_check_wait("CI", state=state)["state"], "timed-out")
 
-    def merge_wait(self, command: str = "wait", seconds: float = 3) -> dict:
+    def merge_wait(self, command: str = "wait", seconds: float = WAIT_GUARD) -> dict:
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
         timing = ("--deadline", deadline, "--interval", "0.05") if command == "wait" else ()
         return self.run_json(
-            DELIVERY, command, "pr-merged", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", *timing,
+            DELIVERY, command, "pr-merged", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", *timing,
         )[1]
 
     def test_pr_merged_reports_a_merge(self) -> None:
-        self.write_scenario(pull=pull("head-1", [], merged=True))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [], merged=True))
         output = self.merge_wait()
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(output["observation"]["mergeCommit"], "merge-sha")
 
     def test_pr_merged_keeps_waiting_on_an_open_pull_request(self) -> None:
-        self.write_scenario(pull=pull("head-1", []))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []))
         output = self.merge_wait(seconds=0.3)
         self.assertEqual(output["state"], "timed-out")
-        self.assertEqual(output["reason"], "deadline reached")
+        # A wait that ends unmet says what it was still waiting for.
+        self.assertEqual(output["reason"], "deadline reached; pull request remains open")
 
     def test_pr_merged_ends_when_the_pull_request_closes_without_merging(self) -> None:
-        self.write_scenario(pull=pull("head-1", [], state="CLOSED"))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [], state="CLOSED"))
         for command in ("wait", "inspect"):
             with self.subTest(command=command):
                 output = self.merge_wait(command)
                 self.assertEqual(output["state"], "changed")
                 self.assertIn("closed without merging", output["reason"])
                 self.assertEqual(output["metrics"]["observations"], 1)
-        self.write_scenario(pull=pull("head-2", [], state="CLOSED"), compare={"head-2...head-1": {"status": "behind"}})
+        self.write_scenario(pull=pull("c222222222222222222222222222222222222222", [], state="CLOSED"), compare={"c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "behind"}})
         self.assertEqual(self.merge_wait()["state"], "invalidated")
 
     def test_pr_merged_rest_fallback_tells_closed_from_merged(self) -> None:
@@ -1059,7 +1199,7 @@ class WaitCommandsTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.counter.unlink(missing_ok=True)
                 shutil.rmtree(self.directory / ".agent", ignore_errors=True)
-                self.write_scenario(graphqlRateLimited=True, restPull={"head": {"sha": "head-1"}, **rest})
+                self.write_scenario(graphqlRateLimited=True, restPull={"head": {"sha": "b111111111111111111111111111111111111111"}, **rest})
                 output = self.merge_wait()
                 self.assertEqual(output["state"], expected)
                 self.assertEqual(output["observation"]["state"], state)
@@ -1078,7 +1218,7 @@ class WaitCommandsTest(unittest.TestCase):
     def test_digestless_checkpoint_does_not_turn_a_satisfied_review_into_changed(self) -> None:
         state = self.directory / "review.json"
         arguments = (
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--policy", str(self.policy), "--interval", "0.01", "--state", str(state),
         )
         self.write_digestless_checkpoint(*arguments)
@@ -1090,10 +1230,10 @@ class WaitCommandsTest(unittest.TestCase):
         state = self.directory / "wait.json"
         arguments = (
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--interval", "0.01", "--state", str(state),
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--interval", "0.01", "--state", str(state),
         )
         self.write_digestless_checkpoint(*arguments)
-        self.write_scenario(pull=pull("head-1", []))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []))
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=0.3)).isoformat()
         _, output = self.run_json(*arguments, "--deadline", deadline)
         self.assertEqual(output["state"], "timed-out")
@@ -1118,16 +1258,16 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertFalse((self.directory / ".agent" / "waits").exists())
 
     def test_checkpoint_identity_change_invalidates(self) -> None:
-        self.write_scenario(pull=pull("head-1", []))
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []))
         state = self.directory / "wait.json"
         state.write_text(json.dumps({
             "schemaVersion":1, "kind":"checks-terminal",
-            "identity":{"repo":"other/repo","pr":7,"head":"head-1","runId":None,"tag":None,"checks":["CI"],"assets":[]},
-            "observation":{"head":"head-1","checks":[]}, "digest":"old", "updatedAt":"earlier",
+            "identity":{"repo":"other/repo","pr":7,"head":"b111111111111111111111111111111111111111","runId":None,"tag":None,"checks":["CI"],"assets":[]},
+            "observation":{"head":"b111111111111111111111111111111111111111","checks":[]}, "digest":"old", "updatedAt":"earlier",
         }))
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01", "--state", str(state),
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(), "--interval", "0.01", "--state", str(state),
         )
         self.assertEqual(output["state"], "invalidated")
 
@@ -1137,7 +1277,7 @@ class WaitCommandsTest(unittest.TestCase):
         Path(f"{state}.lock").write_text("99999999:stale\n")
         _, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--deadline", self.deadline(),
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--deadline", self.deadline(),
             "--interval", "0.01", "--state", str(state),
         )
         self.assertEqual(output["state"], "satisfied")
@@ -1146,27 +1286,27 @@ class WaitCommandsTest(unittest.TestCase):
     def test_review_convergence_uses_policy_and_thread_state(self) -> None:
         self.write_scenario()
         _, output = self.run_json(
-            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(output["observation"]["unresolvedThreads"], 0)
 
     def test_review_wait_retries_racing_census_then_reports_changed_head(self) -> None:
-        self.write_scenario(reviewHeadsByRequest=["head-1", "head-2", "head-2", "head-2"])
+        self.write_scenario(reviewHeadsByRequest=["b111111111111111111111111111111111111111", "c222222222222222222222222222222222222222", "c222222222222222222222222222222222222222", "c222222222222222222222222222222222222222"])
         result, output = self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--policy", str(self.policy), "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["state"], "invalidated")
         self.assertEqual(output["metrics"]["retries"], 1)
         self.assertEqual(output["metrics"]["observations"], 1)
-        self.assertEqual(output["observation"]["head"], "head-2")
+        self.assertEqual(output["observation"]["head"], "c222222222222222222222222222222222222222")
 
-    def review_wait(self, state: Path, seconds: float = 3) -> dict:
+    def review_wait(self, state: Path, seconds: float = WAIT_GUARD) -> dict:
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
         return self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", deadline, "--interval", "0.05", "--state", str(state),
         )[1]
 
@@ -1177,18 +1317,18 @@ class WaitCommandsTest(unittest.TestCase):
                 self.counter.unlink(missing_ok=True)
                 # Each observation reads the census twice; a lagging one also compares the heads.
                 self.write_scenario(
-                    reviewHeadsByRequest=["head-0"] * 6 + ["head-1"],
-                    compare={"head-0...head-1": {"status": status}},
+                    reviewHeadsByRequest=["a000000000000000000000000000000000000000"] * 6 + ["b111111111111111111111111111111111111111"],
+                    compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": status}},
                 )
                 output = self.review_wait(self.directory / f"{relation}.json")
                 self.assertEqual(output["state"], "satisfied", output["reason"])
-                self.assertEqual(output["observation"]["head"], "head-1")
+                self.assertEqual(output["observation"]["head"], "b111111111111111111111111111111111111111")
                 self.assertGreaterEqual(output["metrics"]["observations"], 3)
 
     def test_a_review_wait_reports_a_lagging_head_without_judging_its_reviews(self) -> None:
-        self.write_scenario(reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         _, inspected = self.run_json(
-            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(inspected["state"], "waiting")
         self.assertIn("an ancestor of the expected commit", inspected["reason"])
@@ -1204,11 +1344,11 @@ class WaitCommandsTest(unittest.TestCase):
         # GitHub answers two review censuses, one for each observation (the second at the deadline),
         # and refuses any more: each observation confirms the lagging head by its head alone.
         self.write_scenario(
-            reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}}, reviewQueriesAllowed=2,
+            reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}}, reviewQueriesAllowed=2,
         )
         deadline = (datetime.now(timezone.utc) + timedelta(seconds=0.3)).isoformat()
         output = self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", deadline, "--interval", "5", "--state", str(self.directory / "review.json"),
         )[1]
         self.assertEqual(output["state"], "timed-out", output["reason"])
@@ -1217,8 +1357,8 @@ class WaitCommandsTest(unittest.TestCase):
     def test_a_review_wait_counts_the_expected_head_its_confirmation_saw(self) -> None:
         # The census sees head-0, its confirmation head-1, and then GitHub shows a force-push replacing head-1.
         self.write_scenario(
-            reviewHeadsByRequest=["head-0", "head-1", "head-2"],
-            compare={"head-0...head-1": {"status": "ahead"}, "head-2...head-1": {"status": "diverged"}},
+            reviewHeadsByRequest=["a000000000000000000000000000000000000000", "b111111111111111111111111111111111111111", "c222222222222222222222222222222222222222"],
+            compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}, "c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "diverged"}},
         )
         output = self.review_wait(self.directory / "review.json")
         self.assertEqual(output["state"], "invalidated", output["reason"])
@@ -1226,7 +1366,7 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_review_wait_classifies_another_head_when_github_refuses_its_census(self) -> None:
         self.write_scenario(
-            reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}}, reviewQueriesAllowed=0,
+            reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}}, reviewQueriesAllowed=0,
         )
         output = self.review_wait(self.directory / "review.json", seconds=0.3)
         self.assertEqual(output["state"], "timed-out", output["reason"])
@@ -1238,15 +1378,15 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertEqual(output["state"], "operational-error")
 
     def test_a_review_wait_classifies_another_head_when_its_census_times_out(self) -> None:
-        self.write_scenario(reviewHeadsByRequest=["head-2"], compare={"head-2...head-1": {"status": "behind"}}, reviewCensusTimesOut=True)
+        self.write_scenario(reviewHeadsByRequest=["c222222222222222222222222222222222222222"], compare={"c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "behind"}}, reviewCensusTimesOut=True)
         output = self.review_wait(self.directory / "review.json")
         self.assertEqual(output["state"], "invalidated", output["reason"])
         self.assertIn("a later commit than the expected one", output["reason"])
 
     def test_a_review_inspection_keeps_its_census_when_github_cannot_compare_the_heads(self) -> None:
-        self.write_scenario(reviewHeadsByRequest=["head-0"], compareUnavailableOnce=True)
+        self.write_scenario(reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compareUnavailableOnce=True)
         result, inspected = self.run_json(
-            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(inspected["state"], "invalidated")
@@ -1256,21 +1396,21 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_review_wait_with_a_rejected_deadline_leaves_its_checkpoint_alone(self) -> None:
         state = self.directory / "review.json"
-        self.write_scenario(reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         self.review_wait(state, seconds=0.3)
         checkpoint = json.loads(state.read_text())
         checkpoint.pop("expectedHead", None)
         checkpoint["digest"] = "digest-of-head-0"
         state.write_text(json.dumps(checkpoint))
         result, output = self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", "mistyped", "--state", str(state),
         )
         self.assertEqual((result.returncode, output["state"]), (2, "operational-error"))
         self.assertEqual(json.loads(state.read_text()), checkpoint)
 
     def test_a_review_wait_invalidates_a_later_push_at_once(self) -> None:
-        self.write_scenario(reviewHeadsByRequest=["head-2"], compare={"head-2...head-1": {"status": "behind"}})
+        self.write_scenario(reviewHeadsByRequest=["c222222222222222222222222222222222222222"], compare={"c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "behind"}})
         output = self.review_wait(self.directory / "review.json")
         self.assertEqual(output["state"], "invalidated")
         self.assertIn("a later commit than the expected one", output["reason"])
@@ -1278,7 +1418,7 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_review_wait_keeps_the_expected_head_seen_and_the_grace_in_its_checkpoint(self) -> None:
         state = self.directory / "review.json"
-        self.write_scenario(reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         first = self.review_wait(state, seconds=0.3)
         self.assertEqual(first["state"], "timed-out")
         since = first["observation"]["headLag"]["since"]
@@ -1293,7 +1433,7 @@ class WaitCommandsTest(unittest.TestCase):
         # A wait that saw the expected head gives a head that moves off it no grace, on a rerun too.
         state.unlink()
         self.counter.unlink(missing_ok=True)
-        self.write_scenario(reviewHeadsByRequest=["head-1"] * 2 + ["head-0"], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(reviewHeadsByRequest=["b111111111111111111111111111111111111111"] * 2 + ["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         scenario = json.loads(self.scenario.read_text())
         scenario["review"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] = [
             check("Automated review", "IN_PROGRESS", None)
@@ -1308,7 +1448,7 @@ class WaitCommandsTest(unittest.TestCase):
     def test_a_review_checkpoint_digest_of_another_head_is_no_baseline(self) -> None:
         # An earlier helper saved the later push's digest when it invalidated at once.
         state = self.directory / "review.json"
-        self.write_scenario(reviewHeadsByRequest=["head-0"], compare={"head-0...head-1": {"status": "ahead"}})
+        self.write_scenario(reviewHeadsByRequest=["a000000000000000000000000000000000000000"], compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}})
         self.review_wait(state, seconds=0.3)
         checkpoint = json.loads(state.read_text())
         checkpoint.pop("expectedHead", None)
@@ -1327,7 +1467,7 @@ class WaitCommandsTest(unittest.TestCase):
         }]}))
         _, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(output["state"], "satisfied")
 
@@ -1340,7 +1480,7 @@ class WaitCommandsTest(unittest.TestCase):
         }]
         self.scenario.write_text(json.dumps(scenario))
         _, output = self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--policy", str(self.policy),
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=.08)).isoformat(), "--interval", "0.02",
         )
         self.assertEqual(output["state"], "judgment-required")
@@ -1363,7 +1503,7 @@ class WaitCommandsTest(unittest.TestCase):
             "id":"review-node-1", "databaseId":31,
             "author":{"login":"review-bot[bot]"}, "authorAssociation":"NONE",
             "state":"COMMENTED", "body":"Critical: unsafe state transition.",
-            "submittedAt":"2026-08-12T08:02:00Z", "commit":{"oid":"head-1"},
+            "submittedAt":"2026-08-12T08:02:00Z", "commit":{"oid":"b111111111111111111111111111111111111111"},
         }]
         scenario["review"]["comments"]["nodes"] = [{
             "id":"comment-node-1", "databaseId":32,
@@ -1375,7 +1515,7 @@ class WaitCommandsTest(unittest.TestCase):
 
         _, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
 
         self.assertEqual(output["state"], "judgment-required")
@@ -1400,7 +1540,7 @@ class WaitCommandsTest(unittest.TestCase):
                 scenario["review"]["reviews"]["nodes"] = [{
                     "id":"unknown-review", "body":"Falsy values disappear.",
                     "author":{"login":"unconfigured-bot[bot]"},
-                    "state":"COMMENTED", "commit":{"oid":"head-1"},
+                    "state":"COMMENTED", "commit":{"oid":"b111111111111111111111111111111111111111"},
                 }]
                 scenario["review"]["reviewThreads"]["nodes"] = [{
                     "id":"thread", "isResolved":False,
@@ -1413,7 +1553,7 @@ class WaitCommandsTest(unittest.TestCase):
                     self.policy.write_text(content)
                 result, output = self.run_json(
                     REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-                    "--head", "head-1", "--policy", str(self.policy),
+                    "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output["state"], "waiting")
@@ -1430,17 +1570,17 @@ class WaitCommandsTest(unittest.TestCase):
                 self.assertEqual(observation["unclassifiedTopLevelComments"][0]["body"], "Please handle rollback.")
 
     def test_missing_policy_never_turns_empty_feedback_into_success(self) -> None:
-        self.write_scenario(compare={"head-1...old-head": {"status": "behind"}})
+        self.write_scenario(compare={"b111111111111111111111111111111111111111...d333333333333333333333333333333333333333": {"status": "behind"}})
         self.policy.unlink()
         _, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(output["state"], "waiting")
         self.assertEqual(output["observation"]["findingSurfaceCount"], 0)
         _, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "old-head", "--policy", str(self.policy),
+            "--head", "d333333333333333333333333333333333333333", "--policy", str(self.policy),
         )
         self.assertEqual(output["state"], "invalidated")
 
@@ -1450,7 +1590,7 @@ class WaitCommandsTest(unittest.TestCase):
         state = self.directory / "review.json"
         result, output = self.run_json(
             REVIEW, "wait", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", self.deadline(), "--state", str(state),
         )
         self.assertNotEqual(result.returncode, 0)
@@ -1460,10 +1600,10 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_current_review_feedback_does_not_depend_on_automation_membership(self) -> None:
         for author, body, state, head, expected in (
-            ("maintainer", "Rollback fails.", "COMMENTED", "head-1", "judgment-required"),
-            ("other-bot[bot]", "Rollback fails.", "COMMENTED", "head-1", "judgment-required"),
-            ("maintainer", "", "CHANGES_REQUESTED", "head-1", "judgment-required"),
-            ("maintainer", "Previous review.", "COMMENTED", "old-head", "satisfied"),
+            ("maintainer", "Rollback fails.", "COMMENTED", "b111111111111111111111111111111111111111", "judgment-required"),
+            ("other-bot[bot]", "Rollback fails.", "COMMENTED", "b111111111111111111111111111111111111111", "judgment-required"),
+            ("maintainer", "", "CHANGES_REQUESTED", "b111111111111111111111111111111111111111", "judgment-required"),
+            ("maintainer", "Previous review.", "COMMENTED", "d333333333333333333333333333333333333333", "satisfied"),
         ):
             with self.subTest(author=author, body=body, head=head):
                 self.write_scenario()
@@ -1475,7 +1615,7 @@ class WaitCommandsTest(unittest.TestCase):
                 self.scenario.write_text(json.dumps(scenario))
                 _, output = self.run_json(
                     REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-                    "--head", "head-1", "--policy", str(self.policy),
+                    "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
                 )
                 self.assertEqual(output["state"], expected)
                 if expected == "judgment-required":
@@ -1491,7 +1631,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.scenario.write_text(json.dumps(scenario))
         _, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(output["state"], "judgment-required")
         self.assertEqual(output["observation"]["findingSurfaces"][0]["id"], "human-comment")
@@ -1503,12 +1643,12 @@ class WaitCommandsTest(unittest.TestCase):
         scenario = json.loads(self.scenario.read_text())
         scenario["review"]["reviews"]["nodes"] = [{
             "id":"human-review", "body":"First finding.", "state":"COMMENTED",
-            "author":{"login":"maintainer"}, "commit":{"oid":"head-1"},
+            "author":{"login":"maintainer"}, "commit":{"oid":"b111111111111111111111111111111111111111"},
         }]
         self.scenario.write_text(json.dumps(scenario))
         state = self.directory / "review.json"
         arguments = (
-            "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--policy", str(self.policy), "--deadline", self.deadline(),
             "--interval", "0.01", "--state", str(state),
         )
@@ -1529,7 +1669,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.scenario.write_text(json.dumps(scenario))
         result, output = self.run_json(
             REVIEW, "inspect", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["state"], "waiting")
@@ -1539,18 +1679,18 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario()
         state = self.directory / "review.json"
         identity = {
-            "repo":"owner/repo", "pr":7, "head":"head-1",
+            "repo":"owner/repo", "pr":7, "head":"b111111111111111111111111111111111111111",
             "policyDigest": hashlib.sha256(
                 json.dumps(json.loads(self.policy.read_text()), sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest(),
         }
         state.write_text(json.dumps({
             "schemaVersion":1, "kind":"review", "identity":identity,
-            "observation":{"head":"head-1"}, "digest":"prior", "updatedAt":"earlier",
+            "observation":{"head":"b111111111111111111111111111111111111111"}, "digest":"prior", "updatedAt":"earlier",
         }))
         _, output = self.run_json(
             REVIEW, "wait", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--policy", str(self.policy),
+            "--head", "b111111111111111111111111111111111111111", "--policy", str(self.policy),
             "--deadline", self.deadline(), "--interval", "0.01", "--state", str(state),
         )
         self.assertEqual(output["state"], "changed")
@@ -1565,7 +1705,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.scenario.write_text(json.dumps(scenario))
         state = self.directory / "review.json"
         self.run_json(
-            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+            REVIEW, "wait", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
             "--policy", str(self.policy), "--deadline",
             (datetime.now(timezone.utc) + timedelta(seconds=.05)).isoformat(),
             "--interval", "0.01", "--state", str(state),
@@ -1579,7 +1719,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(comments=[{"id":777,"body":f"already done {marker}"}])
         _, output = self.run_json(
             REVIEW, "reply", "--repo", "owner/repo", "--pr", "7", "--comment-id", "10",
-            "--head", "head-1", "--body", "Fixed with regression coverage.", "--operation-id", "op-1",
+            "--head", "b111111111111111111111111111111111111111", "--body", "Fixed with regression coverage.", "--operation-id", "op-1",
         )
         self.assertEqual(output["state"], "operational-error")
         self.assertIn("does not match", output["reason"])
@@ -1587,10 +1727,35 @@ class WaitCommandsTest(unittest.TestCase):
     def test_resolve_operation_is_explicit(self) -> None:
         self.write_scenario()
         _, output = self.run_json(
-            REVIEW, "resolve", "--repo", "owner/repo", "--pr", "7", "--head", "head-1", "--thread-id", "thread-1",
+            REVIEW, "resolve", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--thread-id", "thread-1",
         )
         self.assertEqual(output["state"], "satisfied")
         self.assertTrue(output["observation"]["resolved"])
+
+    def test_the_review_helper_refuses_a_short_head_before_github_is_asked(self) -> None:
+        self.write_scenario()
+        policy = ("--policy", str(self.policy))
+        for command, *extra in (
+            ("inspect", *policy),
+            ("wait", *policy, "--deadline", self.deadline(), "--state", str(self.directory / "review-short.json")),
+            ("reply", "--comment-id", "10", "--body", "Fixed.", "--operation-id", "op-short"),
+            ("resolve", "--thread-id", "thread-1"),
+        ):
+            with self.subTest(command=command):
+                result, output = self.run_json(
+                    REVIEW, command, "--repo", "owner/repo", "--pr", "7", "--head", "b111111", *extra,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(output["state"], "operational-error")
+                self.assertIn("'b111111' is not a full commit SHA", output["reason"])
+                self.assertEqual(output["metrics"]["apiRequests"], 0)
+        self.assertFalse((self.directory / "review-short.json").exists())
+        _, output = self.run_json(
+            REVIEW, "resolve", "--repo", "owner/repo", "--pr", "7",
+            "--head", "B111111111111111111111111111111111111111", "--thread-id", "thread-1",
+        )
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+        self.assertEqual(output["identity"]["head"], "b111111111111111111111111111111111111111")
 
     def short_deadline(self) -> str:
         return (datetime.now(timezone.utc) + timedelta(seconds=0.3)).isoformat()
@@ -1603,9 +1768,14 @@ class WaitCommandsTest(unittest.TestCase):
     def census_wait(self, *extra: str, deadline: str | None = None) -> tuple[subprocess.CompletedProcess[str], dict]:
         return self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--all-workflows", *extra,
+            "--head", "b111111111111111111111111111111111111111", "--all-workflows", *extra,
             "--deadline", deadline or self.deadline(), "--interval", "0.01",
         )
+
+    def graphql_times(self) -> list[float]:
+        """When the fake GitHub received each GraphQL request, such as a pull request read."""
+        log = self.counter.with_name("counter.log")
+        return [entry["at"] for entry in map(json.loads, log.read_text().splitlines()) if entry["args"][1] == "graphql"]
 
     def rest_requests(self) -> list[dict]:
         log = self.counter.with_name("counter.log")
@@ -1740,16 +1910,16 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario()
         result, output = self.commit_wait("--all-workflows", head="ecaaad4")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("needs its full SHA", output["reason"])
+        self.assertIn("'ecaaad4' is not a full commit SHA", output["reason"])
         result, output = self.commit_wait("--all-workflows")
         self.assertEqual(result.returncode, 2)
         self.assertIn(f"commit {self.MERGE} was not found in owner/repo", output["reason"])
         result, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--all-workflows")
         self.assertEqual(result.returncode, 2)
         self.assertIn("without --pr a commit such as a merge commit", output["reason"])
-        result, output = self.run_json(DELIVERY, "inspect", "pr-merged", "--repo", "owner/repo", "--head", "head-1")
+        result, output = self.run_json(DELIVERY, "inspect", "pr-merged", "--repo", "owner/repo", "--head", "b111111111111111111111111111111111111111")
         self.assertEqual(output["reason"], "pr-merged requires --pr and --head")
-        result, output = self.run_json(DELIVERY, "inspect", "workflow-terminal", "--repo", "owner/repo", "--head", "head-1")
+        result, output = self.run_json(DELIVERY, "inspect", "workflow-terminal", "--repo", "owner/repo", "--head", "b111111111111111111111111111111111111111")
         self.assertEqual(output["reason"], "workflow-terminal requires --run-id")
 
     def deploy_status(self, context: str = "deploy", state: str = "SUCCESS") -> dict:
@@ -1832,14 +2002,14 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["state"], "satisfied", output["reason"])
         # A pull request's rollup is read the same way.
-        crowded = pull("head-1", filler)
+        crowded = pull("b111111111111111111111111111111111111111", filler)
         crowded["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] = {"hasNextPage": True, "endCursor": "c1"}
         self.write_scenario(pull=crowded, commitPages={
             "": {"contexts": {"nodes": filler, "totalCount": 101, "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}},
             "c1": {"contexts": {"nodes": [deploy], "totalCount": 101, "pageInfo": {"hasNextPage": False}}},
         })
         _, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-                                  "--head", "head-1", "--check", "deploy")
+                                  "--head", "b111111111111111111111111111111111111111", "--check", "deploy")
         self.assertEqual(output["state"], "satisfied", output["reason"])
 
     def test_an_incomplete_rollup_page_is_never_the_end_of_the_list(self) -> None:
@@ -1870,14 +2040,14 @@ class WaitCommandsTest(unittest.TestCase):
                     "jobs": [{"id": run_id * 10, "name": "job", "status": "completed", "conclusion": conclusion,
                               "completedAt": "2026-08-12T08:05:00Z"}]}
         state = self.directory / "census.json"
-        identity = {"repo": "owner/repo", "pr": 7, "head": "head-1", "runId": None, "tag": None, "checks": [], "assets": [],
+        identity = {"repo": "owner/repo", "pr": 7, "head": "b111111111111111111111111111111111111111", "runId": None, "tag": None, "checks": [], "assets": [],
                     "allWorkflows": True}
         # What the helper before this change saved: the dispatch run's failure in the census key.
         state.write_text(json.dumps({
             "schemaVersion": 1, "kind": "checks-terminal", "identity": identity,
-            "observation": {"head": "head-1", "runs": [run(101, "pull_request", "success", "PR"),
+            "observation": {"head": "b111111111111111111111111111111111111111", "runs": [run(101, "pull_request", "success", "PR"),
                                                        run(102, "repository_dispatch", "failure", "Gate")]},
-            "digest": stable_digest({"head": "head-1", "failures": ["Gate / job: failure", "Gate: failure"]}),
+            "digest": stable_digest({"head": "b111111111111111111111111111111111111111", "failures": ["Gate / job: failure", "Gate: failure"]}),
             "updatedAt": "2026-08-12T08:06:00Z",
         }))
         self.write_scenario(census=[census(
@@ -1964,23 +2134,23 @@ class WaitCommandsTest(unittest.TestCase):
         finally:
             sys.path.pop(0)
         state = self.directory / "named.json"
-        identity = {"repo": "owner/repo", "pr": 7, "head": "head-1", "runId": None, "tag": None, "checks": ["deploy"], "assets": []}
+        identity = {"repo": "owner/repo", "pr": 7, "head": "b111111111111111111111111111111111111111", "runId": None, "tag": None, "checks": ["deploy"], "assets": []}
         pending = {"name": "deploy", "status": "COMPLETED", "conclusion": "PENDING", "observedAt": "2026-08-12T08:00:00Z", "source": "status"}
         dispatched = {"name": "deploy", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-08-12T08:00:00Z",
                       "observedAt": "2026-08-12T08:00:00Z", "suite": 603, "source": "github-actions/7/repository_dispatch"}
         # What the helper before this change saved: the dispatch run's failed check in the key.
         state.write_text(json.dumps({
             "schemaVersion": 1, "kind": "checks-terminal", "identity": identity,
-            "observation": {"head": "head-1", "state": "OPEN", "merged": False, "mergedAt": None, "mergeCommit": None,
+            "observation": {"head": "b111111111111111111111111111111111111111", "state": "OPEN", "merged": False, "mergedAt": None, "mergeCommit": None,
                             "checks": [dispatched, pending]},
-            "digest": stable_digest({"head": "head-1", "nonSuccess": ["deploy"], "terminal": False}),
+            "digest": stable_digest({"head": "b111111111111111111111111111111111111111", "nonSuccess": ["deploy"], "terminal": False}),
             "expectedHead": {"seen": True, "since": None, "relation": "missing"},
             "updatedAt": "2026-08-12T08:06:00Z",
         }))
         status = {**self.deploy_status(state="PENDING")}
-        self.write_scenario(pull=pull("head-1", [status, check("deploy", "COMPLETED", "FAILURE", app="github-actions",
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [status, check("deploy", "COMPLETED", "FAILURE", app="github-actions",
                                                                event="repository_dispatch", suite_id=603, workflow=7)]))
-        _, output = self.run_json(DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+        _, output = self.run_json(DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
                                   "--check", "deploy", "--state", str(state), "--deadline", self.short_deadline(), "--interval", "0.05")
         self.assertEqual(output["state"], "timed-out", output["reason"])
 
@@ -1998,16 +2168,16 @@ class WaitCommandsTest(unittest.TestCase):
     def test_an_unnamed_untied_actions_check_holds_neither_a_merge_nor_a_named_wait(self) -> None:
         # GraphQL did not tie this Actions check to a workflow run, and the run listing has no run for its suite.
         untied = check("lint", "COMPLETED", "FAILURE", app="github-actions", suite_id=603)
-        merged = pull("head-1", [untied, self.deploy_status()], merged=True)
+        merged = pull("b111111111111111111111111111111111111111", [untied, self.deploy_status()], merged=True)
         self.write_scenario(pull=merged)
-        _, output = self.run_json(DELIVERY, "inspect", "pr-merged", "--repo", "owner/repo", "--pr", "7", "--head", "head-1")
+        _, output = self.run_json(DELIVERY, "inspect", "pr-merged", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111")
         self.assertEqual(output["state"], "satisfied", output["reason"])
-        _, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+        _, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
                                   "--check", "deploy")
         self.assertEqual(output["state"], "satisfied", output["reason"])
         self.assertFalse([entry for entry in self.rest_requests() if "/actions/runs?" in entry["args"][-1]])
         # A named one is looked up, and waits while its suite has no listed run.
-        _, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+        _, output = self.run_json(DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
                                   "--check", "lint")
         self.assertIn("no workflow run is listed yet for check suite 603", output["reason"])
 
@@ -2018,23 +2188,23 @@ class WaitCommandsTest(unittest.TestCase):
         finally:
             sys.path.pop(0)
         state = self.directory / "untied.json"
-        identity = {"repo": "owner/repo", "pr": 7, "head": "head-1", "runId": None, "tag": None, "checks": ["deploy"], "assets": []}
+        identity = {"repo": "owner/repo", "pr": 7, "head": "b111111111111111111111111111111111111111", "runId": None, "tag": None, "checks": ["deploy"], "assets": []}
         pending = {"name": "deploy", "status": "COMPLETED", "conclusion": "PENDING", "observedAt": "2026-08-12T08:00:00Z", "source": "status"}
         untied = {"name": "deploy", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-08-12T08:00:00Z",
                   "observedAt": "2026-08-12T08:00:00Z", "suite": 603, "source": "github-actions"}
         state.write_text(json.dumps({
             "schemaVersion": 1, "kind": "checks-terminal", "identity": identity,
-            "observation": {"head": "head-1", "state": "OPEN", "merged": False, "mergedAt": None, "mergeCommit": None,
+            "observation": {"head": "b111111111111111111111111111111111111111", "state": "OPEN", "merged": False, "mergedAt": None, "mergeCommit": None,
                             "checks": [untied, pending]},
-            "digest": stable_digest({"head": "head-1", "nonSuccess": ["deploy"], "terminal": False}),
+            "digest": stable_digest({"head": "b111111111111111111111111111111111111111", "nonSuccess": ["deploy"], "terminal": False}),
             "expectedHead": {"seen": True, "since": None, "relation": "missing"},
             "updatedAt": "2026-08-12T08:06:00Z",
         }))
         dispatch = workflow_run(103, [], event="repository_dispatch", workflow_id=7, check_suite_id=603, conclusion="failure")
-        self.write_scenario(pull=pull("head-1", [self.deploy_status(state="PENDING"),
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", [self.deploy_status(state="PENDING"),
                                                  check("deploy", "COMPLETED", "FAILURE", app="github-actions", suite_id=603)]),
                             census=[census(dispatch)])
-        _, output = self.run_json(DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "head-1",
+        _, output = self.run_json(DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7", "--head", "b111111111111111111111111111111111111111",
                                   "--check", "deploy", "--state", str(state), "--deadline", self.short_deadline(), "--interval", "0.05")
         self.assertEqual(output["state"], "timed-out", output["reason"])
 
@@ -2052,7 +2222,7 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_help_names_each_kind_and_the_flags_it_needs(self) -> None:
         for args in ((), ("wait",), ("inspect",)):
-            result = subprocess.run([sys.executable, str(DELIVERY), *args, "--help"], text=True, capture_output=True, timeout=6)
+            result = subprocess.run([sys.executable, str(DELIVERY), *args, "--help"], text=True, capture_output=True, timeout=PROCESS_GUARD)
             with self.subTest(args=args):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("without --pr, on the commit itself", result.stdout)
@@ -2066,23 +2236,29 @@ class WaitCommandsTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["state"], "satisfied")
-        _, output = self.run_json(DELIVERY, "inspect", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "other")
+        _, output = self.run_json(DELIVERY, "inspect", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "e444444444444444444444444444444444444444")
         self.assertEqual(output["state"], "invalidated")
 
-    def rest_budget_wait(self, remaining: int, reset_in: float, seconds: float = 1.0, **scenario: object) -> dict:
+    def rest_budget_wait(self, remaining: int, reset_in: float, seconds: float = STARTUP_ROOM, **scenario: object) -> dict:
         reset = int(datetime.now(timezone.utc).timestamp() + reset_in)
-        running = {"id": 44, "head_sha": "head-1", "status": "in_progress", "conclusion": None, "html_url": "https://example.invalid/run"}
+        running = {"id": 44, "head_sha": "b111111111111111111111111111111111111111", "status": "in_progress", "conclusion": None, "html_url": "https://example.invalid/run"}
         self.write_scenario(**{"workflow": running, "coreRemaining": remaining, "coreReset": reset, **scenario})
         self.counter.unlink(missing_ok=True)
         _, output = self.run_json(
-            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "head-1",
+            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "b111111111111111111111111111111111111111",
             "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(), "--interval", "0.05",
             "--state", str(self.directory / f"budget-{remaining}.json"),
         )
         return output
 
     def test_a_wait_stops_spending_the_rest_budget_below_the_reserve(self) -> None:
-        self.assertGreater(self.rest_budget_wait(4_900, reset_in=30)["metrics"]["observations"], 5)
+        # Above the reserve the wait keeps reading until the run completes, from
+        # the fake GitHub's ninth answer on.
+        done = {"id": 44, "head_sha": "b111111111111111111111111111111111111111", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run"}
+        # The reset comes after the deadline, so a wait that held for it would time out.
+        above = self.rest_budget_wait(4_900, reset_in=2 * WAIT_GUARD, seconds=WAIT_GUARD, workflowLater={"after": 8, "workflow": done})
+        self.assertEqual(above["state"], "satisfied", above["reason"])
+        self.assertGreater(above["metrics"]["observations"], 5)
         # Below the reserve kept for other work, the next observation would come
         # after the reset, past the deadline, so the wait ends without it.
         output = self.rest_budget_wait(900, reset_in=3600)
@@ -2096,7 +2272,7 @@ class WaitCommandsTest(unittest.TestCase):
         first, second = runs["runPages"][0]["workflow_runs"]
         runs["runPages"] = [{"total_count": 2, "workflow_runs": [first]}, {"total_count": 2, "workflow_runs": [second]}]
         self.write_scenario(census=[runs], coreRemaining=999, coreReset=reset)
-        _, output = self.census_wait()
+        _, output = self.census_wait(deadline=self.short_deadline())
         self.assertEqual(output["state"], "timed-out")
         self.assertEqual(len(self.rest_requests()), 1)  # The first page told it 999 were left.
 
@@ -2132,18 +2308,18 @@ class WaitCommandsTest(unittest.TestCase):
         reset = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())
         self.write_scenario(restRateLimited=True, coreReset=reset)
         _, output = self.run_json(
-            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "head-1",
-            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), "--interval", "0.05",
+            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "b111111111111111111111111111111111111111",
+            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=STARTUP_ROOM)).isoformat(), "--interval", "0.05",
         )
         self.assertEqual(output["state"], "timed-out")
         self.assertEqual(len(self.rest_requests()), 1)  # The reset falls after the deadline.
 
     def test_a_rate_limited_wait_recovers_once_the_budget_resets(self) -> None:
-        reset = int(datetime.now(timezone.utc).timestamp()) + 2
+        reset = int(datetime.now(timezone.utc).timestamp() + STARTUP_ROOM) + 1
         self.write_scenario(restRateLimited=True, coreReset=reset)
         _, output = self.run_json(
-            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "head-1",
-            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat(), "--interval", "0.05",
+            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "b111111111111111111111111111111111111111",
+            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=WAIT_GUARD)).isoformat(), "--interval", "0.05",
         )
         self.assertEqual(output["state"], "satisfied")
         self.assertEqual(len(self.rest_requests()), 2)
@@ -2151,8 +2327,8 @@ class WaitCommandsTest(unittest.TestCase):
     def test_a_retry_after_past_the_deadline_ends_the_wait_without_another_read(self) -> None:
         self.write_scenario(restSecondaryLimited=True)
         _, output = self.run_json(
-            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "head-1",
-            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), "--interval", "30",
+            DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "b111111111111111111111111111111111111111",
+            "--deadline", (datetime.now(timezone.utc) + timedelta(seconds=STARTUP_ROOM)).isoformat(), "--interval", "30",
         )
         self.assertEqual(output["state"], "timed-out")
         self.assertIn("held the next observation until", output["reason"])
@@ -2204,13 +2380,14 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_resumed_wait_honours_the_hold_an_earlier_run_learned(self) -> None:
         state = str(self.directory / "held.json")
-        command = [DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "head-1",
+        command = [DELIVERY, "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44", "--head", "b111111111111111111111111111111111111111",
                    "--interval", "0.05", "--state", state, "--deadline"]
         self.write_scenario(restSecondaryLimited=True)
-        _, first = self.run_json(*command, (datetime.now(timezone.utc) + timedelta(seconds=0.5)).isoformat())
+        # GitHub asks for 25 seconds, so a deadline that leaves room to start still falls inside the hold.
+        _, first = self.run_json(*command, (datetime.now(timezone.utc) + timedelta(seconds=STARTUP_ROOM)).isoformat())
         self.assertIn("held the next observation until", first["reason"])
         self.write_scenario()  # GitHub would answer now, but asked for 25 seconds.
-        _, second = self.run_json(*command, (datetime.now(timezone.utc) + timedelta(seconds=0.5)).isoformat())
+        _, second = self.run_json(*command, (datetime.now(timezone.utc) + timedelta(seconds=STARTUP_ROOM)).isoformat())
         self.assertEqual(second["state"], "timed-out")
         self.assertIn("held the next observation until", second["reason"])
         self.assertEqual(len(self.rest_requests()), 1)
@@ -2230,30 +2407,31 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_a_paced_wait_stops_promptly_when_asked(self) -> None:
         reset = int(datetime.now(timezone.utc).timestamp() + 3600)
-        running = {"id": 44, "head_sha": "head-1", "status": "in_progress", "conclusion": None, "html_url": "https://example.invalid/run"}
-        # 1,100 left: the allowance paces the next observation minutes away, inside the deadline.
-        self.write_scenario(workflow=running, coreRemaining=1_100, coreReset=reset)
+        running = {"id": 44, "head_sha": "b111111111111111111111111111111111111111", "status": "in_progress", "conclusion": None, "html_url": "https://example.invalid/run"}
+        # 1,004 left: the allowance is under one read, so the next observation waits for
+        # the reset an hour away, inside the deadline; only a prompt stop ends the wait
+        # before the process limit.
+        self.write_scenario(workflow=running, coreRemaining=1_004, coreReset=reset)
         process = subprocess.Popen(
             [sys.executable, str(DELIVERY), "wait", "workflow-terminal", "--repo", "owner/repo", "--run-id", "44",
-             "--head", "head-1", "--deadline", (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+             "--head", "b111111111111111111111111111111111111111", "--deadline", (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
              "--interval", "0.05", "--json"],
             cwd=self.directory, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         log = self.counter.with_name("counter.log")
-        for _ in range(100):
-            if log.exists():
-                break
+        end = time.monotonic() + WAIT_GUARD
+        while not log.exists() and time.monotonic() < end:
             time.sleep(0.05)
-        time.sleep(0.3)
+        # Once the helper has asked GitHub, its signal handlers are in place.
         process.terminate()
-        stdout, _ = process.communicate(timeout=3)
+        stdout, _ = process.communicate(timeout=PROCESS_GUARD)
         self.assertEqual(json.loads(stdout)["state"], "cancelled")
 
     def test_checks_terminal_without_a_selector_names_all_workflows(self) -> None:
         self.write_scenario()
         result, output = self.run_json(
             DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--deadline", self.deadline(), "--interval", "0.01",
+            "--head", "b111111111111111111111111111111111111111", "--deadline", self.deadline(), "--interval", "0.01",
         )
         self.assertEqual(result.returncode, 2)
         self.assertEqual(output["state"], "operational-error")
@@ -2267,7 +2445,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(census=[partial])
         _, inspected = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--all-workflows",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
         )
         self.assertEqual(inspected["state"], "waiting")
         # The census sequence, not a wall-clock deadline, bounds the wait: a
@@ -2294,6 +2472,426 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertEqual(len(output["observation"]["runs"][0]["jobs"]), 39)
         # Two identical all-success observations follow the two pending ones.
         self.assertEqual(output["metrics"]["observations"], 4)
+
+    def silent_pull(self, mergeable: str = "UNKNOWN", fork: bool = False, **scenario: object) -> None:
+        """A pull request head with no workflow run, as GitHub left a layer `gh stack link` opened."""
+        head = pull("b111111111111111111111111111111111111111", [])
+        head.update(mergeable=mergeable, headRefName="layer-4", isCrossRepository=fork)
+        workflow = lambda id, name, state="active": {"id": id, "name": name, "path": f".github/workflows/{name}", "state": state}
+        values = dict(
+            pull=head,
+            workflows=[workflow(1, "ci.yml"), workflow(2, "runtime.yml"), workflow(3, "bench.yml"),
+                       workflow(4, "old.yml", "disabled_manually"), workflow(5, "deploy.yml"), workflow(6, "target.yml"),
+                       # Deleted, but GitHub still lists it as active: no file at the head.
+                       workflow(7, "gone.yml"), workflow(8, "release.yml"), workflow(9, "ship.yml"), workflow(10, "docs.yml")],
+            workflowFiles={
+                ".github/workflows/ci.yml": "on:\n  pull_request:\n  workflow_dispatch:\n",
+                # Quoted event names are as valid as bare ones.
+                ".github/workflows/runtime.yml": "on: ['pull_request', \"workflow_dispatch\"]\n",
+                # Named only in a condition and a comment, which start nothing.
+                ".github/workflows/bench.yml": "on: pull_request  # not workflow_dispatch\njobs:\n  b:\n    if: github.event_name == 'workflow_dispatch'\n",
+                ".github/workflows/old.yml": "on: [pull_request, workflow_dispatch]\n",
+                # Not run for pull requests, so never dispatched on one's branch.
+                ".github/workflows/deploy.yml": "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n",
+                ".github/workflows/target.yml": "on: [pull_request_target, workflow_dispatch]\n",
+                # An input or a path filter that names an event is no event.
+                ".github/workflows/ship.yml": "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        type: string\n",
+                ".github/workflows/docs.yml": "on:\n  pull_request:\n    paths: ['workflow_dispatch/**']\n",
+                # Names pull_request only outside its `on:` block, so it never runs for one.
+                ".github/workflows/release.yml": ("on:\n  push:\n    tags: ['v*']\n  workflow_dispatch:\njobs:\n  pull_request_notes:\n"
+                                                  "    name: pull_request release\n    if: github.event_name != 'pull_request'\n"
+                                                  "    env:\n      KIND: ${{ github.event_name == 'pull_request' }}\n"),
+            },
+            restPull={"head": {"sha": "b111111111111111111111111111111111111111", "ref": "layer-4", "repo": {"id": 2 if fork else 1}},
+                      "base": {"repo": {"id": 1}}, "mergeable": None, "merged": False, "merged_at": None, "merge_commit_sha": None},
+        )
+        self.write_scenario(**{**values, **scenario})
+
+    def silent_since(self, state: Path, minutes: float) -> None:
+        """Move the checkpoint's start of the head's silence MINUTES back."""
+        checkpoint = json.loads(state.read_text())
+        since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+        checkpoint["silentHead"]["since"] = since.isoformat().replace("+00:00", "Z")
+        state.write_text(json.dumps(checkpoint))
+
+    def test_a_head_with_no_run_and_unknown_mergeability_stalls_after_the_grace(self) -> None:
+        self.silent_pull()
+        state = self.directory / "silent.json"
+        _, output = self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertEqual(output["observation"]["noRuns"]["mergeable"], "UNKNOWN")
+        self.assertNotIn("dispatch", output["observation"]["noRuns"])
+        self.assertIsNotNone(json.loads(state.read_text())["silentHead"]["since"])
+        # Ten minutes with no run, not even a queued one, is not a slow runner.
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"], {
+            "branch": "layer-4", "candidates": ["ci.yml", "runtime.yml"], "notDispatchable": ["bench.yml", "docs.yml"], "unread": [], "fork": False,
+        })
+        self.assertIn("has not computed the pull request's mergeability", output["reason"])
+        self.assertIn("take workflow_dispatch are ci.yml, runtime.yml", output["reason"])
+        self.assertIn("`gh workflow run FILE --repo owner/repo --ref layer-4`", output["reason"])
+        self.assertIn("a dispatch can do more than a pull request run", output["reason"])
+        self.assertIn("pull request workflows without workflow_dispatch: bench.yml, docs.yml", output["reason"])
+        self.assertIn("treat a dispatched run whose jobs all skipped as no evidence", output["reason"])
+        self.assertNotIn("deploy.yml", output["reason"])
+        _, inspected = self.run_json(
+            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
+            "--head", "b111111111111111111111111111111111111111", "--all-workflows",
+        )
+        self.assertEqual(inspected["state"], "waiting")
+        self.assertIn("has not computed the pull request's mergeability", inspected["reason"])
+        # An inspection keeps no checkpoint, so it does not claim to know since when.
+        self.assertNotIn(" since ", inspected["reason"])
+        self.assertNotIn("since", inspected["observation"]["noRuns"])
+
+    def test_a_wait_resumed_right_after_a_stall_gives_the_dispatched_runs_time(self) -> None:
+        self.silent_pull()
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        # Waiting again, at once or after reading the candidates for a while, is
+        # no new stall before GitHub has had time to create the dispatched runs.
+        _, again = self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.assertEqual(again["state"], "timed-out", again["reason"])
+        checkpoint = json.loads(state.read_text())
+        checkpoint["silentHead"]["stalledAt"] = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
+        state.write_text(json.dumps(checkpoint))
+        _, later = self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.assertEqual(later["state"], "timed-out", later["reason"])
+
+    def test_the_grace_periods_are_the_ten_and_two_minutes_the_docs_name(self) -> None:
+        sys.path.insert(0, str(DELIVERY.parent))
+        from delivery_wait import NO_RUNS_GRACE, RESUMED_GRACE
+        self.assertEqual((NO_RUNS_GRACE, RESUMED_GRACE), (600, 120))
+
+    def test_a_resumed_stall_needs_two_minutes_of_silence_from_the_resume(self) -> None:
+        sys.path.insert(0, str(DELIVERY.parent))
+        from delivery_wait import RESUMED_GRACE, SilentHead
+        now = [time.time()]
+        stamp = lambda minutes: (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+        silent = SilentHead(clock=lambda: now[0])
+        # Silent for half an hour, a stall reported twenty minutes ago, and resumed now.
+        silent.restore({"since": stamp(30), "stalledAt": stamp(20)})
+        self.assertFalse(silent.ended())
+        now[0] += RESUMED_GRACE - 1
+        self.assertFalse(silent.ended())
+        now[0] += 1
+        self.assertTrue(silent.ended())
+
+    def test_a_workflow_file_that_cannot_be_read_is_named_not_dropped(self) -> None:
+        self.silent_pull(forbiddenFiles=[".github/workflows/runtime.yml"], largeFiles=[".github/workflows/bench.yml"])
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"]["unread"], ["runtime.yml", "bench.yml"])
+        self.assertIn("could not be read, so whether they run for pull requests is unknown: runtime.yml, bench.yml", output["reason"])
+
+    def test_a_failed_read_of_a_workflow_file_retries_instead_of_shortening_the_list(self) -> None:
+        self.silent_pull(contentsTransientOnce=True)
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertGreaterEqual(output["metrics"]["retries"], 1)
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"]["candidates"], ["ci.yml", "runtime.yml"])
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"]["unread"], [])
+
+    def test_a_fork_is_told_apart_by_repository_while_graphql_is_rate_limited(self) -> None:
+        self.silent_pull(fork=True, mergeabilityRateLimited=True)
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertTrue(output["observation"]["noRuns"]["dispatch"]["fork"])
+
+    def test_a_stall_is_found_while_graphql_is_rate_limited(self) -> None:
+        self.silent_pull(mergeabilityRateLimited=True)
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertGreaterEqual(output["metrics"]["rateLimitFallbacks"], 1)
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"]["candidates"], ["ci.yml", "runtime.yml"])
+
+    def test_a_stall_with_no_dispatchable_workflow_says_none_can_start_by_hand(self) -> None:
+        self.silent_pull(workflows=[{"id": 3, "name": "bench.yml", "path": ".github/workflows/bench.yml", "state": "active"}])
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertIn("none of the workflows that run for pull requests takes workflow_dispatch", output["reason"])
+
+    def test_a_silent_head_whose_mergeability_github_computed_keeps_waiting(self) -> None:
+        self.silent_pull(mergeable="MERGEABLE")
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 30)
+        _, output = self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertNotIn("dispatch", output["observation"]["noRuns"])
+        self.assertNotIn("/actions/workflows", self.counter.with_name("counter.log").read_text())
+
+    def test_a_stalled_fork_head_names_no_command(self) -> None:
+        self.silent_pull(fork=True)
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "stalled", output["reason"])
+        self.assertIn("in a fork", output["reason"])
+        self.assertNotIn("gh workflow run", output["reason"])
+        self.assertEqual(output["observation"]["noRuns"]["dispatch"]["fork"], True)
+
+    def test_a_run_on_the_head_ends_its_silence(self) -> None:
+        self.silent_pull()
+        state = self.directory / "silent.json"
+        self.census_wait("--state", str(state), deadline=self.short_deadline())
+        self.silent_since(state, 11)
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []),
+                            census=[census(workflow_run(101, matrix_jobs(2)))])
+        _, output = self.census_wait("--state", str(state))
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+        self.assertNotIn("noRuns", output["observation"])
+        self.assertEqual(json.loads(state.read_text())["silentHead"], {"since": None, "stalledAt": None})
+        # Mergeability is asked only while the head has no run.
+        asked = self.counter.with_name("counter.mergeability")
+        before = len(asked.read_text().splitlines())
+        self.census_wait("--state", str(state))
+        self.assertEqual(len(asked.read_text().splitlines()), before)
+
+    def shadow_build(self, attempt: int, status: str, conclusion: str | None, job: str | None = None) -> dict:
+        """A run of a workflow that cancels itself until an image it needs is pushed, then is rerun."""
+        return workflow_run(
+            202, [workflow_job(2001, "shadow build", status, job or conclusion, 202)], status=status, conclusion=conclusion,
+            name="Data Plane Shadow Build", workflow_id=7, check_suite_id=702, attempt=attempt,
+        )
+
+    def test_a_declared_self_cancelling_run_waits_for_its_restart(self) -> None:
+        ci = workflow_run(101, matrix_jobs(2))
+        cancelled = self.shadow_build(1, "completed", "cancelled")
+        declared = {"ORCHESTRATION.md": '---\nendpoint: merged\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n# Orchestration\n'}
+        # Undeclared, the cancel is a failure, as before.
+        self.write_scenario(census=[census(ci, cancelled)])
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "changed", output["reason"])
+        self.assertIn("Data Plane Shadow Build: cancelled", output["reason"])
+        # Declared, it waits for the rerun the repository's own chain starts, then decides on it.
+        self.reset_census()
+        self.write_scenario(workflowFiles=declared, census=[census(ci, cancelled)])
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertTrue(output["observation"]["runs"][1]["restartsAfterCancel"])
+        _, inspected = self.run_json(
+            DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
+            "--head", "b111111111111111111111111111111111111111", "--all-workflows",
+        )
+        self.assertEqual(inspected["state"], "waiting")
+        self.assertIn("Data Plane Shadow Build (202) cancelled itself", inspected["reason"])
+        self.assertIn("restarted-after-cancel", inspected["reason"])
+        self.reset_census()
+        self.write_scenario(workflowFiles=declared, census=[
+            census(ci, cancelled), census(ci, cancelled),
+            census(ci, self.shadow_build(2, "in_progress", None)),
+            census(ci, self.shadow_build(2, "completed", "success")),
+        ])
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+        # A rerun that fails is a failure.
+        self.reset_census()
+        self.write_scenario(workflowFiles=declared, census=[census(ci, cancelled), census(ci, self.shadow_build(2, "completed", "failure"))])
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "changed", output["reason"])
+
+    def test_a_declared_cancel_restarted_as_a_new_run_is_decided_by_that_run(self) -> None:
+        ci = workflow_run(101, matrix_jobs(2))
+        cancelled = self.shadow_build(1, "completed", "cancelled")  # cancelled at 08:05
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        restart = lambda status, conclusion, event, started="2026-08-12T08:10:00Z": workflow_run(
+            303, [workflow_job(3001, "shadow build", status, conclusion, 303)], status=status, conclusion=conclusion,
+            name="Data Plane Shadow Build", workflow_id=7, check_suite_id=703, event=event, created_at=started,
+        )
+        for event in ("workflow_dispatch", "push"):
+            with self.subTest(event=event):
+                self.reset_census()
+                self.write_scenario(workflowFiles=declared, census=[
+                    census(ci, cancelled, restart("in_progress", None, event)),
+                    census(ci, cancelled, restart("completed", "success", event)),
+                ])
+                _, output = self.census_wait()
+                self.assertEqual(output["state"], "satisfied", output["reason"])
+                self.assertEqual(output["observation"]["runs"][1]["restartedAs"], 303)
+                self.reset_census()
+                self.write_scenario(workflowFiles=declared, census=[census(ci, cancelled, restart("completed", "failure", event))])
+                _, output = self.census_wait()
+                self.assertEqual(output["state"], "changed", output["reason"])
+        # A run of the same workflow that started with the cancelled one, such as
+        # its push run, is no restart: the cancelled run still waits for one.
+        with self.subTest(race=True):
+            self.reset_census()
+            self.write_scenario(workflowFiles=declared, census=[census(ci, cancelled, restart("completed", "success", "push", "2026-08-12T08:00:00Z"))])
+            _, output = self.census_wait(deadline=self.short_deadline())
+            self.assertEqual(output["state"], "timed-out", output["reason"])
+            self.assertTrue(output["observation"]["runs"][1]["restartsAfterCancel"])
+
+    def test_a_declared_cancel_on_the_default_branch_tip_is_decided_by_an_unbound_restart(self) -> None:
+        # GitHub records a workflow_run or repository_dispatch restart on the tip,
+        # so a commit's census sees it; it decides by its own result.
+        cancelled = self.merge_run(202, "push", "cancelled", "Data Plane Shadow Build", updated_at="2026-08-12T08:05:00Z")
+        restart = lambda event, status, conclusion, started="2026-08-12T08:10:00Z": self.merge_run(
+            303, event, conclusion, "Data Plane Shadow Build", status=status, created_at=started)
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        for conclusion, state in (("success", "satisfied"), ("failure", "changed")):
+            with self.subTest(conclusion=conclusion):
+                self.reset_census()
+                self.write_scenario(commit=self.merge_commit(), workflowFiles=declared, census=[
+                    census(self.merge_run(101, "push"), cancelled, restart("workflow_run", "in_progress", None)),
+                    census(self.merge_run(101, "push"), cancelled, restart("workflow_run", "completed", conclusion)),
+                    census(self.merge_run(101, "push"), cancelled, restart("workflow_run", "completed", conclusion)),
+                ])
+                _, output = self.commit_wait("--all-workflows")
+                self.assertEqual(output["state"], state, output["reason"])
+                if state == "changed":
+                    self.assertIn("Data Plane Shadow Build restart (303): failure", output["reason"])
+        # A named check of the declared workflow passes with its unbound restart.
+        with self.subTest(check=True):
+            self.reset_census()
+            cancelled_suite = self.merge_run(202, "push", "cancelled", "Data Plane Shadow Build", updated_at="2026-08-12T08:05:00Z", check_suite_id=702)
+            passed_restart = self.merge_run(303, "workflow_run", "success", "Data Plane Shadow Build", created_at="2026-08-12T08:10:00Z", check_suite_id=703)
+            checks = [check("shadow build", "COMPLETED", "CANCELLED", event="push", suite_id=702, workflow=202),
+                      check("shadow build", "COMPLETED", "SUCCESS", started_at="2026-08-12T08:10:00Z", event="workflow_run", suite_id=703, workflow=303)]
+            self.write_scenario(commit=self.merge_commit(checks), workflowFiles=declared,
+                                census=[census(self.merge_run(101, "push"), cancelled_suite, passed_restart)])
+            _, output = self.commit_wait("--all-workflows", "--check", "shadow build")
+            self.assertEqual(output["state"], "satisfied", output["reason"])
+        # A run of it whose jobs all skipped did not run, so it is no restart.
+        with self.subTest(skipped=True):
+            self.reset_census()
+            self.write_scenario(commit=self.merge_commit(), workflowFiles=declared,
+                                census=[census(self.merge_run(101, "push"), cancelled, restart("workflow_run", "completed", "skipped"))])
+            _, output = self.run_json(
+                DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--head", self.MERGE, "--all-workflows",
+                "--deadline", self.short_deadline(), "--interval", "0.01",
+            )
+            self.assertEqual(output["state"], "timed-out", output["reason"])
+            self.assertTrue(output["observation"]["runs"][1]["restartsAfterCancel"])
+        # A scheduled run of that workflow is no restart.
+        self.reset_census()
+        self.write_scenario(commit=self.merge_commit(), workflowFiles=declared,
+                            census=[census(self.merge_run(101, "push"), cancelled, restart("schedule", "completed", "success"))])
+        result, output = self.run_json(
+            DELIVERY, "wait", "checks-terminal", "--repo", "owner/repo", "--head", self.MERGE, "--all-workflows",
+            "--deadline", self.short_deadline(), "--interval", "0.01",
+        )
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+
+    def test_a_declared_restart_with_a_named_check_reaches_satisfied(self) -> None:
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        cancelled_check = check("shadow build", "COMPLETED", "CANCELLED", event="pull_request", suite_id=702, workflow=7)
+        passed_check = check("shadow build", "COMPLETED", "SUCCESS", started_at="2026-08-12T08:10:00Z",
+                             event="workflow_dispatch", suite_id=703, workflow=7)
+        restarted = workflow_run(303, [workflow_job(3001, "shadow build", "completed", "success", 303)],
+                                 name="Data Plane Shadow Build", workflow_id=7, check_suite_id=703,
+                                 event="workflow_dispatch", created_at="2026-08-12T08:10:00Z")
+        self.write_scenario(
+            workflowFiles=declared,
+            pull=pull("b111111111111111111111111111111111111111", [cancelled_check, passed_check]),
+            census=[census(workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "completed", "cancelled"), restarted)],
+        )
+        _, output = self.census_wait("--check", "shadow build")
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+
+    def test_a_declared_run_still_finishing_its_cancel_does_not_end_the_wait(self) -> None:
+        # GitHub shows a run's jobs as cancelled seconds before the run completes.
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        self.write_scenario(workflowFiles=declared, census=[census(
+            workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "in_progress", None, job="cancelled"))])
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertTrue(output["observation"]["runs"][1]["finishingCancel"])
+
+    def test_the_settings_file_is_read_once_and_not_for_a_superseded_cancel(self) -> None:
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        self.write_scenario(workflowFiles=declared, census=[census(workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "completed", "cancelled"))])
+        self.census_wait(deadline=self.short_deadline())
+        reads = [line for line in self.counter.with_name("counter.log").read_text().splitlines() if "/contents/" in line]
+        self.assertEqual(len(reads), 1)
+        # A run a newer one of its workflow and event replaced is no cancel to look up.
+        self.reset_census()
+        self.counter.with_name("counter.log").unlink()
+        older = workflow_run(201, [workflow_job(2001, "shadow build", "completed", "cancelled", 201)], conclusion="cancelled",
+                             name="Data Plane Shadow Build", workflow_id=7)
+        newer = workflow_run(202, [workflow_job(2002, "shadow build", "completed", "success", 202)],
+                             name="Data Plane Shadow Build", workflow_id=7)
+        self.write_scenario(workflowFiles=declared, census=[census(workflow_run(101, matrix_jobs(1)), older, newer)])
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+        self.assertNotIn("/contents/", self.counter.with_name("counter.log").read_text())
+
+    def test_a_settings_file_that_cannot_be_read_declares_nothing(self) -> None:
+        self.write_scenario(
+            workflowFiles={"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'},
+            forbiddenFiles=["ORCHESTRATION.md"],
+            census=[census(workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "completed", "cancelled"))],
+        )
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "changed", output["reason"])
+        self.assertIn("Data Plane Shadow Build: cancelled", output["reason"])
+
+    def test_a_declared_runs_cancelled_named_check_waits_with_it(self) -> None:
+        declared = {"ORCHESTRATION.md": '---\nrestarted-after-cancel: ["Data Plane Shadow Build"]\n---\n'}
+        cancelled_check = check("shadow build", "COMPLETED", "CANCELLED", event="pull_request", suite_id=702, workflow=7)
+        self.write_scenario(
+            workflowFiles=declared,
+            pull=pull("b111111111111111111111111111111111111111", [cancelled_check]),
+            census=[census(workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "completed", "cancelled"))],
+        )
+        _, output = self.census_wait("--check", "shadow build", deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+
+    def test_a_declared_run_with_a_failed_job_still_fails(self) -> None:
+        self.write_scenario(
+            workflowFiles={"ORCHESTRATION.md": "---\nrestarted-after-cancel:\n  - Data Plane Shadow Build\n---\n"},
+            census=[census(workflow_run(101, matrix_jobs(1)), self.shadow_build(1, "completed", "cancelled", job="failure"))],
+        )
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "changed", output["reason"])
+        self.assertIn("shadow build: failure", output["reason"])
+
+    def test_the_settings_file_is_read_only_when_a_run_was_cancelled(self) -> None:
+        self.write_scenario(census=[census(workflow_run(101, matrix_jobs(2)))])
+        _, output = self.census_wait()
+        self.assertEqual(output["state"], "satisfied", output["reason"])
+        self.assertNotIn("/contents/", self.counter.with_name("counter.log").read_text())
+
+    def test_restarted_workflows_are_read_from_the_frontmatter_in_each_form(self) -> None:
+        sys.path.insert(0, str(DELIVERY.parent))
+        from delivery_wait import parse_restarted
+        for text, names in [
+            ('---\nrestarted-after-cancel: ["A b", "C"]  # why\n---\n', {"A b", "C"}),
+            ("---\nrestarted-after-cancel: [A b, 'C']\n---\n", {"A b", "C"}),
+            ("---\nendpoint: merged\nrestarted-after-cancel:\n  - A b\n  - 'C'  # why\nother: x\n---\n", {"A b", "C"}),
+            ('---\nrestarted-after-cancel: "A b"\n---\n', {"A b"}),
+            ("restarted-after-cancel: A\n", set()),  # no frontmatter
+            ("---\nrestarted-after-cancel: A\n", set()),  # unterminated
+            ("---\nendpoint: merged\n---\nrestarted-after-cancel: A\n", set()),  # below the frontmatter
+            ("---\nrestarted-after-cancel:\n- A b\n- C\n---\n", {"A b", "C"}),  # a block list at column 0
+            ('---\nrestarted-after-cancel: "Build #2"  # why\n---\n', {"Build #2"}),  # a quoted value keeps its hash
+            ("---\nrestarted-after-cancel: ['A, B', \"C\"]\n---\n", {"A, B", "C"}),  # commas inside quotes
+            ("---\nrestarted-after-cancel:\n  - 'Build #3'  # why\n---\n", {"Build #3"}),
+            ("---\nrestarted-after-cancel:  # declared below\n  # a comment\n  - A\n\n  - B\n---\n", {"A", "B"}),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(parse_restarted(text), names)
 
     def test_all_workflows_requires_a_stable_census_before_success(self) -> None:
         # A run triggered after the first run completes must not be missed.
@@ -2396,7 +2994,7 @@ class WaitCommandsTest(unittest.TestCase):
                 else:
                     result, output = self.run_json(
                         DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-                        "--pr", "7", "--head", "head-1", "--all-workflows",
+                        "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
                     )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 # Like success, only wait can confirm the census is stable.
@@ -2459,7 +3057,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.assertEqual(output["state"], "timed-out")
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--all-workflows",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
         )
         self.assertEqual(output["state"], "waiting")
         self.assertIn("waiting for the older run of the same workflow and event (101)", output["reason"])
@@ -2510,7 +3108,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(census=[census(*self.cancelled_duplicate(), active, replaced)])
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--all-workflows",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
         )
         self.assertEqual(output["state"], "waiting")
         self.assertIn("can be rerun once", output["reason"])
@@ -2522,7 +3120,7 @@ class WaitCommandsTest(unittest.TestCase):
         stale = check("build", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)
         fresh = check("build", "COMPLETED", "SUCCESS", app="github-actions", event="pull_request", suite_id=502, workflow=9)
         self.write_scenario(
-            pullsByRequest=[pull("head-1", [stale])] * 3 + [pull("head-1", [fresh])],
+            pullsByRequest=[pull("b111111111111111111111111111111111111111", [stale])] * 3 + [pull("b111111111111111111111111111111111111111", [fresh])],
             census=[census(older, passed)],
         )
         _, output = self.census_wait("--check", "build")
@@ -2543,7 +3141,7 @@ class WaitCommandsTest(unittest.TestCase):
     def test_a_failed_named_check_from_a_cancelled_duplicate_still_counts(self) -> None:
         # The rollup shows a failure the job census has not caught up with.
         self.write_scenario(
-            pull=pull("head-1", [check("build", "COMPLETED", "FAILURE", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("build", "COMPLETED", "FAILURE", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
             census=[census(*self.cancelled_duplicate())],
         )
         _, output = self.census_wait("--check", "build")
@@ -2571,7 +3169,7 @@ class WaitCommandsTest(unittest.TestCase):
         # No earlier attempt exists for the cancellation to be left from.
         running = workflow_run(103, [workflow_job(1002, "build-x", "in_progress", None, run_id=103)], status="in_progress", conclusion=None, workflow_id=10, name="Build", check_suite_id=503)
         self.write_scenario(
-            pull=pull("head-1", [check("build-x", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=503, workflow=10)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("build-x", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=503, workflow=10)]),
             census=[census(running)],
         )
         _, output = self.census_wait("--check", "build-x")
@@ -2595,7 +3193,7 @@ class WaitCommandsTest(unittest.TestCase):
         finishing = workflow_run(102, [workflow_job(1001, "build", conclusion="cancelled", run_id=102)], status="in_progress", conclusion=None, workflow_id=9, check_suite_id=502)
         cancelled_check = check("build", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)
         self.write_scenario(
-            pull=pull("head-1", [cancelled_check]),
+            pull=pull("b111111111111111111111111111111111111111", [cancelled_check]),
             census=[census(running, finishing), census(*self.cancelled_duplicate())],
         )
         _, output = self.census_wait("--check", "build")
@@ -2607,7 +3205,7 @@ class WaitCommandsTest(unittest.TestCase):
         superseded = workflow_run(102, [workflow_job(1001, "lint", conclusion="cancelled", run_id=102)], status="in_progress", conclusion=None, workflow_id=9, check_suite_id=502)
         newest = workflow_run(103, [workflow_job(1002, "build", run_id=103)], workflow_id=9, check_suite_id=503)
         self.write_scenario(
-            pull=pull("head-1", [check("lint", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("lint", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
             census=[census(first, superseded, newest)],
         )
         _, output = self.census_wait("--check", "lint")
@@ -2618,7 +3216,7 @@ class WaitCommandsTest(unittest.TestCase):
         older = self.cancelled_duplicate()[0]
         passed = workflow_run(102, [workflow_job(1003, "build", run_id=102)], workflow_id=9, check_suite_id=502, attempt=2)
         self.write_scenario(
-            pull=pull("head-1", [check("shard-9", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("shard-9", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)]),
             census=[census(older, passed)],
         )
         _, output = self.census_wait("--check", "shard-9")
@@ -2635,7 +3233,7 @@ class WaitCommandsTest(unittest.TestCase):
         # A running workflow's check failed before its job census shows it.
         running = workflow_run(103, [workflow_job(1002, "lint", "in_progress", None, run_id=103)], status="in_progress", conclusion=None, workflow_id=10, name="Lint", check_suite_id=503)
         self.write_scenario(
-            pull=pull("head-1", [check("lint", "COMPLETED", "FAILURE", app="github-actions", event="pull_request", suite_id=503, workflow=10)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("lint", "COMPLETED", "FAILURE", app="github-actions", event="pull_request", suite_id=503, workflow=10)]),
             census=[census(*self.cancelled_duplicate(), running)],
         )
         _, output = self.census_wait("--check", "lint")
@@ -2649,7 +3247,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(census=[census(*self.cancelled_duplicate(), running)])
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--all-workflows",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
         )
         self.assertEqual(output["state"], "waiting")
         self.assertIn("can be rerun once the other 1 workflow runs", output["reason"])
@@ -2667,7 +3265,7 @@ class WaitCommandsTest(unittest.TestCase):
         cancelled_check = check("build", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9)
         passed_check = check("build", "COMPLETED", "SUCCESS", app="github-actions", event="pull_request", suite_id=502, workflow=9)
         self.write_scenario(
-            pullsByRequest=[pull("head-1", [cancelled_check]), pull("head-1", [cancelled_check]), pull("head-1", [passed_check])],
+            pullsByRequest=[pull("b111111111111111111111111111111111111111", [cancelled_check]), pull("b111111111111111111111111111111111111111", [cancelled_check]), pull("b111111111111111111111111111111111111111", [passed_check])],
             census=[census(older, queued), census(older, queued), census(older, passed)],
         )
         _, output = self.census_wait("--check", "build")
@@ -2686,7 +3284,7 @@ class WaitCommandsTest(unittest.TestCase):
     def test_a_named_check_from_a_cancelled_duplicate_run_is_recoverable(self) -> None:
         # The run's jobs are also its check runs, numbered by its check suite.
         self.write_scenario(
-            pull=pull("head-1", [
+            pull=pull("b111111111111111111111111111111111111111", [
                 check("build", "COMPLETED", "SUCCESS", app="github-actions", event="pull_request", suite_id=501, workflow=9),
                 check("build", "COMPLETED", "CANCELLED", app="github-actions", event="pull_request", suite_id=502, workflow=9),
             ]),
@@ -2710,7 +3308,7 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(census=[census(workflow_run(101, matrix_jobs(2)))])
         _, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo",
-            "--pr", "7", "--head", "head-1", "--all-workflows",
+            "--pr", "7", "--head", "b111111111111111111111111111111111111111", "--all-workflows",
         )
         self.assertEqual(output["state"], "waiting")
         self.assertIn("stable", output["reason"])
@@ -2771,7 +3369,7 @@ class WaitCommandsTest(unittest.TestCase):
         )
         result, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--check", "CI", "--rest-page-size", "5",
+            "--head", "b111111111111111111111111111111111111111", "--check", "CI", "--rest-page-size", "5",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["state"], "satisfied")
@@ -2789,7 +3387,7 @@ class WaitCommandsTest(unittest.TestCase):
         )
         result, output = self.run_json(
             DELIVERY, "inspect", "checks-terminal", "--repo", "owner/repo", "--pr", "7",
-            "--head", "head-1", "--all-workflows", "--check", "CI", "--rest-page-size", "5",
+            "--head", "b111111111111111111111111111111111111111", "--all-workflows", "--check", "CI", "--rest-page-size", "5",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["metrics"]["rateLimitFallbacks"], 1)
@@ -2803,7 +3401,7 @@ class WaitCommandsTest(unittest.TestCase):
                         [sys.executable, str(DELIVERY), command, "checks-terminal",
                          "--rest-page-size", value],
                         text=True, capture_output=True, cwd=self.directory,
-                        env=self.environment, timeout=6,
+                        env=self.environment, timeout=PROCESS_GUARD,
                     )
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("--rest-page-size", result.stderr)
@@ -2848,27 +3446,148 @@ class WaitCommandsTest(unittest.TestCase):
         self.write_scenario(census=[census()])
         _, output = self.census_wait(deadline=self.short_deadline())
         self.assertEqual(output["state"], "timed-out")
+        self.assertEqual(output["reason"], "deadline reached; no workflow runs have appeared for the head")
         self.assertEqual(output["observation"]["runs"], [])
+        self.assertNotIn("listingLag", output["observation"])
+
+    def lagging(self, listed: list[dict], hidden: list[dict], unread: list[int] = (), **scenario: object) -> dict:
+        """A scenario whose run listing filtered by head_sha leaves out HIDDEN, and the runs of the UNREAD suites.
+
+        Seen on 2 Dec 2026: the listing returned none of a commit's runs for an
+        hour after both had passed, while the commit's check suites named them
+        and each run read by its id.
+        """
+        state = census(*listed, *hidden)
+        state["runPages"] = census(*listed)["runPages"]
+        suites = [{"databaseId": item["run"]["check_suite_id"], "workflowRun": {"databaseId": item["run"]["id"]}}
+                  for item in [*listed, *hidden] if item["run"].get("check_suite_id") is not None]
+        suites += [{"databaseId": suite, "workflowRun": None} for suite in unread]
+        return dict(census=[state], suites=suites,
+                    runsById={str(item["run"]["id"]): item["run"] for item in hidden}, **scenario)
+
+    def test_all_workflows_reads_the_runs_the_filtered_listing_leaves_out(self) -> None:
+        for label, head, wait in (
+            ("pull request", "b111111111111111111111111111111111111111", lambda: self.census_wait()),
+            ("merge commit", self.MERGE, lambda: self.commit_wait("--all-workflows")),
+        ):
+            with self.subTest(label):
+                self.reset_census()
+                runs = [workflow_run(101, matrix_jobs(2), head=head, event="push", check_suite_id=501),
+                        workflow_run(202, matrix_jobs(1, run_id=202), head=head, check_suite_id=502)]
+                self.write_scenario(**self.lagging([], runs, commit=self.merge_commit()))
+                result, output = wait()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output["state"], "satisfied", output["reason"])
+                self.assertEqual([run["id"] for run in output["observation"]["runs"]], [101, 202])
+                self.assertEqual(output["observation"]["listingLag"], {"suites": [501, 502], "readById": [101, 202], "unread": []})
+                self.assertIn("GitHub's run listing for the head left out 2 runs, read by id", output["reason"])
+                self.assertNotIn("noRuns", output["observation"])
+
+    def test_all_workflows_waits_for_a_run_the_listing_leaves_out_and_github_does_not_name(self) -> None:
+        # Without the check suites, the one listed run that passed would make the census complete.
+        self.write_scenario(**self.lagging([workflow_run(101, matrix_jobs(2), check_suite_id=501)], [], unread=[502]))
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertEqual(output["observation"]["listingLag"], {"suites": [502], "readById": [], "unread": [502]})
+        self.assertEqual(output["reason"], (
+            "deadline reached; GitHub's run listing for the head leaves out the workflow runs of its GitHub Actions "
+            "check suites 502, and GitHub does not name those runs yet"
+        ))
+
+    def test_a_check_suite_without_a_listed_run_is_no_silent_head(self) -> None:
+        # The head has a run GitHub has not listed: it is not waiting on mergeability.
+        self.silent_pull(**self.lagging([], [], unread=[502]))
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertNotIn("noRuns", output["observation"])
+        self.assertIn("check suites 502", output["reason"])
+
+    def test_a_run_github_does_not_name_holds_a_cancelled_duplicate_rerun(self) -> None:
+        # The unnamed run may still be going and share the rerun's concurrency group.
+        self.write_scenario(**self.lagging(list(self.cancelled_duplicate()), [], unread=[999]))
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertIn("check suites 999", output["reason"])
+        self.assertNotIn("rerun", output["reason"])
+
+    def test_an_incomplete_or_overlapping_suite_census_is_read_again(self) -> None:
+        listed = workflow_run(101, matrix_jobs(2), check_suite_id=501)
+        suite = lambda number, run=None: {"databaseId": number, "workflowRun": {"databaseId": run} if run else None}
+        for label, pages, error in (
+            ("short", [{"totalCount": 2, "nodes": [suite(501, 101)]}], "listed 1 of 2"),
+            ("overlapping", [{"totalCount": 2, "nodes": [suite(501, 101)]}, {"totalCount": 2, "nodes": [suite(501, 101)]}],
+             "list suite 501 twice"),
+            ("count changed", [{"totalCount": 2, "nodes": [suite(501, 101)]}, {"totalCount": 3, "nodes": [suite(502)]}],
+             "count changed"),
+        ):
+            with self.subTest(label):
+                self.reset_census()
+                self.write_scenario(**self.lagging([listed], []), suitePages=pages)
+                _, output = self.census_wait(deadline=self.short_deadline())
+                # Without a complete suite census the one listed run would be the whole census.
+                self.assertEqual(output["state"], "timed-out", output["reason"])
+                self.assertIn(error, output["reason"])
+                self.assertGreater(output["metrics"]["retries"], 0)
+
+    def test_a_failed_last_read_keeps_what_the_wait_still_waited_for(self) -> None:
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []), failFrom=1)
+        state = self.directory / "merge.json"
+        arguments = (DELIVERY, "wait", "pr-merged", "--repo", "owner/repo", "--pr", "7",
+                     "--head", "b111111111111111111111111111111111111111", "--interval", "0.05", "--state", str(state))
+        # The first read must succeed before the deadline, so the helper gets room to start.
+        room = (datetime.now(timezone.utc) + timedelta(seconds=STARTUP_ROOM)).isoformat()
+        _, output = self.run_json(*arguments, "--deadline", room)
+        self.assertEqual(output["state"], "timed-out")
+        self.assertTrue(output["reason"].startswith("deadline reached; pull request remains open; the last read failed: "), output["reason"])
+        # A resumed wait whose every read fails still knows it from the checkpoint.
+        _, output = self.run_json(*arguments, "--deadline", self.short_deadline())
+        self.assertTrue(output["reason"].startswith("deadline reached; pull request remains open; the last read failed: "), output["reason"])
+
+    def test_an_interrupted_wait_keeps_what_it_still_waited_for(self) -> None:
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []))
+        state = self.directory / "merge.json"
+        arguments = [sys.executable, str(DELIVERY), "wait", "pr-merged", "--repo", "owner/repo", "--pr", "7",
+                     "--head", "b111111111111111111111111111111111111111", "--interval", "0.05", "--state", str(state), "--json"]
+        process = subprocess.Popen([*arguments, "--deadline", self.deadline()], cwd=self.directory, env=self.environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        end = time.monotonic() + WAIT_GUARD
+        while time.monotonic() < end and "remains open" not in (state.read_text() if state.exists() else ""):
+            time.sleep(0.05)
+        process.terminate()
+        stdout, _ = process.communicate(timeout=PROCESS_GUARD)
+        self.assertEqual(json.loads(stdout)["state"], "cancelled")
+        # Resumed with GitHub unreachable, it still says what it waited for.
+        self.write_scenario(pull=pull("b111111111111111111111111111111111111111", []), failFrom=0)
+        _, output = self.run_json(*arguments[1:-1], "--deadline", self.short_deadline())
+        self.assertTrue(output["reason"].startswith("deadline reached; pull request remains open; the last read failed: "), output["reason"])
+
+    def test_the_listing_is_checked_against_rest_check_suites_while_graphql_is_rate_limited(self) -> None:
+        self.write_scenario(**self.lagging([workflow_run(101, matrix_jobs(2), check_suite_id=501)], [], suitesRateLimited=True,
+                                           restSuites=[{"id": 501}, {"id": 502}]))
+        _, output = self.census_wait(deadline=self.short_deadline())
+        self.assertEqual(output["state"], "timed-out", output["reason"])
+        self.assertEqual(output["observation"]["listingLag"], {"suites": [502], "readById": [], "unread": [502]})
+        self.assertGreater(output["metrics"]["rateLimitFallbacks"], 0)
 
     def test_all_workflows_invalidates_a_changed_head(self) -> None:
         self.write_scenario(
-            pull=pull("head-2", []), census=[census(workflow_run(101, matrix_jobs(2)))],
-            compare={"head-2...head-1": {"status": "behind"}},
+            pull=pull("c222222222222222222222222222222222222222", []), census=[census(workflow_run(101, matrix_jobs(2)))],
+            compare={"c222222222222222222222222222222222222222...b111111111111111111111111111111111111111": {"status": "behind"}},
         )
         _, output = self.census_wait()
         self.assertEqual(output["state"], "invalidated")
-        self.assertEqual(output["observation"]["head"], "head-2")
+        self.assertEqual(output["observation"]["head"], "c222222222222222222222222222222222222222")
         self.assertIn("a later commit than the expected one", output["reason"])
 
     def test_all_workflows_waits_for_github_to_move_the_head_after_a_push(self) -> None:
         self.write_scenario(
-            pullsByRequest=[pull("head-0", [])] * 4 + [pull("head-1", [])],
+            pullsByRequest=[pull("a000000000000000000000000000000000000000", [])] * 4 + [pull("b111111111111111111111111111111111111111", [])],
             census=[census(workflow_run(101, matrix_jobs(2)))],
-            compare={"head-0...head-1": {"status": "ahead"}},
+            compare={"a000000000000000000000000000000000000000...b111111111111111111111111111111111111111": {"status": "ahead"}},
         )
         _, output = self.census_wait()
         self.assertEqual(output["state"], "satisfied", output["reason"])
-        self.assertEqual(output["observation"]["head"], "head-1")
+        self.assertEqual(output["observation"]["head"], "b111111111111111111111111111111111111111")
 
     def test_all_workflows_refuses_a_pull_request_without_a_head(self) -> None:
         self.write_scenario(pull={"headRefOid": None}, census=[census(workflow_run(101, matrix_jobs(2)))])
@@ -2882,7 +3601,7 @@ class WaitCommandsTest(unittest.TestCase):
         missing_run_total = dict(good, runPages=[{"workflow_runs": good["runPages"][0]["workflow_runs"]}])
         missing_runs = dict(good, runPages=[{"total_count": 1}])
         missing_job_total = dict(good, jobPages={"101": [{"jobs": matrix_jobs(2)}]})
-        other_head = census(workflow_run(101, matrix_jobs(2), head="head-2"))
+        other_head = census(workflow_run(101, matrix_jobs(2), head="c222222222222222222222222222222222222222"))
         for name, state in (
             ("missing run total", missing_run_total),
             ("missing runs", missing_runs),
@@ -2915,14 +3634,14 @@ class WaitCommandsTest(unittest.TestCase):
     def test_all_workflows_also_gates_named_third_party_checks(self) -> None:
         workflows = census(workflow_run(101, matrix_jobs(2)))
         self.write_scenario(
-            pull=pull("head-1", [check("Vercel", "IN_PROGRESS", None)]),
+            pull=pull("b111111111111111111111111111111111111111", [check("Vercel", "IN_PROGRESS", None)]),
             census=[workflows],
         )
         _, output = self.census_wait("--check", "Vercel", deadline=self.short_deadline())
         self.assertEqual(output["state"], "timed-out")
         self.reset_census()
         self.write_scenario(
-            pull=pull("head-1", [check("Vercel", "COMPLETED", "SUCCESS")]),
+            pull=pull("b111111111111111111111111111111111111111", [check("Vercel", "COMPLETED", "SUCCESS")]),
             census=[workflows],
         )
         _, output = self.census_wait("--check", "Vercel")
@@ -2931,7 +3650,7 @@ class WaitCommandsTest(unittest.TestCase):
 
     def test_all_workflows_reports_a_failed_named_check_at_once_and_once(self) -> None:
         self.write_scenario(
-            pull=pull("head-1", [
+            pull=pull("b111111111111111111111111111111111111111", [
                 check("Preview", "IN_PROGRESS", None),
                 check("Review", "COMPLETED", "FAILURE", "2026-08-12T08:00:00Z"),
                 check("Review", "COMPLETED", "FAILURE", "2026-08-12T08:00:02Z"),
