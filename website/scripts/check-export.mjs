@@ -72,7 +72,7 @@ function title(markdown) {
 // The recordings the terminal players in some HTML play, in order, as
 // absolute URLs, each with the terminal size its box is reserved at:
 // each player's caption links the file it plays, and its screen carries
-// the size (components/terminal-cast.tsx).
+// the size as --cast-cols and --cast-rows (components/terminal-cast.tsx).
 // A player that does not link the player's licence reads as
 // '(no licence link)', one without a reserved size as
 // '<url> (no reserved size)'.
@@ -81,16 +81,41 @@ function recordings(html) {
     const hrefs = [...m[0].matchAll(/<a\s[^>]*href="([^"]+)"/g)].map((a) => decode(a[1]));
     if (!hrefs.includes(`${basePath}/licenses/terminal-player.txt`)) return '(no licence link)';
     if (!hrefs[0]) return '(no link)';
-    const size = m[0].match(/<div class="terminal-cast-screen" style="--cast-cols:(\d+);--cast-rows:(\d+)"/);
-    return `${new URL(hrefs[0], `${siteOrigin}/`).href} ${size ? `${size[1]}x${size[2]}` : '(no reserved size)'}`;
+    const screen = m[0].match(/<div\s[^>]*class="terminal-cast-screen"[^>]*>/)?.[0] ?? '';
+    const style = Object.fromEntries(
+      decode(screen.match(/\sstyle="([^"]*)"/)?.[1] ?? '')
+        .split(';')
+        .map((declaration) => declaration.split(':').map((part) => part.trim())),
+    );
+    const [cols, rows] = [style['--cast-cols'], style['--cast-rows']];
+    const size = /^\d+$/.test(cols ?? '') && /^\d+$/.test(rows ?? '') ? `${cols}x${rows}` : '(no reserved size)';
+    return `${new URL(hrefs[0], `${siteOrigin}/`).href} ${size}`;
   });
 }
 // A recording under docs/casts/: its absolute URL, and the player
-// recordings() should list for it.
+// recordings() should list for it, sized from the header of the copy in
+// the export, which is the file the player fetches.
 function recording(castFile) {
-  const url = `${siteUrl}/docs-casts/${rel(path.join(docsSource, 'casts'), castFile)}`;
-  const { cols, rows } = castSize(castFile);
+  const fromCasts = rel(path.join(docsSource, 'casts'), castFile);
+  const url = `${siteUrl}/docs-casts/${fromCasts}`;
+  const exported = path.join(out, 'docs-casts', fromCasts);
+  if (!fs.existsSync(exported)) return { url, player: `${url} (not in the export)` };
+  const { cols, rows } = castSize(exported);
   return { url, player: `${url} ${cols}x${rows}` };
+}
+// Whether the stylesheets some HTML links size a player's reserved box
+// from its --cast-cols and --cast-rows (app/global.css): the figure is
+// the size container and the screen's height is computed from both.
+function sizesPlayers(html) {
+  const css = [...html.matchAll(/<link\s[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
+    .map((m) => served(decode(m[1])))
+    .filter((file) => file !== undefined)
+    .map(read)
+    .join('\n');
+  return (
+    /\.terminal-cast\{[^}]*container-type:\s*inline-size/.test(css) &&
+    /\.terminal-cast-screen\{[^}]*height:\s*calc\([^;}]*var\(--cast-rows\)[^;}]*var\(--cast-cols\)/.test(css)
+  );
 }
 const sameSet = (where, actual, expected) => {
   const missing = [...expected].filter((url) => !actual.has(url));
@@ -191,6 +216,9 @@ const homePlayers = fs.existsSync(home) ? recordings(read(home)) : [];
 if (homePlayers.join(', ') !== hero) {
   fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${hero}`);
 }
+if (fs.existsSync(home) && !sizesPlayers(read(home))) {
+  fail('index.html: its stylesheets do not size the terminal player\'s reserved box (app/global.css)');
+}
 
 // The llms.txt section a page is listed under: the title in the
 // meta.json of its top-level docs/ folder, or of docs/ itself.
@@ -251,6 +279,9 @@ for (const page of pages) {
   const players = recordings(article);
   if (players.join(', ') !== castPlayers.join(', ')) {
     fail(`${where}: its source plays ${castPlayers.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
+  }
+  if (players.length > 0 && !sizesPlayers(html)) {
+    fail(`${where}: its stylesheets do not size the terminal player's reserved box (app/global.css)`);
   }
 
   // 3. Every heading has an id, and the table of contents lists every

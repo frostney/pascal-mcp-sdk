@@ -30,17 +30,22 @@ function findRepoRoot(dir) {
   return current;
 }
 
-// The terminal size a recording was made at, from its header line:
-// asciicast v3's `term.cols` and `term.rows`, v2's `width` and `height`.
-// The site reserves the player's box from it before the player loads
+// The terminal size a recording was made at, from its header line, as
+// the player reads it for the header's version: asciicast v3's
+// `term.cols` and `term.rows`, v2's `width` and `height`. The site
+// reserves the player's box from it before the player loads
 // (components/terminal-cast.tsx), so a recording without one fails the
 // build here rather than jumping on the page.
 export function castSize(file) {
   const header = JSON.parse(fs.readFileSync(file, 'utf8').split('\n', 1)[0]);
-  const cols = header.term?.cols ?? header.width;
-  const rows = header.term?.rows ?? header.height;
+  const [cols, rows] =
+    header.version === 3
+      ? [header.term?.cols, header.term?.rows]
+      : header.version === 2
+        ? [header.width, header.height]
+        : [];
   if (!(Number.isInteger(cols) && cols > 0 && Number.isInteger(rows) && rows > 0)) {
-    throw new Error(`${file}: its header gives no terminal size`);
+    throw new Error(`${file}: its header gives no asciicast v2 or v3 terminal size`);
   }
   return { cols, rows };
 }

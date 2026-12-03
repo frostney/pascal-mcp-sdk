@@ -77,7 +77,9 @@ html {
    sets every --term-color-* to its defaults on .ap-player, and loads
    after this one, so the theme's class alone lost to it. */
 .ap-player.asciinema-player-theme-pascal-mcp-sdk {
-  --term-color-foreground: #e5e5e5;
+  /* #ebebeb keeps faint text, which the player draws at half opacity,
+     at 4.6:1 on the background (WCAG 2.2 AA asks 4.5:1). */
+  --term-color-foreground: #ebebeb;
   --term-color-background: var(--terminal-cast-background);
   --term-color-0: #262626;
   --term-color-1: #f87171;
