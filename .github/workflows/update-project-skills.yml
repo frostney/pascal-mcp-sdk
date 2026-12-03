@@ -4,8 +4,9 @@ name: Update project Agent Skills
 # refresh, validation and publishing. It refreshes the skills that
 # skills-lock.json lists (.agents/skills; .claude/skills is a symlink
 # into that tree), regenerates the AGENTS.md skills block when an
-# installed skill declares one, and opens or updates one draft pull
-# request when something changed; it never merges. An upstream
+# installed skill declares one, and opens one draft pull request
+# when something changed, or adds a commit to the open one and returns it
+# to draft; it never merges. An upstream
 # deletion or rename stops the run for a person to migrate (see the
 # maintain-project-skills runbook in known-good-route).
 #
