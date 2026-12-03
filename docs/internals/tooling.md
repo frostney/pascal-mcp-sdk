@@ -312,7 +312,8 @@ record: landing page + docs site in one deployment, `basePath`
   is reserved from the start: `remark-casts` reads the recording's
   terminal size from its header line and passes it to the player,
   whose CSS sizes the box from it, and a recording without one fails
-  the build.
+  the build. The post-build check measures each box in headless
+  Chromium with JavaScript off, before any player could load.
 - A `prebuild`/`predev` script syncs `docs/images/` into `public/`;
   the app also emits the SEO/AEO surfaces (sitemap, robots, per-page
   OG images, `llms.txt` / `llms-full.txt`, JSON-LD).

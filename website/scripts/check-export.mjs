@@ -16,7 +16,7 @@ import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
-import postcss from 'postcss';
+import { chromium } from 'playwright';
 import { visit } from 'unist-util-visit';
 import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
@@ -103,51 +103,6 @@ function recording(castFile) {
   if (!fs.existsSync(exported)) return { url, player: `${url} (not in the export)` };
   const { cols, rows } = castSize(exported);
   return { url, player: `${url} ${cols}x${rows}` };
-}
-// The export files of the stylesheets some HTML links for screens: each
-// <link rel="stylesheet"> with no media query, or "all" or "screen".
-function screenStylesheets(html) {
-  const files = [];
-  visit(fromHtml(html), 'element', (node) => {
-    if (node.tagName !== 'link' || !String(node.properties.rel ?? '').split(/[\s,]+/).includes('stylesheet')) return;
-    const media = String(node.properties.media ?? 'all').trim().toLowerCase();
-    const file = ['all', 'screen'].includes(media) ? served(String(node.properties.href ?? '')) : undefined;
-    if (file) files.push(file);
-  });
-  return files;
-}
-const parsedCss = new Map();
-// Whether the stylesheets some HTML links for screens size a player's
-// reserved box (app/global.css): .terminal-cast is the size container
-// (container-type: inline-size), and .terminal-cast-screen's height is
-// computed from both --cast-cols and --cast-rows. A rule counts only
-// outside conditional at-rules such as @media and @supports.
-function sizesPlayers(html) {
-  let container = false;
-  let height = false;
-  for (const file of screenStylesheets(html)) {
-    if (!parsedCss.has(file)) parsedCss.set(file, postcss.parse(read(file)));
-    parsedCss.get(file).walkDecls((decl) => {
-      const rule = decl.parent;
-      if (rule?.type !== 'rule') return;
-      for (let up = rule.parent; up && up.type !== 'root'; up = up.parent) {
-        if (up.type !== 'atrule' || up.name !== 'layer') return;
-      }
-      const value = decl.value.replace(/\s+/g, '');
-      if (rule.selectors.includes('.terminal-cast') && decl.prop === 'container-type' && value === 'inline-size') {
-        container = true;
-      }
-      if (
-        rule.selectors.includes('.terminal-cast-screen') &&
-        decl.prop === 'height' &&
-        value.includes('var(--cast-cols)') &&
-        value.includes('var(--cast-rows)')
-      ) {
-        height = true;
-      }
-    });
-  }
-  return container && height;
 }
 const sameSet = (where, actual, expected) => {
   const missing = [...expected].filter((url) => !actual.has(url));
@@ -248,9 +203,9 @@ const homePlayers = fs.existsSync(home) ? recordings(read(home)) : [];
 if (homePlayers.join(', ') !== hero) {
   fail(`index.html: plays ${homePlayers.join(', ') || 'no recording'}, expected ${hero}`);
 }
-if (fs.existsSync(home) && !sizesPlayers(read(home))) {
-  fail('index.html: its stylesheets do not size the terminal player\'s reserved box (app/global.css)');
-}
+// The pages with a terminal player, whose reserved boxes step 11
+// measures.
+const playerPages = homePlayers.length > 0 ? [{ url: `${siteUrl}/`, where: 'index.html' }] : [];
 
 // The llms.txt section a page is listed under: the title in the
 // meta.json of its top-level docs/ folder, or of docs/ itself.
@@ -312,9 +267,7 @@ for (const page of pages) {
   if (players.join(', ') !== castPlayers.join(', ')) {
     fail(`${where}: its source plays ${castPlayers.join(', ') || 'no recording'}, its players ${players.join(', ') || 'none'}`);
   }
-  if (players.length > 0 && !sizesPlayers(html)) {
-    fail(`${where}: its stylesheets do not size the terminal player's reserved box (app/global.css)`);
-  }
+  if (players.length > 0) playerPages.push({ url: page.url, where });
 
   // 3. Every heading has an id, and the table of contents lists every
   // h2 and h3 and links only to the article's headings.
@@ -515,6 +468,54 @@ else {
   }
 }
 
+// 11. Each terminal player's box is reserved before the player loads
+// (issue #143). Chromium renders each page with a player from the
+// export with JavaScript off, so the player never mounts, at a phone's
+// and a laptop's window width. Each .terminal-cast-screen must already
+// be as tall as asciinema-player 3 draws its terminal at that width
+// (app/global.css): (rows + 7/6) / (cols + 2.5) x 20/9 of the width,
+// plus the 32 px control bar. Anything in the stylesheets that drops,
+// overrides or invalidates that height fails here.
+if (playerPages.length > 0) {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [390, 1280]) {
+      const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width, height: 800 } });
+      // Serve the export as GitHub Pages would, and nothing else.
+      await context.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        const file = url.origin === siteOrigin ? served(url.pathname) : undefined;
+        await (file ? route.fulfill({ path: file }) : route.abort());
+      });
+      const page = await context.newPage();
+      for (const { url, where } of playerPages) {
+        await page.goto(url, { waitUntil: 'load' });
+        const boxes = await page.$$eval('.terminal-cast-screen', (screens) =>
+          screens.map((screen) => {
+            const style = getComputedStyle(screen);
+            const { width: boxWidth, height } = screen.getBoundingClientRect();
+            const [cols, rows] = ['--cast-cols', '--cast-rows'].map((name) => Number(style.getPropertyValue(name)));
+            return { boxWidth, height, cols, rows };
+          }),
+        );
+        if (boxes.length === 0) fail(`${where}: no .terminal-cast-screen at a ${width} px window`);
+        for (const { boxWidth, height, cols, rows } of boxes) {
+          const expected = ((boxWidth * (rows + 7 / 6)) / (cols + 2.5)) * (20 / 9) + 32;
+          if (!(Math.abs(height - expected) <= 1)) {
+            fail(
+              `${where}: at a ${width} px window its terminal player's box is ${height.toFixed(1)} px tall ` +
+                `before the player loads, ${expected.toFixed(1)} px expected (app/global.css)`,
+            );
+          }
+        }
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 if (failures.length > 0) {
   console.error(`check-export: ${failures.length} problem(s) in ${out}`);
   for (const failure of failures) console.error(`  - ${failure}`);
@@ -523,5 +524,6 @@ if (failures.length > 0) {
 console.log(
   `check-export: ${htmlFiles.length} pages, ${pages.length} of them docs pages, and ` +
     `${markdownFiles.length} Markdown files OK (links, anchors, tables, heading ids, ` +
-    'tables of contents, diagrams, recordings, page actions, JSON-LD, llms files, sitemap, search)',
+    'tables of contents, diagrams, recordings and their reserved boxes, page actions, JSON-LD, ' +
+    'llms files, sitemap, search)',
 );
