@@ -24,15 +24,17 @@ on:
 # contents: read, and only its publish job reads the artifact and writes
 # the branch and the pull request.
 permissions:
-  actions: read
+  actions: write
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
   update:
-    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@70d1b117e5fd56219ce148e3987fbec20c8acff3
+    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@7f9b0a08709e1779be1534fcc9f6375cef0bc1d6
     with:
       skills-root: "."
       skills-cli-version: "1.5.23"
       pr-branch: "chore/agent-skills-bump"
+      ci-workflow: "pr.yml"
       pr-title: "chore(skills): sync provisioned skills"
