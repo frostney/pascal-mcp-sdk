@@ -36,5 +36,4 @@ jobs:
       skills-root: "."
       skills-cli-version: "1.5.23"
       pr-branch: "chore/agent-skills-bump"
-      ci-workflow: "pr.yml"
       pr-title: "chore(skills): sync provisioned skills"
