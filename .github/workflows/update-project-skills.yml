@@ -33,9 +33,12 @@ permissions:
 
 jobs:
   update:
-    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@8ee85dc5e42a2ce52c99c21a0aefd8748f98b0c1
+    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@8dff3c257048d9a382cafc0d88f1b8c84d87727b
     with:
       skills-root: "."
       skills-cli-version: "1.5.23"
       pr-branch: "chore/agent-skills-bump"
       pr-title: "chore(skills): sync provisioned skills"
+      app-id: ${{ vars.SKILLS_APP_ID }}
+    secrets:
+      app-private-key: ${{ secrets.SKILLS_APP_PRIVATE_KEY }}
