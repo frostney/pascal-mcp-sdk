@@ -209,6 +209,11 @@ update, merge the freshly fetched remote base and push normally.
   never justifies the layer fallback below, an administrator merge or any
   other bypass of the repository's protections. Handle any other result as
   that result.
+- A layer that `gh stack link` opened can get no workflow run at all while
+  GitHub never computes its mergeability. `checks-terminal --all-workflows
+  --pr <layer>` then reports `stalled` after ten minutes, naming the workflows that can be
+  dispatched on the layer's branch; handle it as `delivery-wait`'s Results
+  section says.
 - A stack merges whole. Before merging a prefix, count the layers above it:
   the squash merge leaves each of them conflicting with the base, so each
   needs the rebase, a CI run and its readiness again. Merge a prefix only when
@@ -362,6 +367,25 @@ obtain a guard directory and only the new Git configuration fields. Merge those
 fields into the child process environment at creation. Do not change a running
 worker's environment and assume its children receive the update, and do not
 disable or replace the supplied hook when launching the native command.
+
+gh-stack runs `git push` with its output captured and shows it only inside
+its error after a failed push, so the repository's own pre-push hook, such as
+a lint or test gate, runs unseen while it runs, and after a successful push is
+not shown at all. The guard's hook writes that hook's output, and its
+refusals where it can write the file, to `pre-push.log` in the guard
+directory. `run` names that file before the command starts and streams it to
+its stderr as the push runs, so a long gate shows its progress; under `run`
+the hook keeps the gate's output only in the file, so a failed push does not
+repeat the gate inside gh's error, which still ends with the guard's one-line
+refusal. Without `run`, as for a plain `git push` with the configuration from
+`prepare` above, the hook also writes the gate's output and its refusals to
+its own stderr, and a reader of that stderr that stops holds neither the log
+nor the push. The repository hook writes into a pipe, not a
+terminal: its stdout comes out with its stderr, colour and progress bars that
+need a terminal are off, and output it buffers arrives in bursts. A process it
+leaves running in the background holds the push at most two seconds after the
+hook exits; what that process writes later is lost, and its next write once
+the hook has exited ends it, so redirect such a process's output.
 
 ## Open a layer's pull request
 

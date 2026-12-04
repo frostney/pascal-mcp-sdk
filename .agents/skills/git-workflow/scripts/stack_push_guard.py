@@ -10,7 +10,10 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import queue
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 import urllib.parse
 import uuid
@@ -635,6 +638,7 @@ def original_hook_environment(config):
         raise GuardError("guard configuration environment changed")
     del environment[f"GIT_CONFIG_KEY_{index}"]
     del environment[f"GIT_CONFIG_VALUE_{index}"]
+    environment.pop(STREAMED, None)
     if config["originalConfigCount"] is None:
         environment.pop("GIT_CONFIG_COUNT", None)
     else:
@@ -642,7 +646,162 @@ def original_hook_environment(config):
     return environment
 
 
+# git runs the pre-push hook under whatever started the push. gh-stack (v0.3.0)
+# captures git's output and shows it only inside its error after a failed push,
+# so the repository's own gate runs unseen while it runs, and after a
+# successful push not at all. The hook keeps that output, and its refusals, in
+# this file of the guard directory, and `run` streams the file to its own
+# stderr while the command runs. Under `run` (STREAMED set) the hook keeps the
+# gate's output only in the file, so a failed push does not repeat the gate
+# inside gh's error, where the guard's one-line refusal still appears;
+# otherwise, as for a plain `git push` after `prepare`, it also writes the
+# gate's output to its own stderr.
+HOOK_LOG = "pre-push.log"
+STREAMED = "KGR_PUSH_GUARD_STREAMED"
+
+
+def refusal(error):
+    return "Error: Push guard: " + str(error)
+
+
+def raw_stderr(chunk):
+    """Write CHUNK to file descriptor 2 with no interpreter lock held.
+
+    A thread blocked here, because whatever reads stderr has stopped, holds
+    no lock that interpreter shutdown needs, so it cannot turn an admitted
+    push into a crash.
+    """
+    view = memoryview(chunk)
+    try:
+        while view:
+            view = view[os.write(2, view):]
+    except OSError:
+        pass
+
+
+def to_stderr(chunk):
+    """Write CHUNK to stderr; a closed or broken stderr never decides a push."""
+    try:
+        sys.stderr.buffer.write(chunk)
+        sys.stderr.buffer.flush()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+# How long the copy of a finished hook's output may still run. A process the
+# gate left running in the background inherits the pipe and keeps it open, so
+# the copy stops this long after the hook exits rather than holding the push
+# until that process ends. What it writes later is lost, and once the hook has
+# exited its next write ends it with SIGPIPE.
+COPY_GRACE = 2
+
+
+def note(log, text):
+    """Append TEXT to the hook log, if one is open; logging never decides a push."""
+    if log is None:
+        return
+    try:
+        log.write(text.encode("utf-8") if isinstance(text, str) else text)
+        log.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def open_log(directory):
+    try:
+        return (Path(directory) / HOOK_LOG).open("ab")
+    except OSError:
+        return None
+
+
+def close_log(log):
+    if log is not None:
+        try:
+            log.close()
+        except OSError:
+            pass
+
+
+def run_logged(command, data, environment, log):
+    """Run the original hook with its stdout and stderr copied to the log as they arrive, and,
+    unless `run` streams the log (STREAMED), to stderr too.
+
+    The hook's stdout reaches stderr too: both share one pipe, so the gate sees
+    no terminal. The copy to stderr runs on its own thread, so a reader of
+    stderr that stops neither holds the log back nor the push.
+    """
+    lock = threading.Lock()
+    finished = threading.Event()
+    echo = os.environ.get(STREAMED) != "1"
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               env=environment)
+
+    echoes = queue.Queue()
+
+    def copy():
+        for chunk in iter(lambda: process.stdout.read1(65536), b""):
+            # The lock only keeps a write off a closed log.
+            with lock:
+                if finished.is_set():
+                    return
+                note(log, chunk)
+            if echo:
+                echoes.put(chunk)
+
+    def echo_chunks():
+        while True:
+            raw_stderr(echoes.get())
+            echoes.task_done()
+
+    if echo:
+        threading.Thread(target=echo_chunks, daemon=True).start()
+
+    def feed():
+        try:
+            process.stdin.write(data)
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+
+    copier = threading.Thread(target=copy, daemon=True)
+    copier.start()
+    threading.Thread(target=feed, daemon=True).start()
+    try:
+        code = process.wait()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    started = time.monotonic()
+    copier.join(COPY_GRACE)
+    with lock:
+        finished.set()
+    # What was copied reaches stderr before the hook exits, unless stderr has
+    # stopped taking it.
+    while echoes.unfinished_tasks and time.monotonic() - started < COPY_GRACE:
+        time.sleep(0.01)
+    return code
+
+
 def hook(config_path, remote, url):
+    # The guard directory holds the hook's config, so a refusal of the config
+    # itself is logged there too.
+    log = open_log(Path(config_path).parent)
+    try:
+        checked_hook(config_path, remote, url, log)
+    except Exception as error:
+        note(log, refusal(error) + "\n")
+        raise
+    finally:
+        close_log(log)
+
+
+def checked_hook(config_path, remote, url, log):
     config = read_record(config_path)
     root = Path(config["directory"])
     if (Path(config_path).resolve().parent != root or Path(__file__).resolve() != root / "guard.py"
@@ -651,6 +810,7 @@ def hook(config_path, remote, url):
         raise GuardError("frozen guard configuration or runtime changed")
     receipt = {"accepted": False, "admissionDigest": digest(config["admission"]), "pid": os.getpid(),
                "at": datetime.now(timezone.utc).isoformat()}
+    note(log, f"Push guard: pre-push to {remote} at {receipt['at']}\n")
     try:
         if str(Path.cwd().resolve()) != config["admission"]["directory"]:
             raise GuardError("checkout identity changed")
@@ -663,15 +823,16 @@ def hook(config_path, remote, url):
         receipt["pullRequests"] = pull_requests
         environment = original_hook_environment(config)
         if config["originalPrePush"]:
-            result = subprocess.run([config["originalPrePush"], remote, url], input=data, env=environment)
-            if result.returncode:
+            note(log, f"Push guard: running the repository's pre-push hook {config['originalPrePush']}\n")
+            if run_logged([config["originalPrePush"], remote, url], data, environment, log):
                 raise GuardError("original pre-push hook rejected publication")
         receipt.update(accepted=True, updates=updates)
     except Exception as error:
-        receipt["error"] = "Error: Push guard: " + str(error)
+        receipt["error"] = refusal(error)
         raise
     finally:
         write_once(root / ("check-" + str(uuid.uuid4()) + ".json"), receipt)
+    note(log, "Push guard: push admitted\n")
 
 
 # The guard follows the latest gh-stack release (checked at tag v0.3.0, 2a49e67)
@@ -729,15 +890,45 @@ def validate_native_command(command, admission):
     raise GuardError("unsupported native publication command; do not bypass hooks")
 
 
+def stream_log(path, done):
+    """Copy what the hook appends to `path` to stderr until `done` is set, then copy the rest."""
+    position = 0
+    while True:
+        finished = done.is_set()
+        try:
+            with path.open("rb") as stream:
+                stream.seek(position)
+                chunk = stream.read()
+        except FileNotFoundError:
+            chunk = b""
+        if chunk:
+            position += len(chunk)
+            if not to_stderr(chunk):
+                return
+        if finished:
+            return
+        time.sleep(0.2)
+
+
 def main(argv=None):
-    if sys.version_info < (3, 11):
-        raise GuardError("Python 3.11 or newer is required")
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "_hook":
-        if len(argv) != 4:
-            raise GuardError("invalid hook invocation")
+        try:
+            if sys.version_info < (3, 11):
+                raise GuardError("Python 3.11 or newer is required")
+            if len(argv) != 4:
+                raise GuardError("invalid hook invocation")
+        except GuardError as error:
+            # Best effort: the config's directory is the guard's, when it is one.
+            if len(argv) > 1 and (Path(argv[1]).parent / "admission.json").is_file():
+                log = open_log(Path(argv[1]).parent)
+                note(log, refusal(error) + "\n")
+                close_log(log)
+            raise
         hook(*argv[1:])
         return 0
+    if sys.version_info < (3, 11):
+        raise GuardError("Python 3.11 or newer is required")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("prepare", "run"))
     parser.add_argument("--admission", required=True, help="JSON file, or - for stdin; keep outside tracked/untracked work")
@@ -761,7 +952,18 @@ def main(argv=None):
     if args.operation == "prepare":
         print(json.dumps(prepared))
         return 0
-    result = subprocess.run(command, cwd=admission["directory"], env={**os.environ, **prepared["configuration"]})
+    log = Path(prepared["directory"]) / HOOK_LOG
+    print(f"Push guard: the pre-push hook's output, the repository's own gate included, is shown below and kept in {log}",
+          file=sys.stderr, flush=True)
+    done = threading.Event()
+    streamer = threading.Thread(target=stream_log, args=(log, done), daemon=True)
+    streamer.start()
+    try:
+        result = subprocess.run(command, cwd=admission["directory"],
+                                env={**os.environ, **prepared["configuration"], STREAMED: "1"})
+    finally:
+        done.set()
+        streamer.join()
     write_once(Path(prepared["directory"]) / "run.json", {"command": command, "exitCode": result.returncode})
     print(json.dumps({"guardDirectory": prepared["directory"], "exitCode": result.returncode}), file=sys.stderr)
     return result.returncode if result.returncode >= 0 else 128 - result.returncode
@@ -771,5 +973,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as error:
-        print("Error: Push guard: " + str(error), file=sys.stderr)
+        print(refusal(error), file=sys.stderr)
         sys.exit(1)

@@ -27,6 +27,10 @@ new repository or operation needs its own scope.
 ## Start or resume work
 
 - Resolve the base from the remote default; never hardcode `main`.
+- Before the first fetch, pull or fast-forward of new work, lock each
+  registered worktree whose checkout is missing and has no evidence it was
+  deleted, as [remove merged worktrees](#remove-merged-worktrees) describes:
+  automatic maintenance they can start prunes unlocked missing entries.
 - Make remote-default synchronization an automatic preflight for new work; do
   not ask permission to perform a safe clean update.
 - When new work starts from the local default branch, inspect status before
@@ -260,13 +264,17 @@ land, for at most one extra run per workflow duration.
 ### Declared staleness bound
 
 A repository may declare a default-branch staleness bound in the monitoring
-policy of its repository-root `ORCHESTRATION.md`: a limit on uncovered
-commits (`git rev-list --count --first-parent DECIDING-SHA..origin/DEFAULT`),
-on the deciding commit's age, or both. Without one there is no bound, only the
-sampler. A declared bound applies whenever the deciding run lags the tip,
-whatever the cause. A setting that is malformed or contradicts
-higher-authority instructions counts as already exceeded; report it. A
-required workflow with no counted run that succeeded or failed is past the bound.
+policy of its repository-root `ORCHESTRATION.md`: a limit on uncovered commits
+(`git rev-list --count --first-parent DECIDING-SHA..origin/DEFAULT`), on the
+deciding commit's age, or both. Read the file at the tip of the fetched remote
+default branch, not from the checkout, which can be behind it: the `source`
+the [delivery settings](../deliver/SKILL.md#delivery-settings) report, such as
+a fork's parent, or `git show origin/DEFAULT:ORCHESTRATION.md` after a fetch.
+Without a declared bound there is no bound, only the sampler. A declared bound
+applies whenever the deciding run lags the tip, whatever the cause. A setting
+that is malformed or contradicts higher-authority instructions counts as
+already exceeded; report it. A required workflow with no counted run that
+succeeded or failed is past the bound.
 
 Past the bound, merging pauses until a completed run brings the gap back
 within it. Await the run that does, with `delivery-wait`'s
@@ -302,8 +310,9 @@ result decides, and everything that became ready meanwhile merges.
 A merged worktree holds no work, but its checkout, dependencies and build
 output stay on disk, and parallel and delegated runs leave them behind until
 the disk fills. At each point that links here, remove every merged worktree
-that is safe to remove, whichever run created it, prune entries whose
-directory is gone, and report each worktree kept with its reason. Never stash,
+that is safe to remove, whichever run created it, remove the entry of a
+merged checkout shown to be deleted, not only missing, and report each
+worktree kept with its reason. Never stash,
 commit, discard or force-remove anything to make a worktree removable. Read
 [references/merged-worktrees.md](references/merged-worktrees.md) before
 removing or pruning any worktree.

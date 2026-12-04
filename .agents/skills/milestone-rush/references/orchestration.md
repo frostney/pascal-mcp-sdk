@@ -1,7 +1,10 @@
 # Repository-owned orchestration
 
 Inspect repository-root `ORCHESTRATION.md` before building the execution plan or
-spawning any worker.
+spawning any worker, at the tip of the fetched remote default branch as
+`git-workflow`'s
+[declared staleness bound](../../git-workflow/SKILL.md#declared-staleness-bound)
+reads it, not from the checkout, which can be behind it.
 
 ## Policy gate
 

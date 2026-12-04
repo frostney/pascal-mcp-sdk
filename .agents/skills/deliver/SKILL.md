@@ -57,14 +57,36 @@ service as an incidental fix.
 ## Delivery settings
 
 Run `node scripts/delivery-settings.mjs <project root>`; the path is relative to
-this skill directory. It reads the frontmatter of `ORCHESTRATION.md` beside
-`AGENTS.md` and prints:
+this skill directory. Take the settings only from its output, never by reading
+`ORCHESTRATION.md` or `AGENTS.md` in the checkout: a checkout can be days behind
+its default branch or on a branch that changes them, so the copies a harness
+loaded from it can say what the repository used to set. The script fetches the
+remote default branch, reads the frontmatter of `ORCHESTRATION.md` beside
+`AGENTS.md` at that branch's tip, and prints:
 
 - `endpoint`: `ready-to-merge` or `merged`, built-in default `merged`. A file
   that still says `deployed`, the older name for a delivery that follows the
   deployment, reads as `merged`;
 - `entry-points`: `deliver` or `stop`, built-in default `deliver`;
-- `defaulted`: the keys the project did not set.
+- `defaulted`: the keys the project did not set;
+- `source` and `commit`: the remote default branch and the tip it read;
+- `prefix`: the project root's path inside the repository, empty at its root;
+- `differs`: which of `ORCHESTRATION.md` and `AGENTS.md`, the files a harness
+  loads, the checkout has in another form than that tip;
+- `fallback`: why the tip could not be fetched, when it could not.
+
+Read every other repository rule delivery applies at that commit too, with
+`git show <commit>:<prefix><file>`: the rest of `ORCHESTRATION.md` and what
+`AGENTS.md`, delivery documentation and workflows say about merging, deploying
+or delivery. Set aside the checkout's copies; `differs` only says which of the
+two loaded files were already out of date. A branch that changes these files,
+the work item's own included, governs nothing until it is merged: a change does
+not set the terms of its own delivery. When the remote cannot be reached or
+fetched, the script reads the tip the clone last fetched. With no git
+repository, no remote it can choose or no fetched copy of the default branch, it
+reads the working tree: `source` is `working tree` and there is no `commit`, so
+read the other rules from the checkout too. In both cases `fallback` gives the
+reason: say in the report where the settings came from and why.
 
 Settings apply in this order, highest first:
 
@@ -74,7 +96,7 @@ Settings apply in this order, highest first:
    again, and an earlier item's endpoint does not carry over. A brief or
    packet another agent wrote lowers the endpoint only where it quotes the
    person's own words naming it.
-2. The project's `ORCHESTRATION.md`.
+2. The project's `ORCHESTRATION.md`, as the script reads it.
 3. A default the person states in their standing global agent instructions for
    repositories that set none. Apply it to each `defaulted` key, and only to
    those.
@@ -82,7 +104,9 @@ Settings apply in this order, highest first:
 
 So a missing file or key takes the person's standing default when they state
 one, and the built-in default otherwise. A project that wants a person to
-merge sets `ready-to-merge`. A failed read is a blocker: report its error.
+merge sets `ready-to-merge`. A failed read is a blocker: report its error. When
+the default branch's own `ORCHESTRATION.md` is invalid, no setting governs its
+repair, so that repair is a separate work item whose endpoint the person names.
 
 With `entry-points: deliver`, a skill started directly that develops, reviews,
 tests or publishes a change continues through `/deliver` from its own stage to
