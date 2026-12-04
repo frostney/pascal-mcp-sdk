@@ -157,8 +157,9 @@ The checks a PR needs to merge are listed in
   thin caller of known-good-route's reusable workflow that refreshes
   the skills `skills-lock.json` lists and opens a draft PR when they
   changed. A skill deleted or renamed upstream stops the run until it
-  is migrated by hand. As with the lwpt bump, CI on that PR waits for
-  **Approve workflows to run**.
+  is migrated by hand. It publishes as the skills GitHub App (the
+  `SKILLS_APP_ID` variable and `SKILLS_APP_PRIVATE_KEY` secret), so CI
+  on that PR starts on its own.
 
 The lwpt pin is the exact version of the `testing` dependency in
 `lwpt.toml`: the test framework comes from the same lwpt release tag
