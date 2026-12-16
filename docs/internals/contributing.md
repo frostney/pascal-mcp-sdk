@@ -34,8 +34,8 @@ flowchart LR
   [freepascal.org](https://www.freepascal.org/download.html). The
   library supports both releases in Delphi mode with flags in
   `source/units/MCP.inc`. Check the full version with `fpc -iW`.
-  Linux x64 CI pins each final release. Windows uses 3.2.2 and
-  macOS uses Homebrew.
+  See the [CI matrix](tooling.md#ci) for the compiler distribution
+  and version on each platform.
 - **lwpt** — the canonical build/test/format entry point, at the
   release this repository pins: the exact `testing` version in
   `lwpt.toml` (`bash .github/scripts/lwpt-version.sh` prints it; a
