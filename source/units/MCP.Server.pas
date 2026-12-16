@@ -3691,8 +3691,7 @@ begin
           // MCP.JSONRPC). Id-carrying invalid requests keep the reply.
           if not Msg.NotificationShaped then
           begin
-            AResponse := BuildErrorResponse(Msg.Id, Msg.ErrorCode,
-              Msg.ErrorMessage);
+            AResponse := InvalidMessageResponse(Msg);
             Result := True;
           end;
         end;

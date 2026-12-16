@@ -1418,7 +1418,7 @@ begin
   Open('"name":"tick",', '2.0');
   Expect<Boolean>(FStream <> nil).ToBe(True);
   Step(0);
-  Expect<Boolean>(Pos('"subscriptionId" : 2.', Captured) > 0).ToBe(True);
+  Expect<Boolean>(Pos('"io.modelcontextprotocol/subscriptionId" : 2.', Captured) > 0).ToBe(True);
 end;
 
 procedure TPushSuite.SetupTests;

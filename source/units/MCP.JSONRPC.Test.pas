@@ -1,5 +1,5 @@
 { MCP.JSONRPC.Test — the JSON-RPC 2.0 profile MCP mandates: request /
-  notification classification, the id rules (string or number, never
+  notification classification, the id rules (string or integer, never
   null), rejection of batches and non-object params, id preservation
   into error replies for malformed-but-parseable input, and the
   response builders (result / error shape, id cloning, null id for

@@ -708,6 +708,20 @@ function TMCPSession.CancelsActiveRequest(const ALine: string): Boolean;
 function MCPCancellationTarget(const ALine: string): TJSONData;
 ```
 
+Use a string or integer for the request id and the same value for
+`notifications/cancelled.params.requestId`. A numeric `2` matches `2.0`
+and `2e0`, never the string `"2"`. Integer nodes support the full
+`Int64` and `QWord` ranges. Values decoded as floating point must be
+integral and within ±2⁵³. `subscriptions/listen` keeps its stricter
+limit of ±(2⁵³ − 1). Use strings if your client cannot represent a large
+integer exactly.
+
+**Migrating clients.** Replace fractional ids with an integer or a
+string. A fractional id now gives `-32600` on ordinary calls and
+`-32602` on stream openings. A malformed cancellation is ignored.
+The shared parser preserves escaped Unicode and embedded `\u0000` in
+keys, arguments, request ids and raw schemas on both supported compilers.
+
 The session calls the poll on the handler's own thread whenever the
 handler asks `IsCancelled` and before each in-request notification,
 and only while the running request is not cancelled yet. Returning

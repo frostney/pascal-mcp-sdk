@@ -4,7 +4,7 @@ unit MCP.JSONRPC;
 // (spec revision 2026-07-28, "Base Protocol"): every accepted message
 // is a single JSON object. The batch-requiring 2025-03-26 legacy
 // revision is deliberately not advertised by this library. Request ids
-// are strings or numbers and MUST NOT be null, and params, when present,
+// are strings or integers and MUST NOT be null, and params, when present,
 // is an object. Wire framing (one message per line) belongs to the
 // transport (MCP.Transport.Stdio); this unit only turns one line into a
 // decoded message and result/error payloads back into single-line
@@ -118,10 +118,13 @@ function SerializeCompact(AData: TJSONData): string;
 // errors propagate.
 procedure MCPWriteStderrLine(const AText: string);
 
-// Whether two request ids name the same request, as
-// notifications/cancelled matches them: strings by decoded value,
-// integers by value, other numbers by float value; a string never
-// matches a number, and nil matches nothing. Both are borrowed.
+// MCP ids are strings or integers. Integral floats count within +-2^53.
+// Verified 2026-12-16:
+// https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
+function IsRequestId(AValue: TJSONData): Boolean;
+
+// Match by decoded value, with no conversion between strings and numbers.
+// Invalid ids never match. Both arguments are borrowed.
 function SameRequestId(ALeft, ARight: TJSONData): Boolean;
 
 // The 1-based offset of the first byte of AText that is not
@@ -131,10 +134,12 @@ function InvalidUTF8Offset(const AText: RawByteString): Integer;
 
 implementation
 
-{$IFDEF WINDOWS}
 uses
-  Windows;
-{$ENDIF}
+  {$IFDEF WINDOWS}
+  Windows,
+  {$ENDIF}
+
+  MCP.Numbers;
 
 {$IF FPC_FULLVERSION < 30204}
 // The 3.2.2 scanner pairs any two adjacent Unicode escapes, even a
@@ -417,9 +422,9 @@ begin
       'Invalid request: method must be a string'));
   Result.Method := MethodData.AsString;
 
-  if (IdData <> nil) and (Result.Id = nil) then
+  if (IdData <> nil) and not IsRequestId(IdData) then
     Exit(Invalid(Result, JSONRPC_INVALID_REQUEST,
-      'Invalid request: id must be a string or number (null is not allowed)'));
+      'Invalid request: id must be a string or integer'));
 
   ParamsData := Obj.Find('params');
   if ParamsData <> nil then
@@ -551,25 +556,21 @@ begin
   end;
 end;
 
-function IsIntegralJSONNumber(AValue: TJSONData): Boolean;
+function IsRequestId(AValue: TJSONData): Boolean;
 begin
-  Result := (AValue <> nil) and (AValue.JSONType = jtNumber) and
-    not (AValue is TJSONFloatNumber);
+  Result := (AValue <> nil) and ((AValue.JSONType = jtString) or
+    ((AValue.JSONType = jtNumber) and IsIntegralNumber(AValue)));
 end;
 
 function SameRequestId(ALeft, ARight: TJSONData): Boolean;
 begin
-  Result := False;
-  if (ALeft = nil) or (ARight = nil) then
-    Exit;
-  if (ALeft.JSONType = jtString) and (ARight.JSONType = jtString) then
-    Exit(ALeft.AsString = ARight.AsString);
-  if (ALeft.JSONType <> jtNumber) or (ARight.JSONType <> jtNumber) then
-    Exit;
-  if IsIntegralJSONNumber(ALeft) and IsIntegralJSONNumber(ARight) then
-    Result := ALeft.AsInt64 = ARight.AsInt64
+  if not IsRequestId(ALeft) or not IsRequestId(ARight) or
+    (ALeft.JSONType <> ARight.JSONType) then
+    Exit(False);
+  if ALeft.JSONType = jtString then
+    Result := ALeft.AsString = ARight.AsString
   else
-    Result := ALeft.AsFloat = ARight.AsFloat;
+    Result := SameNumber(ALeft, ARight);
 end;
 
 // Every platform: strings are UTF-8 in a program built with this

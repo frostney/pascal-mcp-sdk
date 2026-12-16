@@ -328,14 +328,10 @@ begin
   Problem := CheckFilter(TJSONObject(Filter));
   if Problem <> '' then
     raise InvalidParams(Problem);
-  // The request id is the subscription id, a string or an integer, an
-  // integral number written as 2.0 included (#138 review).
-  // Any number past 2^53 is refused too, in every form, so two ids never
-  // compare equal where they differ (#138 review).
-  if (ACtx.RequestId = nil) or ((ACtx.RequestId.JSONType = jtNumber) and
-    ((Abs(ACtx.RequestId.AsFloat) > 9007199254740991.0) or
-    ((TJSONNumber(ACtx.RequestId).NumberType = ntFloat) and
-    (Frac(ACtx.RequestId.AsFloat) <> 0)))) then
+  // The envelope has checked the integer. Preserve listen's narrower
+  // safe range for clients that store subscription ids as doubles (#138).
+  if (ACtx.RequestId.JSONType = jtNumber) and
+    (Abs(ACtx.RequestId.AsFloat) > 9007199254740991.0) then
     raise InvalidParams('subscriptions/listen needs a string or integer ' +
       'request id');
   if not (ACtx.StreamHost is TMCPStreamHost) then
