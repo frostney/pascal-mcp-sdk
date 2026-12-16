@@ -685,6 +685,9 @@ function HandleMessage(ASession: TMCPSession; const ALine: string;
 function HandleMessage(ASession: TMCPSession; const ALine: string;
   ASink: TMCPLineSink; ASinkData: Pointer;
   out AResponse: string): Boolean;
+function HandleParsedMessage(ASession: TMCPSession;
+  const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+  out AResponse: string): Boolean;
 function OversizedLineResponse(AMaxLineLength: Integer): string;
 ```
 
@@ -693,6 +696,19 @@ transports wrap — custom transport authors call these directly
 (see [Architecture](../internals/architecture.md#the-sans-io-core)), and
 so does a test that hand-writes a line; for everything else in a test,
 the [test client](test-client.md) builds the requests.
+
+If a transport already uses `MCP.JSONRPC.ParseJSONRPCMessage`, pass that
+message directly to `HandleParsedMessage`. The server borrows the tree
+for one dispatch and may fill in missing argument defaults. Pass the
+parser's own result, including invalid messages. Use
+`FreeJSONRPCMessage` in a `finally` block after the call. Both entry
+points return the same response and use the same notification sink.
+
+`MCP.Protocol.MCPIsModernRequest(Params)` tests whether the borrowed
+params contain `_meta["io.modelcontextprotocol/protocolVersion"]`.
+A progress token alone leaves the request on the classic path in a
+dual-era server. The check identifies the path. The server validates
+the declared version when it dispatches the request.
 
 A transport that can learn of a cancellation while a handler runs
 installs a poll on the session (#93):

@@ -212,6 +212,10 @@ function BuildUnsupportedVersionData(
   const ASupportedVersions: array of string;
   const ARequested: string): TJSONObject;
 
+// Only the protocolVersion member marks a request as modern. AParams
+// is borrowed. Legacy metadata can carry a progress token too.
+function MCPIsModernRequest(AParams: TJSONObject): Boolean;
+
 // True when AVersion is one of the legacy revisions this library can
 // answer through the initialize handshake.
 function IsLegacyProtocolVersion(const AVersion: string): Boolean;
@@ -293,6 +297,22 @@ function MissingDeclaredCapabilities(const ARequired: array of string;
   const ACtx: TMCPRequestContext): TStringArray;
 
 implementation
+
+// The dual-era server "selects its behavior from how the client
+// opens" (spec compatibility matrix): the presence of the required
+// modern _meta key marks a modern request; an initialize request
+// selects legacy semantics. A legacy _meta like progressToken does
+// NOT mark a request modern — only the protocolVersion key does.
+function MCPIsModernRequest(AParams: TJSONObject): Boolean;
+var
+  MetaData: TJSONData;
+begin
+  if AParams = nil then
+    Exit(False);
+  MetaData := AParams.Find('_meta');
+  Result := (MetaData <> nil) and (MetaData.JSONType = jtObject) and
+    (TJSONObject(MetaData).Find(META_KEY_PROTOCOL_VERSION) <> nil);
+end;
 
 function IsLegacyProtocolVersion(const AVersion: string): Boolean;
 var
