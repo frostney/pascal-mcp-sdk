@@ -450,14 +450,18 @@ begin
 end;
 
 procedure TStdioLoop.ClearFixture;
+var
+  OwnedDir: string;
 begin
   FreeAndNil(FServer);
   if FDir = '' then
     Exit;
-  DeleteFile(FDir + 'in.txt');
-  DeleteFile(FDir + 'out.txt');
-  RemoveDir(FDir);
+  OwnedDir := FDir;
   FDir := '';
+  DeleteFile(OwnedDir + 'in.txt');
+  DeleteFile(OwnedDir + 'out.txt');
+  if not RemoveDir(ExcludeTrailingPathDelimiter(OwnedDir)) then
+    raise Exception.Create('Cannot remove stdio test directory ' + OwnedDir);
 end;
 
 // A pipe whose write end the handler keeps; the read end replaces the
@@ -570,7 +574,7 @@ end;
 procedure TStdioLoop.TestSeparateDirectories;
 var
   Other: TStdioLoop;
-  OtherDir, Request, Response: string;
+  Request, Response: string;
   Bytes: TStringStream;
 begin
   Request := DiscoverLine(1) + #10;
@@ -579,8 +583,7 @@ begin
   try
     try
       Other.BeforeEach;
-      OtherDir := Other.FDir;
-      Expect<Boolean>(OtherDir <> FDir).ToBe(True);
+      Expect<Boolean>(Other.FDir <> FDir).ToBe(True);
       Other.RunLoop(DiscoverLine(2) + #10);
     finally
       Other.AfterAll;
@@ -589,7 +592,6 @@ begin
     Other.Free;
   end;
 
-  Expect<Boolean>(DirectoryExists(OtherDir)).ToBe(False);
   Bytes := TStringStream.Create('');
   try
     Bytes.LoadFromFile(FDir + 'in.txt');
