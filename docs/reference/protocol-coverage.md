@@ -31,8 +31,9 @@ the README links here.
 | Authorization (OAuth 2.1 for HTTP transports) | ⏳ not in the library, deliberately: beyond loopback the operator must put authentication in front of the Streamable HTTP binding, for example in a reverse proxy; a platform's edge terminates TLS but authenticates nothing by itself (see [Deployment](../guides/deployment.md#tls-auth-and-the-proxy-in-front)) |
 
 Resource-template matching is intentionally limited to simple `{var}`
-expressions. Variables must be non-empty and separated by literal
-text; matching uses the complete following literal and may backtrack.
+expressions. Variables must have unique, case-sensitive names and
+capture non-empty values. Separate variables with literal text.
+Matching uses the complete following literal and may backtrack.
 Captured values are passed to readers exactly as encoded in the URI —
 percent-decoding is not performed.
 
