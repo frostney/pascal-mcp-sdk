@@ -266,6 +266,11 @@ function IsExtensionId(const AId: string): Boolean;
 // capability an input request needs, the ones a request lacks, and the
 // automatic -32021 for them.
 
+type
+  // Called only for a newly produced form. AParams is borrowed and
+  // may be nil when the handler omitted the required params object.
+  TMCPFormCheck = procedure(AParams: TJSONData);
+
 // AInputRequests is borrowed. Entries are checked in order and the
 // first problem wins. '' when every entry names a kind the client
 // declared, with the member of that capability it needs (an
@@ -277,10 +282,15 @@ function IsExtensionId(const AId: string): Boolean;
 // entry too — one that is not an object, carries no string "method",
 // or asks for an elicitation mode other than form or url — so callers
 // can keep testing it with a single `<> ''` guard and never emit such
-// a map on the wire.
+// a map on the wire. An ordinary round supplies ACheckForm to check
+// each new form in order. Tasks preflight kinds first, then check all
+// params in order before parking. Polls never recheck the schema.
 function MissingInputCapability(AInputRequests: TJSONObject;
   const ACtx: TMCPRequestContext; out AUnknownKind,
-  AMissingMember: string): string;
+  AMissingMember: string): string; overload;
+function MissingInputCapability(AInputRequests: TJSONObject;
+  const ACtx: TMCPRequestContext; out AUnknownKind,
+  AMissingMember: string; ACheckForm: TMCPFormCheck): string; overload;
 
 // The automatic -32021 for a subject lacking ANames (not empty), both
 // for declared needs (#84) and for a run-time input request.
@@ -297,6 +307,9 @@ function MissingDeclaredCapabilities(const ARequired: array of string;
   const ACtx: TMCPRequestContext): TStringArray;
 
 implementation
+
+uses
+  MCP.JSONMembers;
 
 // The dual-era server "selects its behavior from how the client
 // opens" (spec compatibility matrix): the presence of the required
@@ -327,17 +340,6 @@ end;
 function IsCapabilityEntry(const AName: string; AValue: TJSONData): Boolean;
   forward;
 
-// The index of AName's member in AObject, or -1. A linear scan:
-// TJSONObject.IndexOfName misses a member stored as nil, which fpjson
-// writes as null and which is still a present key.
-function MemberPosition(AObject: TJSONObject; const AName: string): Integer;
-begin
-  for Result := 0 to AObject.Count - 1 do
-    if AObject.Names[Result] = AName then
-      Exit;
-  Result := -1;
-end;
-
 // A capability the 2026-07-28 ClientCapabilities schema defines counts
 // as declared only in its shape: "sampling": null or false declares
 // nothing (#84 review). The set is open, so another name counts when its
@@ -352,7 +354,7 @@ begin
     Exit(False);
   if IsLegacyProtocolVersion(ProtocolVersion) then
     Exit(ClientCapabilities.Find(AName) <> nil);
-  Position := MemberPosition(ClientCapabilities, AName);
+  Position := MCPMemberIndex(ClientCapabilities, AName);
   Result := (Position >= 0) and
     IsCapabilityEntry(AName, ClientCapabilities.Items[Position]);
 end;
@@ -377,7 +379,7 @@ begin
     (Capability.Count = 0) then
     Exit(True);
   // HasCapability checked a 2026-07-28 request's typed members' shapes.
-  Result := MemberPosition(TJSONObject(Capability), AMember) >= 0;
+  Result := MCPMemberIndex(TJSONObject(Capability), AMember) >= 0;
 end;
 
 function TMCPRequestContext.ExtensionSettings(const AId: string): TJSONObject;
@@ -682,7 +684,7 @@ begin
   // shape, as a parsed null does (#108 review).
   for I := 0 to High(AFields) do
   begin
-    Position := MemberPosition(AObject, AFields[I]);
+    Position := MCPMemberIndex(AObject, AFields[I]);
     if (Position >= 0) and not IsJSONObjectValue(AObject.Items[Position]) then
       Exit(False);
   end;
@@ -845,7 +847,7 @@ begin
     AMember := 'form';
     if Params = nil then
       Exit;
-    Position := MemberPosition(TJSONObject(Params), 'mode');
+    Position := MCPMemberIndex(TJSONObject(Params), 'mode');
     if Position < 0 then
       Exit;
     Mode := TJSONObject(Params).Items[Position];
@@ -855,8 +857,8 @@ begin
     AMember := Mode.AsString;
   end
   else if (AMethod = 'sampling/createMessage') and (Params <> nil) and
-    ((MemberPosition(TJSONObject(Params), 'tools') >= 0) or
-    (MemberPosition(TJSONObject(Params), 'toolChoice') >= 0)) then
+    ((MCPMemberIndex(TJSONObject(Params), 'tools') >= 0) or
+    (MCPMemberIndex(TJSONObject(Params), 'toolChoice') >= 0)) then
     AMember := 'tools';
 end;
 
@@ -864,6 +866,14 @@ end;
 function MissingInputCapability(AInputRequests: TJSONObject;
   const ACtx: TMCPRequestContext; out AUnknownKind,
   AMissingMember: string): string;
+begin
+  Result := MissingInputCapability(AInputRequests, ACtx, AUnknownKind,
+    AMissingMember, nil);
+end;
+
+function MissingInputCapability(AInputRequests: TJSONObject;
+  const ACtx: TMCPRequestContext; out AUnknownKind,
+  AMissingMember: string; ACheckForm: TMCPFormCheck): string;
 var
   I: Integer;
   Entry, MethodData: TJSONData;
@@ -901,6 +911,8 @@ begin
       AUnknownKind := Method + ' with an unknown mode';
       Exit;
     end;
+    if (Member = 'form') and Assigned(ACheckForm) then
+      ACheckForm(TJSONObject(Entry).Find('params'));
     if not ACtx.HasCapability(Capability) then
     begin
       // An empty elicitation object would do for form mode.

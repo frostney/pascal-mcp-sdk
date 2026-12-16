@@ -196,6 +196,8 @@ type
     procedure TestTeardownBeforeAdoptedOwners;
     procedure TestStateOnlyRound;
     procedure TestUnsendableResult;
+    procedure TestFirstMalformedRequest;
+    procedure TestUnknownBeforeMalformed;
     procedure TestMalformedAnswer;
     procedure TestStatusNotifications;
     procedure TestListenRefusals;
@@ -259,6 +261,33 @@ function Hollow(AArguments: TJSONObject;
 begin
   Result := MCPInputRequired(TJSONObject.Create(['e', TJSONObject.Create([
     'method', 'elicitation/create', 'params', TJSONObject.Create])]));
+end;
+
+// Requested schema, verified 2026-12-16 against
+// https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#requested-schema
+// Bypass the form builder to exercise the worker's input boundary.
+function NestedForm(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  Result := MCPInputRequired(TJSONObject(MCPParseJSON(
+    '{"q":{"method":"elicitation/create","params":{"message":"Where?",' +
+    '"requestedSchema":{"type":"object","properties":{"address":' +
+    '{"type":"object","properties":{"city":{"type":"string"}}}}}}}}')));
+end;
+
+// Two independent checks run on a new map. A kind the task cannot
+// dispatch fails first. Among known kinds, report the first bad params.
+function BadPair(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  if AArguments.Get('unknown', False) then
+    Result := MCPInputRequired(TJSONObject(MCPParseJSON(
+      '{"a":{"method":"elicitation/create","params":{}},' +
+      '"b":{"method":"no/such/method"}}')))
+  else
+    Result := MCPInputRequired(TJSONObject(MCPParseJSON(
+      '{"a":{"method":"sampling/createMessage","params":{}},' +
+      '"b":{"method":"elicitation/create","params":{}}}')));
 end;
 
 // Nothing to ask the first time: runs again with its state.
@@ -429,9 +458,9 @@ end;
 
 procedure TTasksSuite.RegisterFixture;
 const
-  OPTIONAL_TOOLS: array[0..14] of string = ('wait', 'fail', 'crash',
+  OPTIONAL_TOOLS: array[0..16] of string = ('wait', 'fail', 'crash',
     'refuse', 'ask', 'pair', 'sample', 'greeting', 'cased', 'stubborn',
-    'stateonly', 'unsendable', 'drafty', 'bare', 'hollow');
+    'stateonly', 'unsendable', 'drafty', 'bare', 'hollow', 'nested', 'badpair');
 var
   Name: string;
 begin
@@ -446,6 +475,9 @@ begin
   FServer.RegisterTool('cased', 'Keys by case', NO_ARGUMENTS, Cased);
   FServer.RegisterTool('stubborn', 'Slow to stop', NO_ARGUMENTS, Stubborn);
   FServer.RegisterTool('drafty', 'A key with a #', NO_ARGUMENTS, Drafty);
+  FServer.RegisterTool('nested', 'Nested form', NO_ARGUMENTS, NestedForm);
+  FServer.RegisterTool('badpair', 'Two malformed entries',
+    '{"type":"object","properties":{"unknown":{"type":"boolean"}}}', BadPair);
   FServer.RegisterTool('bare', 'A malformed request', NO_ARGUMENTS, Bare);
   FServer.RegisterTool('hollow', 'Empty params', NO_ARGUMENTS, Hollow);
   FServer.RegisterTool('stateonly', 'A round without questions',
@@ -1439,6 +1471,17 @@ begin
   finally
     Response.Free;
   end;
+  Response := Client.AwaitTask(StartTask('nested'));
+  try
+    Expect<string>(Response.FindPath('result.status').AsString)
+      .ToBe('failed');
+    Expect<Integer>(Response.FindPath('result.error.code').AsInteger)
+      .ToBe(-32603);
+    Expect<Boolean>(Response.FindPath('result.inputRequests') = nil)
+      .ToBe(True);
+  finally
+    Response.Free;
+  end;
   Response := Client.AwaitTask(StartTask('hollow'));
   try
     Expect<string>(Response.FindPath('result.error.message').AsString)
@@ -1453,6 +1496,36 @@ begin
       .ToBe('failed');
     Expect<Integer>(Response.FindPath('result.error.code').AsInteger)
       .ToBe(-32603);
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TTasksSuite.TestFirstMalformedRequest;
+var
+  Response: TJSONObject;
+begin
+  RegisterFixture;
+  Response := Client.AwaitTask(StartTask('badpair'));
+  try
+    Expect<string>(Response.FindPath('result.error.message').AsString)
+      .ToBe('Tool "badpair" produced a malformed input request: ' +
+      'sampling/createMessage without its messages or maxTokens');
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TTasksSuite.TestUnknownBeforeMalformed;
+var
+  Response: TJSONObject;
+begin
+  RegisterFixture;
+  Response := Client.AwaitTask(StartTask('badpair', '{"unknown":true}'));
+  try
+    Expect<string>(Response.FindPath('result.error.message').AsString)
+      .ToBe('Tool "badpair" produced an unsupported input request kind ' +
+      '"no/such/method"');
   finally
     Response.Free;
   end;
@@ -1876,6 +1949,10 @@ begin
     TestTeardownBeforeAdoptedOwners);
   Test('a round that asks for nothing runs again with its state',
     TestStateOnlyRound);
+  Test('a later form keeps the first malformed params diagnostic',
+    TestFirstMalformedRequest);
+  Test('an unknown kind still wins over malformed params',
+    TestUnknownBeforeMalformed);
   Test('an unsendable result or a malformed request fails with -32603',
     TestUnsendableResult);
   Test('an answer that is no object is refused and taken by no one',

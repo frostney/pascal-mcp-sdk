@@ -854,6 +854,7 @@ ObjectSchema: TMCPSchema;                         // {"type":"object"}
   .AddString / AddNumber / AddInteger / AddBoolean(AName, ADescription = '',
     ARequired = True)
   .AddEnum(AName, AValues, ADescription = '', ARequired = True)
+  .AddMultiSelect(AName, AValues, ADescription = '', ARequired = True)
   .AddArray(AName, AItemType, ADescription = '', ARequired = True)
   .AddArray(AName, AItems: TMCPSchema, ADescription = '', ARequired = True)
   .AddObject(AName, ASchema: TMCPSchema, ADescription = '', ARequired = True)
@@ -901,6 +902,11 @@ function MCPValidateAgainstSchema(ASchema: TJSONObject; AValue: TJSONData;
 | `MCPHasNonFiniteNumber` | Borrows `AValue` and returns `True` for a NaN or infinity anywhere in the value, including nested objects and arrays. Returns `False` for `nil`, JSON null and values containing only finite numbers. The check leaves the tree unchanged |
 | `MCPSchemaSubsetViolation` | `''` when `ASchema` is inside the subset, otherwise the first violation with its path. `AObjectRoot` also requires an `object` root, as input schemas need. `ASchema` is borrowed |
 | `MCPValidateAgainstSchema` | `True` when `AValue` conforms; otherwise `False` with the first violation in `AError`, naming the value with `AKind` (`'argument'` gives `Missing required argument "a.b"`). `ASchema` must be inside the subset. Both are borrowed; with `ASeedDefaults`, absent optional properties that declare a default are added to `AValue` |
+
+`MCP.JSONMembers.MCPMemberIndex(Obj, Name)` returns the zero-based index
+of an exact, case-sensitive key in the borrowed object, or `-1` for
+an absent key. A field stored as `nil` is present and serializes as
+JSON null.
 
 ## Stdio transport
 

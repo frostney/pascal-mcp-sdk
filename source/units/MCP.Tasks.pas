@@ -174,6 +174,7 @@ uses
   MCP.Content,
   MCP.Crypto,
   MCP.Errors,
+  MCP.Forms,
   MCP.JSONRPC,
   MCP.Streams,
   MCP.Subscriptions;
@@ -590,10 +591,10 @@ begin
 end;
 
 // Why the first request in ARequests lacks what its kind requires, ''
-// when none does (#82 review): elicitation/create a message and, in url
-// mode, a url, otherwise a requestedSchema object; sampling/createMessage
-// a messages array and a numeric maxTokens; roots/list nothing, though
-// its params, when present, are an object too. Field requirements from
+// when none does (#82 review). A URL elicitation needs a message and
+// a URL. A form needs a message and a flat schema. A sampling request
+// needs a messages array and a numeric maxTokens. The optional params
+// of roots/list must also be an object. Field requirements from
 // the 2026-07-28 schema (ElicitRequestFormParams, ElicitRequestURLParams,
 // CreateMessageRequestParams), verified 2026-11-28.
 function MalformedRequest(ARequests: TJSONObject): string;
@@ -625,11 +626,21 @@ begin
     if Params.JSONType <> jtObject then
       Exit(Method + ' params that are no object');
     P := TJSONObject(Params);
-    if (Method = 'elicitation/create') and (not Has('message', jtString) or
-      ((P.Get('mode', 'form') = 'url') and not Has('url', jtString)) or
-      ((P.Get('mode', 'form') <> 'url') and
-      not Has('requestedSchema', jtObject))) then
-      Exit(Method + ' without its message, url or requestedSchema');
+    if Method = 'elicitation/create' then
+    begin
+      if P.Get('mode', 'form') = 'url' then
+      begin
+        if not Has('message', jtString) or not Has('url', jtString) then
+          Exit(Method + ' without its message, url or requestedSchema');
+      end
+      else
+        try
+          MCPCheckFormRequest(P);
+        except
+          on E: EMCPProtocolError do
+            Exit(E.Message);
+        end;
+    end;
     if (Method = 'sampling/createMessage') and
       (not Has('messages', jtArray) or not Has('maxTokens', jtNumber)) then
       Exit(Method + ' without its messages or maxTokens');

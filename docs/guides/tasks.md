@@ -183,7 +183,9 @@ only to a request that declared its kind, such as `elicitation`. A
 and the task waits on for a poll that did. A question that is no input
 request, or lacks what its kind needs (an elicitation's message and
 schema or url, a sampling request's messages and `maxTokens`), fails the
-task with `-32603`. A waiting task looks for its answers every 25 ms.
+task with `-32603`. This includes a
+[form](../reference/client-requests.md#request-entry-builders) with a
+nested object or an unrestricted array. A waiting task looks for its answers every 25 ms.
 
 ## Cancellation and lifetime
 
