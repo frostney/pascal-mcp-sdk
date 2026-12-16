@@ -58,7 +58,7 @@ them all even for a text-only server. FPC-shipped packages only (RTL,
 fpjson, fcl-base; fcl-web for the HTTP transport unit).
 
 **Zero-install from a clone** — the repo commits its dependency
-modules and the generated FPC response file, so a plain FPC 3.2.2 is
+modules and the generated FPC response file, so FPC 3.2.2 or 3.2.4 is
 enough to build the demo server with no lwpt binary at all:
 
 ```sh

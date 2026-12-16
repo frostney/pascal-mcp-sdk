@@ -67,8 +67,8 @@ explicit handles in tool arguments, exactly as under stdio (see the
 ## The Docker image
 
 FPC binaries need only libc at runtime, so a two-stage build produces
-a small image. Debian bookworm ships FPC 3.2.2 — the exact pinned
-compiler — and the committed dependency tree means the build stage
+a small image. Debian bookworm ships the supported FPC 3.2.2
+compiler and the committed dependency tree means the build stage
 needs no lwpt, just `fpc @lwpt.cfg`:
 
 ```text

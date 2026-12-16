@@ -412,8 +412,8 @@ end;
 // A high surrogate with no low one, then a pair: the library leaves
 // surrogate escapes to fpjson, so it does what the fpjson it was built
 // with does. FPC 3.2.2's drops the whole run; FPC 3.2.4's rejects it,
-// and the message is then a parse error (verified 2026-11-27 with
-// 3.2.2 and 3.2.4-rc2).
+// and the message is then a parse error (verified 2026-12-16 with
+// 3.2.2 and 3.2.4).
 procedure TUnicodeEscapeInput.TestHighHighLowMatchesFPJSON;
 const
   RUN = '\ud83d\ud83d\ude00';

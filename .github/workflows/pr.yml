@@ -10,7 +10,7 @@ name: PR
 #            platform-specific transport legs to stage — all three OSes
 #            run the full battery pre-merge), in four required
 #            build-and-test jobs: one per OS and a second Linux one on
-#            FPC 3.2.4-rc2. The linux-x64 leg alone adds
+#            FPC 3.2.4. The linux-x64 leg alone adds
 #            format --check, agents --check, the reference-docs check,
 #            health and duplication.
 #   ci.yml — push to main and manual dispatch: the wider per-arch
@@ -45,19 +45,17 @@ jobs:
           - name: linux-x64
             runner: ubuntu-latest
             lwpt-asset: linux-x64
-            fpc-install: apt
+            fpc-install: release
+            fpc-version: 3.2.2
           - name: macos-arm64
             runner: macos-latest
             lwpt-asset: macos-arm64
             fpc-install: brew
-          # The next FPC release, ahead of the package managers (#130):
-          # build, unit suites and mcpsmoke on 3.2.4-rc2. A required
-          # check, like the other legs.
           - name: linux-x64-fpc-3.2.4
             runner: ubuntu-latest
             lwpt-asset: linux-x64
-            fpc-install: toolchain
-            fpc-version: 3.2.4-rc2-b1
+            fpc-install: release
+            fpc-version: 3.2.4
           - name: win64
             runner: windows-latest
             lwpt-asset: windows-x64
@@ -74,32 +72,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install FPC (apt)
-        if: matrix.fpc-install == 'apt'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fpc
-          fpc -iV
+      - name: Install and verify FPC ${{ matrix.fpc-version }} final
+        if: matrix.fpc-install == 'release'
+        run: .github/scripts/install-linux-fpc.sh "${{ matrix.fpc-version }}"
 
       - name: Install FPC (brew)
         if: matrix.fpc-install == 'brew'
         run: |
           brew install fpc
           fpc -iV
-
-      # frostney/fpc-toolchain's release build, pinned by commit (main
-      # on 2026-11-25; it has no v1 tag), with its fpc first on PATH.
-      - name: Install FPC (fpc-toolchain)
-        if: matrix.fpc-install == 'toolchain'
-        uses: frostney/fpc-toolchain@79cc1c6be79befe3393979d3c64a42345f0d0814
-        with:
-          version: ${{ matrix.fpc-version }}
-
-      - name: FPC version (fpc-toolchain)
-        if: matrix.fpc-install == 'toolchain'
-        run: |
-          fpc -iV
-          fpc -iW
 
       # One official installer carries native win32 and the win64 cross
       # set (choco's package is i386-only and downloads.freepascal.org
@@ -132,7 +113,7 @@ jobs:
           done
           if [ -z "$FPC_BIN" ]; then echo "::error::FPC install: fpc.exe not found"; exit 1; fi
           echo "Using FPC at $FPC_BIN"
-          echo "$(dirname "$FPC_BIN")" >> "$GITHUB_PATH"
+          dirname "$FPC_BIN" >> "$GITHUB_PATH"
           echo "LWPT_FPC=$(cygpath -w "$FPC_BIN")" >> "$GITHUB_ENV"
           INSTANTFPC_BIN=$(find "$(dirname "$FPC_BIN")" -name instantfpc.exe -type f 2>/dev/null | head -1)
           if [ -n "$INSTANTFPC_BIN" ]; then
@@ -189,23 +170,23 @@ jobs:
         run: lwpt install --frozen
 
       - name: lwpt format --check (formatting drift?)
-        if: matrix.fpc-install == 'apt'   # platform-independent; one runner
+        if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt format --check
 
       - name: lwpt agents --check (AGENTS.md command reference fresh?)
-        if: matrix.fpc-install == 'apt'   # platform-independent; one runner
+        if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt agents --check
 
       - name: reference docs cover the public surface
-        if: matrix.fpc-install == 'apt'   # platform-independent; one runner
+        if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: .github/scripts/check-reference-docs.sh
 
       - name: lwpt health (complexity within the manifest ceilings?)
-        if: matrix.fpc-install == 'apt'   # platform-independent; one runner
+        if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt health
 
       - name: lwpt duplication (token clones within the manifest ceiling?)
-        if: matrix.fpc-install == 'apt'   # platform-independent; one runner
+        if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt duplication
 
       - name: lwpt build (every [build] target)
@@ -221,7 +202,7 @@ jobs:
       # and mcpsmoke again under LC_ALL=C, where the RTL's code page is
       # US-ASCII.
       - name: unit suites and mcpsmoke under LC_ALL=C
-        if: matrix.fpc-install == 'apt' || matrix.fpc-install == 'toolchain'
+        if: matrix.fpc-install == 'release'
         env:
           LC_ALL: C
         run: |
@@ -231,7 +212,7 @@ jobs:
       # The zero-install path the README promises: a plain fpc build
       # from the committed lwpt.cfg, no lwpt binary involved.
       - name: no-lwpt path (fpc @lwpt.cfg)
-        if: matrix.fpc-install == 'apt'
+        if: matrix.fpc-install == 'release'
         run: |
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas

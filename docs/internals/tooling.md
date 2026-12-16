@@ -121,11 +121,12 @@ The checks a PR needs to merge are listed in
 - **pr.yml** — every PR: Linux + macOS + Windows legs, each doing
   checksum-verified lwpt release install, `lwpt install --frozen`,
   then `build`, `test`, and the `mcpsmoke` E2E battery. The Windows
-  leg installs FPC 3.2.2 itself; the Linux and macOS legs take the FPC
-  that apt and Homebrew offer, which the library supports as 3.2.2. A
-  further Linux leg does the same on FPC 3.2.4-rc2, installed with
-  [frostney/fpc-toolchain](https://github.com/frostney/fpc-toolchain)
-  pinned by commit, and is required like the others. The Linux legs
+  leg installs FPC 3.2.2 and macOS runs Homebrew's compiler.
+  Both PR and post-merge CI install the official Linux x64 archives
+  for FPC 3.2.2 and 3.2.4. The installer verifies SHA-256 and checks
+  `fpc -iW` against the exact release, since `-iV` omits the release
+  candidate suffix. Both versions build the demo with plain
+  `fpc @lwpt.cfg` as well. The Linux legs
   run `test` and `mcpsmoke` a second time under `LC_ALL=C` (the build
   is not repeated there), where the
   locale's code page is US-ASCII (#102); reproduce it with
