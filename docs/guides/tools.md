@@ -167,10 +167,10 @@ so do not mark secrets or personal data.
 
 > **Note.** Upgrading (breaking): `=?base64?...?=` values in `Mcp-Name`, sent for
 > every tool, prompt and resource whether annotated or not, now decode
-> strictly too. A custom client that left the base64 padding off gets
-> 400; send standard base64 with its `=` padding, as the spec's Value
-> Encoding asks. The official TypeScript client (2.0.0) already does
-> (verified 2026-11-27: it encodes with `btoa`, which pads).
+> strictly too. Omitting required base64 padding results in HTTP 400.
+> Keep the `=` padding. For example, the official TypeScript client
+> (`@modelcontextprotocol/client` 2.5.0) sends `é` as `=?base64?w6k=?=`
+> in `Mcp-Name` (verified 2026-12-16).
 
 ## Annotations
 

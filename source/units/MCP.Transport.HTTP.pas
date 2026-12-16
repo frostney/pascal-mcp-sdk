@@ -36,8 +36,8 @@ unit MCP.Transport.HTTP;
 //     and the core's -32602 (HTTP 400, #79) names what is missing,
 //     where a -32020 would point at the headers instead. The official
 //     client sends the full envelope and headers even on its first
-//     server/discover probe (re-checked 2026-11-26 against
-//     @modelcontextprotocol/client 2.0.0, buildProbeRequest).
+//     server/discover probe (verified 2026-12-16 against
+//     @modelcontextprotocol/client 2.5.0 in automatic mode).
 //     Mcp-Param-* headers (#90): on tools/call, for every parameter
 //     the tool designates with x-mcp-header (MCP.Server
 //     ToolHeaderParameters), a non-null body value needs exactly one
