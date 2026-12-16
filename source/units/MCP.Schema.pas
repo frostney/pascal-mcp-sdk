@@ -513,18 +513,24 @@ const
 
 function SchemaFromAt(AClass: TMCPArgsClass; ADepth: Integer): TMCPSchema; forward;
 
-// A ShortString stores a byte count. On arm64 Darwin with FPC 3.2.2 (#156),
-// GetTypeData aligns past that byte (even ShortString reports 8).
-// Its standard type is always 255 bytes. Do not guess a narrower
-// property's capacity when this RTL cannot read it reliably.
 function ShortStringCapacity(AProp: PPropInfo): Integer;
+var
+  Info: PTypeInfo;
 begin
-  if AProp^.PropType = TypeInfo(ShortString) then
+  Info := AProp^.PropType;
+  if Info = TypeInfo(ShortString) then
     Exit(255);
+  {$IF DEFINED(FPC_REQUIRES_PROPER_ALIGNMENT) AND ((FPC_FULLVERSION = 30202) OR (FPC_FULLVERSION = 30204))}
+  // #156: for tkSString, compiler/ncgrtti.pas emits one byte immediately
+  // after the length-prefixed type name. TypInfo.GetTypeData rounds that
+  // address up on strict-alignment targets and can skip the limit.
+  Result := (PByte(@Info^.Name) + 1 + Length(Info^.Name))^;
+  {$ELSE}
   if GetTypeData(TypeInfo(ShortString))^.MaxLength <> 255 then
     raise EMCPSchema.CreateFmt('Cannot read the byte limit for "%s" ' +
       'on this compiler target; use string or ShortString', [AProp^.Name]);
-  Result := GetTypeData(AProp^.PropType)^.MaxLength;
+  Result := GetTypeData(Info)^.MaxLength;
+  {$ENDIF}
 end;
 
 function NestedSchema(AClass: TMCPArgsClass; ADepth: Integer): TJSONObject;
@@ -1666,8 +1672,12 @@ begin
   begin
     Capacity := ShortStringCapacity(AProp);
     if Length(Text) > Capacity then
+    begin
+      if Capacity = 1 then
+        Exit(Mismatch(APath, 'a string of at most 1 UTF-8 byte', AError));
       Exit(Mismatch(APath, Format('a string of at most %d UTF-8 bytes',
         [Capacity]), AError));
+    end;
   end;
   SetStrProp(AInstance, AProp, Text);
   Result := True;

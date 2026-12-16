@@ -156,10 +156,10 @@ normalized now fail before the handler runs.
 
 Use `string` for unbounded text. A `ShortString` holds 255 UTF-8 bytes,
 so 253 ASCII letters followed by `é` fit and 254 followed by `é` do
-not. The limit counts bytes, even for a single character. For a
-`string[N]` with a smaller capacity, registration fails if the
-compiler's runtime type information cannot reliably report that limit
-(as on FPC 3.2.2 on macOS arm64). Use `string` or `ShortString` there.
+not. A `string[N]` property accepts up to `N` UTF-8 bytes on both
+FPC 3.2.2 and 3.2.4, including macOS arm64. For example, `string[1]`
+can hold `x`. The two bytes of `é` exceed that limit, so the SDK rejects
+the argument before it calls the handler.
 
 **Optionality** uses the standard property directives:
 
