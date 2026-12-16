@@ -718,9 +718,15 @@ integer exactly.
 
 **Migrating clients.** Replace fractional ids with an integer or a
 string. A fractional id now gives `-32600` on ordinary calls and
-`-32602` on stream openings. A malformed cancellation is ignored.
+`-32602` on stream openings. If a number overflows `Double`, the error
+response carries a null id. A malformed cancellation is ignored.
 The shared parser preserves escaped Unicode and embedded `\u0000` in
 keys, arguments, request ids and raw schemas on both supported compilers.
+A decimal such as `1.00000000000000001` stays distinct from the integer
+`1` even if both convert to the same `Double`. On FPC 3.2.2 keep object
+member names within 255 decoded UTF-8 bytes. Longer names cause a parse
+error on that compiler because its JSON library would silently truncate
+them. FPC 3.2.4 preserves longer names.
 
 The session calls the poll on the handler's own thread whenever the
 handler asks `IsCancelled` and before each in-request notification,

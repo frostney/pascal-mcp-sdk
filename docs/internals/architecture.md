@@ -7,7 +7,7 @@
 
 ## Executive Summary
 
-pascal-mcp-sdk is twenty-three units layered strictly bottom-up. Four form the
+The SDK layers its units from the wire format up to the transports. Four form the
 request chain — `MCP.JSONRPC` (the JSON-RPC 2.0 profile MCP mandates),
 `MCP.Protocol` (the stateless per-request `_meta` model of spec
 revision 2026-07-28), `MCP.Server` (the sans-I/O dispatch core), and a

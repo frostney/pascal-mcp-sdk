@@ -828,7 +828,7 @@ function SelfCancellingHandler(AArguments: TJSONObject;
 var
   RequestId: TJSONData;
 begin
-  RequestId := GetJSON(CancellationTargetJson);
+  RequestId := MCPParseJSON(CancellationTargetJson);
   try
     CancellationSession.CancelRequest(RequestId);
     // Repeated signals are idempotent while the request is active.
@@ -3460,29 +3460,39 @@ begin
   Distinct('18446744073709551615', '-1');
   Distinct('-1', '18446744073709551615');
   Distinct('2', '"2"');
+  Distinct('1', '1.00000000000000001');
+  Distinct('0', '1e-500');
+  Distinct('9007199254740992', '9007199254740993.0');
   ExpectCancellationSuppressed('9007199254740993', '9007199254740993');
   ExpectCancellationSuppressed('18446744073709551615', '18446744073709551615');
 end;
 
 procedure TCancellationDispatch.TestFractionalTargetsIgnored;
-var
-  Line: string;
-  Target: TJSONData;
-begin
-  CancellationNotificationLine :=
-    '{"jsonrpc":"2.0","method":"notifications/cancelled",' +
-    '"params":{"requestId":2.5}}';
-  Target := MCPCancellationTarget(CancellationNotificationLine);
-  try
-    Expect<Boolean>(Target = nil).ToBe(True);
-  finally
-    Target.Free;
+
+  procedure CheckIgnored(const ATarget: string);
+  var
+    Line: string;
+    Target: TJSONData;
+  begin
+    CancellationNotificationLine :=
+      '{"jsonrpc":"2.0","method":"notifications/cancelled",' +
+      '"params":{"requestId":' + ATarget + '}}';
+    Target := MCPCancellationTarget(CancellationNotificationLine);
+    try
+      Expect<Boolean>(Target = nil).ToBe(True);
+    finally
+      Target.Free;
+    end;
+    Expect<Boolean>(Dispatch(
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call",' +
+      '"params":{"name":"notification-cancel",' + META_MODERN + '}}',
+      Line)).ToBe(True);
+    Expect<Boolean>(CancellationObserved).ToBe(False);
   end;
-  Expect<Boolean>(Dispatch(
-    '{"jsonrpc":"2.0","id":2,"method":"tools/call",' +
-    '"params":{"name":"notification-cancel",' + META_MODERN + '}}',
-    Line)).ToBe(True);
-  Expect<Boolean>(CancellationObserved).ToBe(False);
+
+begin
+  CheckIgnored('2.5');
+  CheckIgnored('2.0000000000000001');
 end;
 
 procedure TCancellationDispatch.TestMalformedReasonIgnored;

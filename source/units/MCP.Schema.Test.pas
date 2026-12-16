@@ -880,7 +880,7 @@ end;
 
 function ObjectOf(const AJson: string): TJSONObject;
 begin
-  Result := TJSONObject(GetJSON(AJson));
+  Result := TJSONObject(MCPParseJSON(AJson));
 end;
 
 function Violation(const ASchema: string; AObjectRoot: Boolean = False): string;
@@ -903,7 +903,7 @@ var
   Value: TJSONData;
 begin
   Schema := ObjectOf(ASchema);
-  Value := GetJSON(AValue);
+  Value := MCPParseJSON(AValue);
   try
     if MCPValidateAgainstSchema(Schema, Value, AKind, ASeed, Result) then
       Result := '';
@@ -1038,6 +1038,9 @@ begin
   Expect<string>(Check('{"type":"integer"}', '-0.0')).ToBe('');
   Expect<string>(Check('{"type":"integer"}', '2.000001'))
     .ToBe('Argument must be an integer');
+  Expect<string>(Check('{"type":"integer"}', '2.0000000000000001'))
+    .ToBe('Argument must be an integer');
+  Expect<string>(Check('{"type":"number"}', '2.0000000000000001')).ToBe('');
   // Past 2^53 a float cannot be known to be integral.
   Expect<string>(Check('{"type":"integer"}', '1e300'))
     .ToBe('Argument must be an integer');
@@ -1054,6 +1057,10 @@ begin
     '-1') <> '').ToBe(True);
   Expect<string>(Check('{"type":"integer","enum":[18446744073709551615]}',
     '18446744073709551615')).ToBe('');
+  Expect<Boolean>(Check('{"type":"number","enum":[1]}',
+    '1.00000000000000001') <> '').ToBe(True);
+  Expect<string>(Check('{"type":"number","enum":[1.00000000000000001]}',
+    '10.0000000000000001e-1')).ToBe('');
   // An integral float equals the integer it spells.
   Expect<string>(Check('{"type":"number","enum":[1]}', '1.0')).ToBe('');
   Expect<string>(Check('{"type":"number","enum":[1.5]}', '1.5')).ToBe('');

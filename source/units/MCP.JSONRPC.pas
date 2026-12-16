@@ -118,7 +118,8 @@ function SerializeCompact(AData: TJSONData): string;
 // errors propagate.
 procedure MCPWriteStderrLine(const AText: string);
 
-// MCP ids are strings or integers. Integral floats count within +-2^53.
+// AValue is borrowed. MCP ids are strings or integers. An integral
+// decimal counts within +-2^53 only when conversion preserves its value.
 // Verified 2026-12-16:
 // https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
 function IsRequestId(AValue: TJSONData): Boolean;
@@ -147,7 +148,7 @@ uses
 // pending". Leave only surrogate runs for it, so it still decides how
 // to handle malformed pairs. 3.2.4 handles both cases itself (#26).
 type
-  TControlParser = class(TJSONParser)
+  TControlParser = class(TNumberParser)
   protected
     procedure KeyValue(const AKey: TJSONStringType); override;
     procedure StringValue(const AValue: TJSONStringType); override;
@@ -184,8 +185,15 @@ begin
 end;
 
 procedure TControlParser.KeyValue(const AKey: TJSONStringType);
+var
+  Key: TJSONStringType;
 begin
-  inherited KeyValue(RestoreControls(AKey));
+  Key := RestoreControls(AKey);
+  // FPC 3.2.2 stores object names in ShortStrings. Truncating the
+  // decoded bytes can collapse distinct members or cut a UTF-8 sequence.
+  if Length(Key) > 255 then
+    raise EJSONParser.Create('JSON member name exceeds 255 bytes on FPC 3.2.2');
+  inherited KeyValue(Key);
 end;
 
 procedure TControlParser.StringValue(const AValue: TJSONStringType);
@@ -262,8 +270,10 @@ begin
       InString := not InString
     else if InString and (ALine[I] = '\') and (I < Length(ALine)) then
     begin
-      if (ALine[I + 1] = 'u') and TryReadCodeUnit(ALine, I + 2, CodeUnit)
-        and ((CodeUnit < $D800) or (CodeUnit > $DFFF)) then
+      if (ALine[I + 1] = 'u') and not TryReadCodeUnit(ALine, I + 2, CodeUnit) then
+        raise EJSONParser.Create('Invalid Unicode escape');
+      if (ALine[I + 1] = 'u') and
+        ((CodeUnit < $D800) or (CodeUnit > $DFFF)) then
       begin
         case CodeUnit of
           0..31:
@@ -345,7 +355,7 @@ end;
 
 function MCPParseJSON(const AText: string): TJSONData;
 var
-  Parser: TJSONParser;
+  Parser: TNumberParser;
   Offset: Integer;
 begin
   // JSON-RPC messages MUST be UTF-8 on every transport (verified
@@ -361,10 +371,12 @@ begin
   if Pos('\u', AText) > 0 then
     Parser := TControlParser.Create(NormalizeEscapes(AText), [joUTF8, joStrict])
   else
+    Parser := TControlParser.Create(AText, [joUTF8, joStrict]);
+  {$ELSE}
+  Parser := TNumberParser.Create(AText, [joUTF8, joStrict]);
   {$ENDIF}
-    Parser := TJSONParser.Create(AText, [joUTF8, joStrict]);
   try
-    Result := Parser.Parse;
+    Result := Parser.ParseNumbers;
   finally
     Parser.Free;
   end;
@@ -452,7 +464,9 @@ end;
 
 function CloneId(AId: TJSONData): TJSONData;
 begin
-  if AId = nil then
+  // A syntactically valid exponent can overflow Double. The id cannot
+  // be represented in that case. fpjson would emit a bare +Inf or -Inf.
+  if (AId = nil) or ((AId.JSONType = jtNumber) and not IsFiniteNumber(AId)) then
     Result := TJSONNull.Create
   else
     Result := AId.Clone;

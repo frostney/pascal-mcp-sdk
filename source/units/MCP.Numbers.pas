@@ -9,7 +9,26 @@ unit MCP.Numbers;
 interface
 
 uses
-  fpjson;
+  fpjson,
+  jsonparser;
+
+type
+  // fpjson calls FloatValue after converting the decimal token to Double.
+  // Retain only tokens which that conversion rounds to a different integer.
+  // The parser is local to a single request. No global factory is changed.
+  TNumberParser = class(TJSONParser)
+  private
+    FRounded: array of record
+      Position: Integer;
+      Token: TJSONStringType;
+    end;
+    FCount, FPosition: Integer;
+  protected
+    procedure FloatValue(const AValue: Double); override;
+  public
+    // Owns the parse until success. The caller owns the returned tree.
+    function ParseNumbers: TJSONData;
+  end;
 
 // Integer nodes use the whole Int64 and QWord range. An integral float
 // counts within +-2^53, where successive integers are distinguishable.
@@ -20,7 +39,23 @@ function SameNumber(A, B: TJSONData): Boolean;
 implementation
 
 uses
-  Math;
+  Math,
+  SysUtils;
+
+type
+  // This is still a number for ordinary floating-point properties. Its
+  // rounded value must not become an integer id, enum or bound. Cloning
+  // and re-encoding a request retain the original JSON number.
+  TRoundedFloat = class(TJSONFloatNumber)
+  private
+    FToken: TJSONStringType;
+    FOriginal: Double;
+  protected
+    function GetAsJSON: TJSONStringType; override;
+  public
+    constructor Create(AValue: Double; const AToken: TJSONStringType);
+    function Clone: TJSONData; override;
+  end;
 
 const
   // 2^53: past it a double no longer holds every integer, so a float
@@ -38,6 +73,151 @@ begin
   Result := (Abs(F) >= 4503599627370496.0) or (Frac(F) = 0);
 end;
 
+constructor TRoundedFloat.Create(AValue: Double; const AToken: TJSONStringType);
+begin
+  inherited Create(AValue);
+  FToken := AToken;
+  FOriginal := AValue;
+end;
+
+function TRoundedFloat.GetAsJSON: TJSONStringType;
+begin
+  if AsFloat = FOriginal then
+    Result := FToken
+  else
+    Result := inherited GetAsJSON;
+end;
+
+function TRoundedFloat.Clone: TJSONData;
+begin
+  if AsFloat = FOriginal then
+    Result := TRoundedFloat.Create(FOriginal, FToken)
+  else
+    Result := TJSONFloatNumber.Create(AsFloat);
+end;
+
+function RoundedToInteger(AValue: TJSONData): Boolean;
+begin
+  Result := (AValue is TRoundedFloat) and
+    (AValue.AsFloat = TRoundedFloat(AValue).FOriginal);
+end;
+
+// Compare decimal spellings without another floating-point conversion.
+// Strip leading and trailing zeros and account for the decimal point in
+// the exponent. This never expands an exponent into a string of zeros.
+function DecimalKey(const AToken: string): string;
+var
+  I, First, Last, Point, Exponent: Integer;
+  Sign, Digits: string;
+begin
+  I := 1;
+  Sign := '';
+  if AToken[I] = '-' then
+  begin
+    Sign := '-';
+    Inc(I);
+  end;
+  First := I;
+  while (I <= Length(AToken)) and not (AToken[I] in ['e', 'E']) do
+    Inc(I);
+  Digits := Copy(AToken, First, I - First);
+  Point := Pos('.', Digits);
+  if Point = 0 then
+    Point := Length(Digits) + 1
+  else
+    Delete(Digits, Point, 1);
+  First := 1;
+  Last := Length(Digits);
+  while (First <= Last) and (Digits[First] = '0') do
+    Inc(First);
+  if First > Last then
+    Exit('0');
+  while Digits[Last] = '0' do
+    Dec(Last);
+  Exponent := 0;
+  if (I <= Length(AToken)) and
+    not TryStrToInt(Copy(AToken, I + 1, MaxInt), Exponent) then
+    Exit(AToken);
+  Result := Sign + Copy(Digits, First, Last - First + 1) + 'e' +
+    IntToStr(Int64(Exponent) + Point - 1 - Last);
+end;
+
+procedure TNumberParser.FloatValue(const AValue: Double);
+var
+  Token: TJSONStringType;
+begin
+  if (Abs(AValue) <= MAX_EXACT_FLOAT_INTEGER) and IsIntegralDouble(AValue) then
+  begin
+    Token := CurrentTokenString;
+    if DecimalKey(Token) <> DecimalKey(IntToStr(Trunc(AValue))) then
+    begin
+      if FCount = Length(FRounded) then
+        SetLength(FRounded, FCount * 2 + 4);
+      FRounded[FCount].Position := FPosition;
+      FRounded[FCount].Token := Token;
+      Inc(FCount);
+    end;
+  end;
+  Inc(FPosition);
+  inherited FloatValue(AValue);
+end;
+
+// TJSONParser constructs nodes privately. Only a lossy conversion needs
+// this second pass, in the order in which fpjson added the children.
+function TNumberParser.ParseNumbers: TJSONData;
+var
+  Next: Integer;
+
+  function Replacement(AValue: TJSONData): TJSONData;
+  var
+    Index: Integer;
+    NewChild: TJSONData;
+  begin
+    Result := nil;
+    if (AValue.JSONType = jtNumber) and
+      (TJSONNumber(AValue).NumberType = ntFloat) then
+    begin
+      if FRounded[Next].Position = FPosition then
+      begin
+        Result := TRoundedFloat.Create(AValue.AsFloat, FRounded[Next].Token);
+        Inc(Next);
+      end;
+      Inc(FPosition);
+    end
+    else if AValue.JSONType in [jtObject, jtArray] then
+      for Index := 0 to AValue.Count - 1 do
+      begin
+        NewChild := Replacement(AValue.Items[Index]);
+        if NewChild <> nil then
+          AValue.Items[Index] := NewChild;
+        if Next = FCount then
+          Break;
+      end;
+  end;
+
+var
+  NewRoot: TJSONData;
+begin
+  FCount := 0;
+  FPosition := 0;
+  Result := Parse;
+  if FCount = 0 then
+    Exit;
+  try
+    FPosition := 0;
+    Next := 0;
+    NewRoot := Replacement(Result);
+    if NewRoot <> nil then
+    begin
+      Result.Free;
+      Result := NewRoot;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 // JSON Schema's integer is a number with a zero fractional part
 // (json-schema-validation 2020-12 §6.1.1, verified 2026-11-27), so 2.0
 // and 2e0 count. Floats are accepted within +-2^53, where that is exact.
@@ -48,7 +228,8 @@ begin
   if TJSONNumber(AValue).NumberType in [ntInteger, ntInt64, ntQWord] then
     Exit(True);
   F := AValue.AsFloat;
-  Result := (Abs(F) <= MAX_EXACT_FLOAT_INTEGER) and IsIntegralDouble(F);
+  Result := (Abs(F) <= MAX_EXACT_FLOAT_INTEGER) and IsIntegralDouble(F) and
+    not RoundedToInteger(AValue);
 end;
 
 // True when the integer of magnitude AMagnitude (sign apart) is exact
@@ -85,6 +266,9 @@ var
 begin
   IntA := TJSONNumber(A).NumberType in [ntInteger, ntInt64, ntQWord];
   IntB := TJSONNumber(B).NumberType in [ntInteger, ntInt64, ntQWord];
+  if RoundedToInteger(A) or RoundedToInteger(B) then
+    Exit(RoundedToInteger(A) and RoundedToInteger(B) and
+      (DecimalKey(A.AsJSON) = DecimalKey(B.AsJSON)));
   if not IntA and not IntB then
     Exit(A.AsFloat = B.AsFloat);
   if IntA and IntB then

@@ -47,6 +47,7 @@ type
     procedure TestMissingMethod;
     procedure TestNullId;
     procedure TestFractionalId;
+    procedure TestRoundedDecimals;
     procedure TestArrayParams;
     procedure TestIdPreservedOnInvalid;
     procedure TestInvalidNotificationShapeFlagged;
@@ -68,6 +69,7 @@ type
     procedure TestASCII;
     procedure TestEscapedScalars;
     procedure TestEscapedMemberName;
+    procedure TestDecodedKeyLength;
     procedure TestRawZero;
     procedure TestMixedRawAndEscaped;
     procedure TestMalformed;
@@ -80,6 +82,7 @@ type
     procedure TestErrorShape;
     procedure TestErrorWithData;
     procedure TestNullIdWhenUnreadable;
+    procedure TestOverflowingId;
     procedure TestSingleLineWithEscapedNewline;
     procedure TestUtf8Serialization;
   end;
@@ -257,6 +260,56 @@ begin
   end;
 end;
 
+procedure TParseInvalid.TestRoundedDecimals;
+var
+  Data, CopyOfData: TJSONData;
+
+  procedure CheckId(const ALiteral: string; AValid: Boolean);
+  var
+    Msg: TJSONRPCMessage;
+  begin
+    Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":' + ALiteral +
+      ',"method":"tools/list"}');
+    try
+      Expect<Boolean>(Msg.Kind = jrkRequest).ToBe(AValid);
+      if not AValid then
+      begin
+        Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_INVALID_REQUEST);
+        Expect<string>(Msg.Id.AsJSON).ToBe(ALiteral);
+      end;
+    finally
+      FreeJSONRPCMessage(Msg);
+    end;
+  end;
+
+begin
+  CheckId('1.00000000000000001', False);
+  CheckId('9007199254740993.0', False);
+  CheckId('-9007199254740993.0', False);
+  CheckId('1e-500', False);
+  CheckId('0e-500', True);
+  CheckId('-0.000', True);
+  CheckId('-0.00100E+3', True);
+  CheckId('10.00e-1', True);
+  CheckId('9.007199254740992e15', True);
+  Data := MCPParseJSON('[1.0,{"v":1.00000000000000001},1.1,[1e-500]]');
+  try
+    CopyOfData := Data.Clone;
+    try
+      Expect<Boolean>(IsRequestId(CopyOfData.Items[0])).ToBe(True);
+      Expect<Boolean>(IsRequestId(CopyOfData.Items[1].Items[0])).ToBe(False);
+      Expect<string>(CopyOfData.Items[1].Items[0].AsJSON)
+        .ToBe('1.00000000000000001');
+      Expect<Boolean>(IsRequestId(CopyOfData.Items[2])).ToBe(False);
+      Expect<string>(CopyOfData.Items[3].Items[0].AsJSON).ToBe('1e-500');
+    finally
+      CopyOfData.Free;
+    end;
+  finally
+    Data.Free;
+  end;
+end;
+
 procedure TParseInvalid.TestArrayParams;
 var
   Msg: TJSONRPCMessage;
@@ -403,6 +456,7 @@ begin
   Test('missing method → -32600', TestMissingMethod);
   Test('null id → -32600 (MCP forbids null ids)', TestNullId);
   Test('fractional id → -32600; integral exponent accepted', TestFractionalId);
+  Test('decimals that round to an integer stay distinct', TestRoundedDecimals);
   Test('array params → -32600', TestArrayParams);
   Test('readable id preserved on invalid message', TestIdPreservedOnInvalid);
   Test('invalid notification shape flagged for dropping',
@@ -526,6 +580,42 @@ begin
   end;
 end;
 
+procedure TUnicodeEscapeInput.TestDecodedKeyLength;
+const
+  {$IF FPC_FULLVERSION < 30204}
+  LongKeysSupported = False;
+  {$ELSE}
+  LongKeysSupported = True;
+  {$ENDIF}
+
+  procedure CheckKey(const AKey, ADecoded: string; ASupported: Boolean);
+  var
+    Msg: TJSONRPCMessage;
+  begin
+    Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1,"method":"x",' +
+      '"params":{"' + AKey + '":7}}');
+    try
+      if ASupported then
+      begin
+        Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkRequest));
+        Expect<string>(Msg.Params.Names[0]).ToBe(ADecoded);
+      end
+      else
+        Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_PARSE_ERROR);
+    finally
+      FreeJSONRPCMessage(Msg);
+    end;
+  end;
+
+var
+  Prefix: string;
+begin
+  Prefix := StringOfChar('x', 253);
+  CheckKey(Prefix + '\u00e9', Prefix + #$C3#$A9, True);
+  CheckKey(Prefix + 'x\u00e9', Prefix + 'x' + #$C3#$A9, LongKeysSupported);
+  CheckKey(Prefix + 'xxx', Prefix + 'xxx', LongKeysSupported);
+end;
+
 procedure TUnicodeEscapeInput.TestRawZero;
 var
   Msg: TJSONRPCMessage;
@@ -545,17 +635,25 @@ begin
 end;
 
 procedure TUnicodeEscapeInput.TestMalformed;
-var
-  Msg: TJSONRPCMessage;
-begin
-  Msg := ParseJSONRPCMessage(
-    '{"jsonrpc":"2.0","id":1,"method":"x","params":{"value":"\u4g16"}}');
-  try
-    Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkInvalid));
-    Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_PARSE_ERROR);
-  finally
-    FreeJSONRPCMessage(Msg);
+
+  procedure CheckMalformed(const AValue: string);
+  var
+    Msg: TJSONRPCMessage;
+  begin
+    Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1,"method":"x",' +
+      '"params":{"value":"' + AValue + '"}}');
+    try
+      Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkInvalid));
+      Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_PARSE_ERROR);
+    finally
+      FreeJSONRPCMessage(Msg);
+    end;
   end;
+
+begin
+  CheckMalformed('\u4g16');
+  CheckMalformed('\u12\u00334');
+  CheckMalformed('\u12');
 end;
 
 procedure TUnicodeEscapeInput.SetupTests;
@@ -574,6 +672,7 @@ begin
   Test('escaped quote is data', TestASCII);
   Test('all ASCII escapes before a surrogate pair', TestEscapedScalars);
   Test('escaped zero in member names and values', TestEscapedMemberName);
+  Test('member limits apply to decoded UTF-8 bytes', TestDecodedKeyLength);
   Test('a raw zero cannot hide trailing bytes', TestRawZero);
   Test('mixed raw and escaped non-ASCII input', TestMixedRawAndEscaped);
   Test('malformed Unicode escape stays a parse error', TestMalformed);
@@ -637,6 +736,27 @@ begin
   Response.Free;
 end;
 
+procedure TResponseBuilders.TestOverflowingId;
+var
+  Msg: TJSONRPCMessage;
+  Reply: TJSONObject;
+begin
+  // Some fpjson versions parse this JSON number as positive infinity.
+  // It must never turn into a bare +Inf token in the error response.
+  Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1e500,"method":"tools/list"}');
+  try
+    Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkInvalid));
+    Reply := ParseObj(BuildErrorResponse(Msg.Id, Msg.ErrorCode, Msg.ErrorMessage));
+    try
+      Expect<Integer>(Ord(Reply.Find('id').JSONType)).ToBe(Ord(jtNull));
+    finally
+      Reply.Free;
+    end;
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
+end;
+
 procedure TResponseBuilders.TestSingleLineWithEscapedNewline;
 var
   Payload: TJSONObject;
@@ -668,6 +788,7 @@ begin
   Test('error response shape', TestErrorShape);
   Test('error data payload carried', TestErrorWithData);
   Test('nil id serializes as JSON null', TestNullIdWhenUnreadable);
+  Test('overflowing id stays valid JSON', TestOverflowingId);
   Test('single line, newlines escaped', TestSingleLineWithEscapedNewline);
   Test('non-ASCII serializes as byte-exact UTF-8', TestUtf8Serialization);
 end;
