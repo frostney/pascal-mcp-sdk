@@ -1,5 +1,5 @@
 // Streamable HTTP interop: the OFFICIAL stable MCP TypeScript client
-// (@modelcontextprotocol/client 2.0.0) against pascal-mcp-sdk's
+// (@modelcontextprotocol/client 2.5.0) against pascal-mcp-sdk's
 // mcpdemo serving `--http` on a localhost port — the shared modern
 // battery (battery.mjs), byte-for-byte the same checks the stdio run
 // makes, over real HTTP POSTs, plus a progress check that only passes

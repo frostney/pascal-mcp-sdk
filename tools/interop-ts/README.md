@@ -1,16 +1,15 @@
 # interop-ts — official-SDK cross-check
 
-Runs the **official MCP TypeScript clients** against `build/mcpdemo`
-over real stdio — the reference-implementation net for pascal-mcp-sdk,
-mirroring duetto's `tools/crosscheck.py` (which checks against the
-Python `websockets` reference). Three batteries over one shared module:
+The **official MCP TypeScript clients** drive `build/mcpdemo` and
+`build/mcpconformance` over stdio and Streamable HTTP. Four batteries
+share one module.
 
 - **`battery.mjs`** — the modern (2026-07-28) battery itself, plus the
   version banner and check accounting every script shares. It lives
   here exactly once, so the stdio and Streamable HTTP runs assert an
   identical surface and cannot drift apart.
 - **`interop.mjs`** — the stable v2 client
-  (`@modelcontextprotocol/client` 2.0.0, the 2026-07-28 client), run
+  (`@modelcontextprotocol/client` 2.5.0, the 2026-07-28 client), run
   twice: **pinned** to `2026-07-28` (modern era,
   no fallback — any nonconformance fails loudly) and in **`auto`**
   mode (the `server/discover` probe path; against a dual-era server it
@@ -23,6 +22,16 @@ Python `websockets` reference). Three batteries over one shared module:
   via real POSTs, adding a progress check that only passes when the
   server streams request-scoped notifications on the SSE response
   before the final result.
+- **`tasks-interop.mjs`** runs the v2 client with
+  `@modelcontextprotocol/ext-tasks` 0.2.3 against
+  `build/mcpconformance` over stdio and Streamable HTTP. It asks for
+  updates on two tasks and an unknown ID. The client strips extension
+  keys from `honoredFilter`, so the test checks the acknowledged IDs
+  on the wire before any status. One task waits for answers until the
+  client is listening, so the test always sees it resume and complete.
+  The other can already be complete at opening. The test checks its
+  result and the local close separately. The upstream conformance
+  runner's skipped subscription scenario stays visible.
 - **`legacy-interop.mjs`** — the v1 SDK (`@modelcontextprotocol/sdk`),
   the client library today's clients (Claude Code, Claude Desktop) are
   built on. It stays a battery of its own because the era genuinely
@@ -32,13 +41,13 @@ Python `websockets` reference). Three batteries over one shared module:
   (`claude mcp add` + health check: Connected).
 
 ```sh
-lwpt build                # produces build/mcpdemo
+lwpt build                # produces build/mcpdemo and build/mcpconformance
 cd tools/interop-ts
 npm ci
-npm run interop           # v2 stdio (pinned + auto), v1, then v2 over HTTP
+npm run interop           # v2 stdio, v1, v2 HTTP, Tasks on both transports
 ```
 
-The two SDK packages are exact-version pinned in `package.json`, and the
+The client and extension packages are exact-version pinned in `package.json`, and the
 committed `package-lock.json` makes `npm ci` reproduce those resolutions. Each
 battery prints the resolved version of the client it drives at startup, so its
 output records the implementation version under test.

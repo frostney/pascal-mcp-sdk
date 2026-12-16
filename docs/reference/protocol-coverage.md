@@ -47,7 +47,7 @@ architecture page's
 [Spec grounding](../internals/architecture.md#spec-grounding)), and
 the core protocol surface **interop-tested against both
 official MCP TypeScript clients**: the stable v2 client
-(`@modelcontextprotocol/client` 2.0.0, pinned + auto-probe modes, over
+(`@modelcontextprotocol/client` 2.5.0, pinned + auto-probe modes, over
 stdio and Streamable HTTP, including MRTR auto-fulfilment) and the v1
 SDK (`@modelcontextprotocol/sdk`, the classic handshake era). Those batteries drive `mcpdemo`. The content types `mcpdemo`
 does not return (audio, resource links, embedded resources, mixed
@@ -60,8 +60,11 @@ the grounding notes.
 Paging, which `mcpdemo` leaves off by default, is covered by the server
 unit suite and the `mcpsmoke` pagination battery, which runs
 `mcpdemo --page-size 2` over stdio.
-The TypeScript batteries exercise the transports and the core protocol;
-they assert neither extension negotiation, MCP Apps nor Skills.
+A separate TypeScript battery uses the official Tasks schemas with
+`mcpconformance` over stdio and Streamable HTTP. It checks the task
+subscription acknowledgment, status notifications, `tasks/get` result
+and local close. The TypeScript batteries leave MCP Apps and Skills
+to the other checks below.
 Skills is covered by the `MCP.Skills` unit suite, with digests computed
 outside Pascal, and by `mcpsmoke`, which reads `mcpdemo`'s skill back
 over stdio and checks its digest and size, and does the same for a

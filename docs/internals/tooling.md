@@ -184,8 +184,9 @@ as the toolchain, and every workflow installs that release
 The official stable MCP TypeScript clients run against
 `build/mcpdemo` — the v2 client over stdio (pinned-`2026-07-28` and
 `auto`-probe modes) and over Streamable HTTP, plus the v1 SDK's
-legacy handshake (see
-[tools/interop-ts/README.md](../../tools/interop-ts/README.md)). Runs in
+legacy handshake. For Tasks the v2 client also drives `build/mcpconformance`
+over both transports. See the
+[interop batteries](../../tools/interop-ts/README.md). They run in
 CI as the **required** `interop` job on every PR: a red interop job
 is a real cross-implementation regression. Each battery prints the
 resolved versions at startup. Still worth running locally whenever

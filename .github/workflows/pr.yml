@@ -218,8 +218,8 @@ jobs:
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas
           test -x build-nolwpt/mcpdemo
 
-  # Official TS clients (stable v2 + v1 SDK) driven against mcpdemo
-  # over real stdio pipes. A required PR gate since the post-final-spec
+  # Official TS clients (stable v2 + v1 SDK) drive both fixtures over
+  # stdio and HTTP. A required PR gate since the post-final-spec
   # pass (#3): the pins target the stable 2026-07-28 SDKs and the
   # committed lockfile keeps resolutions reproducible, so a red interop
   # job is a real cross-implementation regression, not beta churn.
@@ -243,7 +243,7 @@ jobs:
           cache: npm
           cache-dependency-path: tools/interop-ts/package-lock.json
 
-      - name: interop batteries (pinned SDKs vs mcpdemo)
+      - name: interop batteries (pinned SDKs vs mcpdemo and mcpconformance)
         working-directory: tools/interop-ts
         run: |
           npm ci
