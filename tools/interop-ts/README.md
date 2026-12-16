@@ -25,9 +25,10 @@ share one module.
 - **`tasks-interop.mjs`** runs the v2 client with
   `@modelcontextprotocol/ext-tasks` 0.2.3 against
   `build/mcpconformance` over stdio and Streamable HTTP. It asks for
-  updates on two tasks and an unknown ID. The client strips extension
-  keys from `honoredFilter`, so the test checks the acknowledged IDs
-  on the wire before any status. One task waits for answers until the
+  updates on two tasks and an unknown ID. The test checks the first
+  frame against both schemas. The Tasks schema must report the two
+  known IDs and `honoredFilter` must match the core acknowledgment
+  schema. One task waits for answers until the
   client is listening, so the test always sees it resume and complete.
   The other can already be complete at opening. The test checks its
   result and the local close separately. The upstream conformance

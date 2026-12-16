@@ -56,8 +56,8 @@ async function run(client, transport) {
   const discover = client.getDiscoverResult() ?? await client.discover();
   assert.ok(discover.capabilities.extensions?.[extension]);
 
-  // The v2 client strips extension fields from honoredFilter. Capture the
-  // actual acknowledgment before decoding, then pass each message through.
+  // Record ordered frames and complete replies so the core client and
+  // the Tasks schemas can be checked independently against the same data.
   const receive = transport.onmessage;
   const frames = [];
   let response;
@@ -85,7 +85,8 @@ async function run(client, transport) {
     const filter = TaskSubscriptionAcknowledgedNotificationsV2Schema
       .parse(frames[0].params.notifications);
     assert.deepEqual(filter.taskIds, taskIds);
-    assert.deepEqual(sub.honoredFilter, {});
+    const core = specTypeSchemas.SubscriptionsAcknowledgedNotification.parse(frames[0]);
+    assert.deepEqual(sub.honoredFilter, core.params.notifications);
 
     // This task cannot finish until we answer. It proves the live transition
     // even if slow_compute already completed before the stream opened.
