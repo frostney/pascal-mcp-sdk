@@ -460,21 +460,6 @@ begin
   FDir := '';
 end;
 
-procedure TStdioLoop.TestSeparateDirectories;
-var
-  Other: string;
-begin
-  Other := FreshStdioDir;
-  try
-    Expect<Boolean>(Other <> FDir).ToBe(True);
-    Expect<Boolean>(DirectoryExists(Other)).ToBe(True);
-  finally
-    if Other <> FDir then
-      RemoveDir(Other);
-  end;
-  Expect<Boolean>(DirectoryExists(FDir)).ToBe(True);
-end;
-
 // A pipe whose write end the handler keeps; the read end replaces the
 // handle of an ordinary Text opened on an empty file, so the loop sees a
 // plain file Text over a real pipe.
@@ -580,6 +565,40 @@ function DiscoverLine(AId: Integer): string;
 begin
   Result := '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
     ',"method":"server/discover","params":{' + META_MODERN + '}}';
+end;
+
+procedure TStdioLoop.TestSeparateDirectories;
+var
+  Other: TStdioLoop;
+  OtherDir, Request, Response: string;
+  Bytes: TStringStream;
+begin
+  Request := DiscoverLine(1) + #10;
+  Response := RunLoop(Request);
+  Other := TStdioLoop.Create('overlapping fixture');
+  try
+    try
+      Other.BeforeEach;
+      OtherDir := Other.FDir;
+      Expect<Boolean>(OtherDir <> FDir).ToBe(True);
+      Other.RunLoop(DiscoverLine(2) + #10);
+    finally
+      Other.AfterAll;
+    end;
+  finally
+    Other.Free;
+  end;
+
+  Expect<Boolean>(DirectoryExists(OtherDir)).ToBe(False);
+  Bytes := TStringStream.Create('');
+  try
+    Bytes.LoadFromFile(FDir + 'in.txt');
+    Expect<string>(Bytes.DataString).ToBe(Request);
+    Bytes.LoadFromFile(FDir + 'out.txt');
+    Expect<string>(Bytes.DataString).ToBe(Response);
+  finally
+    Bytes.Free;
+  end;
 end;
 
 procedure TStdioLoop.TestOneLineInOneLineOut;
