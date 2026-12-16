@@ -225,6 +225,7 @@ type
     procedure TestFloatRequestCancelledByInteger;
     procedure TestIntegerRequestCancelledByFloat;
     procedure TestLargeIntegerMatchingPreservesPrecision;
+    procedure TestFractionalTargetsIgnored;
     procedure TestMalformedReasonIgnored;
     procedure TestStringReasonAccepted;
     procedure TestModernUnknownAndMalformedIgnored;
@@ -3439,19 +3440,49 @@ begin
 end;
 
 procedure TCancellationDispatch.TestLargeIntegerMatchingPreservesPrecision;
-var
-  ResponseLine: string;
-begin
-  CancellationTargetJson := '9007199254740992';
-  Expect<Boolean>(Dispatch(
-    '{"jsonrpc":"2.0","id":9007199254740993,' +
-    '"method":"tools/call","params":{"name":"self-cancel",' +
-    META_MODERN + '}}', ResponseLine)).ToBe(True);
-  Expect<Boolean>(ResponseLine <> '').ToBe(True);
-  Expect<Boolean>(CancellationObserved).ToBe(False);
 
-  ExpectCancellationSuppressed('9007199254740993',
-    '9007199254740993');
+  procedure Distinct(const ARequest, ACancel: string);
+  var
+    ResponseLine: string;
+  begin
+    CancellationTargetJson := ACancel;
+    Expect<Boolean>(Dispatch('{"jsonrpc":"2.0","id":' + ARequest + ',' +
+      '"method":"tools/call","params":{"name":"self-cancel",' +
+      META_MODERN + '}}', ResponseLine)).ToBe(True);
+    Expect<Boolean>(Pos('"result"', ResponseLine) > 0).ToBe(True);
+    Expect<Boolean>(CancellationObserved).ToBe(False);
+  end;
+
+begin
+  Distinct('9007199254740993', '9007199254740992');
+  Distinct('9007199254740993', '9007199254740992.0');
+  Distinct('9007199254740992.0', '9007199254740993');
+  Distinct('18446744073709551615', '-1');
+  Distinct('-1', '18446744073709551615');
+  Distinct('2', '"2"');
+  ExpectCancellationSuppressed('9007199254740993', '9007199254740993');
+  ExpectCancellationSuppressed('18446744073709551615', '18446744073709551615');
+end;
+
+procedure TCancellationDispatch.TestFractionalTargetsIgnored;
+var
+  Line: string;
+  Target: TJSONData;
+begin
+  CancellationNotificationLine :=
+    '{"jsonrpc":"2.0","method":"notifications/cancelled",' +
+    '"params":{"requestId":2.5}}';
+  Target := MCPCancellationTarget(CancellationNotificationLine);
+  try
+    Expect<Boolean>(Target = nil).ToBe(True);
+  finally
+    Target.Free;
+  end;
+  Expect<Boolean>(Dispatch(
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call",' +
+    '"params":{"name":"notification-cancel",' + META_MODERN + '}}',
+    Line)).ToBe(True);
+  Expect<Boolean>(CancellationObserved).ToBe(False);
 end;
 
 procedure TCancellationDispatch.TestMalformedReasonIgnored;
@@ -3692,6 +3723,7 @@ begin
     TestIntegerRequestCancelledByFloat);
   Test('large integer ids retain Int64 matching precision',
     TestLargeIntegerMatchingPreservesPrecision);
+  Test('a fractional cancellation target is ignored', TestFractionalTargetsIgnored);
   Test('non-string cancellation reason ignores the whole notification',
     TestMalformedReasonIgnored);
   Test('string cancellation reason is accepted',

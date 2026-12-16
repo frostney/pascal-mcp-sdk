@@ -495,6 +495,20 @@ const
 
 function SchemaFromAt(AClass: TMCPArgsClass; ADepth: Integer): TMCPSchema; forward;
 
+// A ShortString stores a byte count. With FPC 3.2.2 on arm64 Darwin,
+// GetTypeData aligns past that byte (even ShortString reports 8).
+// Its standard type is always 255 bytes. Do not guess a narrower
+// property's capacity when this RTL cannot read it reliably.
+function ShortStringCapacity(AProp: PPropInfo): Integer;
+begin
+  if AProp^.PropType = TypeInfo(ShortString) then
+    Exit(255);
+  if GetTypeData(TypeInfo(ShortString))^.MaxLength <> 255 then
+    raise EMCPSchema.CreateFmt('Cannot read the byte limit for "%s" ' +
+      'on this compiler target; use string or ShortString', [AProp^.Name]);
+  Result := GetTypeData(AProp^.PropType)^.MaxLength;
+end;
+
 function NestedSchema(AClass: TMCPArgsClass; ADepth: Integer): TJSONObject;
 begin
   Result := SchemaFromAt(AClass, ADepth).Build;
@@ -538,7 +552,11 @@ begin
       Req := not MCPPropIsOptional(Probe, Prop);
       case Prop^.PropType^.Kind of
         tkSString, tkLString, tkAString, tkWString, tkUString:
-          Result := Result.AddString(Prop^.Name, '', Req);
+          begin
+            if Prop^.PropType^.Kind = tkSString then
+              ShortStringCapacity(Prop);
+            Result := Result.AddString(Prop^.Name, '', Req);
+          end;
         tkFloat:
           Result := Result.AddNumber(Prop^.Name, '', Req);
         tkInteger, tkInt64, tkQWord:
@@ -1589,11 +1607,56 @@ begin
       else
         Exit(Mismatch(APath, 'an integer', AError));
     tkQWord:
-      if ReadUnsignedInteger(AValue, UnsignedValue) then
+      if ReadUnsignedInteger(AValue, UnsignedValue) and
+        (UnsignedValue >= GetTypeData(AProp^.PropType)^.MinQWordValue) and
+        (UnsignedValue <= GetTypeData(AProp^.PropType)^.MaxQWordValue) then
         SetQWordProperty(AInstance, AProp, UnsignedValue)
       else
         Exit(Mismatch(APath, 'an integer', AError));
   end;
+end;
+
+function BindString(AInstance: TMCPArgs; AProp: PPropInfo; AValue: TJSONData;
+  const APath: string; out AError: string): Boolean;
+var
+  Capacity: Integer;
+  Text: string;
+begin
+  if AValue.JSONType <> jtString then
+    Exit(Mismatch(APath, 'a string', AError));
+  Text := AValue.AsString;
+  if AProp^.PropType^.Kind = tkSString then
+  begin
+    Capacity := ShortStringCapacity(AProp);
+    if Length(Text) > Capacity then
+      Exit(Mismatch(APath, Format('a string of at most %d UTF-8 bytes',
+        [Capacity]), AError));
+  end;
+  SetStrProp(AInstance, AProp, Text);
+  Result := True;
+end;
+
+// GetEnumValue ignores case and accepts aliases. Only a name actually
+// present in the advertised subrange may bind.
+function BindEnum(AInstance: TMCPArgs; AProp: PPropInfo; AValue: TJSONData;
+  const APath: string; out AError: string): Boolean;
+var
+  Index: Integer;
+  Info: PTypeInfo;
+begin
+  Info := AProp^.PropType;
+  if AValue.JSONType = jtString then
+  begin
+    Index := GetEnumValue(Info, AValue.AsString);
+    if (Index >= GetTypeData(Info)^.MinValue) and
+      (Index <= GetTypeData(Info)^.MaxValue) and
+      (GetEnumName(Info, Index) = AValue.AsString) then
+    begin
+      SetOrdProp(AInstance, AProp, Index);
+      Exit(True);
+    end;
+  end;
+  Result := Mismatch(APath, 'a string from the declared enum values', AError);
 end;
 
 // Populate one published property from its JSON argument. False (with
@@ -1609,10 +1672,7 @@ begin
   Result := True;
   case AProp^.PropType^.Kind of
     tkSString, tkLString, tkAString, tkWString, tkUString:
-      if AValue.JSONType = jtString then
-        SetStrProp(AInstance, AProp, AValue.AsString)
-      else
-        Exit(Mismatch(APath, 'a string', AError));
+      Exit(BindString(AInstance, AProp, AValue, APath, AError));
     tkFloat:
       // A built NaN or infinity is no JSON number (#95 review).
       if (AValue.JSONType = jtNumber) and IsFiniteNumber(AValue) then
@@ -1627,11 +1687,7 @@ begin
       else
         Exit(Mismatch(APath, 'a boolean', AError));
     tkEnumeration:
-      if (AValue.JSONType = jtString) and
-        (GetEnumValue(AProp^.PropType, AValue.AsString) >= 0) then
-        SetEnumProp(AInstance, AProp, AValue.AsString)
-      else
-        Exit(Mismatch(APath, 'a string from the declared enum values', AError));
+      Exit(BindEnum(AInstance, AProp, AValue, APath, AError));
     tkDynArray:
       Exit(BindArray(AInstance, AProp, AValue, APath, AError));
     tkClass:

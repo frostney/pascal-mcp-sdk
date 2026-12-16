@@ -1050,6 +1050,14 @@ begin
       'tools/call echo: escaped digit, emoji and NUL in id and text');
     Response.Free;
 
+    Response := RoundTrip(Demo,
+      '{"jsonrpc":"2.0","id":2.5,"method":"tools/call","params":{' +
+      '"name":"echo","arguments":{"message":"fraction"},' +
+      META_MODERN + '}}');
+    Check(PathInt(Response, 'error.code') = -32600,
+      'tools/call: fractional id is an invalid request');
+    Response.Free;
+
     // Raw handlers validate arguments against their advertised schema.
     Response := RoundTrip(Demo,
       '{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{' +

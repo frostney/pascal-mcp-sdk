@@ -138,6 +138,18 @@ schema subset does. `SchemaFrom`, binding and `MCPSerialize` all stop
 at 16 levels of nesting. Binding errors name the path, such as
 `Argument "page.size" must be an integer`.
 
+**Migrating typed arguments.** Send enum names exactly as listed by
+`tools/list`, including case. Unsigned properties enforce both ends of
+the declared range. Values that used to be silently shortened or
+normalized now fail before the handler runs.
+
+Use `string` for unbounded text. A `ShortString` holds 255 UTF-8 bytes,
+so 253 ASCII letters followed by `é` fit and 254 followed by `é` do
+not. The limit counts bytes, even for a single character. For a
+`string[N]` with a smaller capacity, registration fails if the
+compiler's runtime type information cannot reliably report that limit
+(as on FPC 3.2.2 on macOS arm64). Use `string` or `ShortString` there.
+
 **Optionality** uses the standard property directives:
 
 - `default 3` makes an ordinal property optional with that schema

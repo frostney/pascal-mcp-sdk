@@ -917,6 +917,7 @@ type
     procedure TestHugeMaxAgeSaturates;
     procedure TestHeartbeatsDuringAScan;
     procedure TestFractionalIdRefused;
+    procedure TestIntegralFloatId;
   end;
 
 procedure TPushSuite.BeforeEach;
@@ -1412,6 +1413,14 @@ begin
   Expect<string>(AgeLog).ToBe('');
 end;
 
+procedure TPushSuite.TestIntegralFloatId;
+begin
+  Open('"name":"tick",', '2.0');
+  Expect<Boolean>(FStream <> nil).ToBe(True);
+  Step(0);
+  Expect<Boolean>(Pos('"subscriptionId" : 2.', Captured) > 0).ToBe(True);
+end;
+
 procedure TPushSuite.SetupTests;
 begin
   Test('a stream opens with active, then the backlog one cursor each',
@@ -1455,6 +1464,7 @@ begin
   Test('heartbeats keep their interval during a long scan',
     TestHeartbeatsDuringAScan);
   Test('a fractional request id is refused', TestFractionalIdRefused);
+  Test('an integral float id can stream', TestIntegralFloatId);
 end;
 
 begin

@@ -46,6 +46,7 @@ type
     procedure TestWrongVersion;
     procedure TestMissingMethod;
     procedure TestNullId;
+    procedure TestFractionalId;
     procedure TestArrayParams;
     procedure TestIdPreservedOnInvalid;
     procedure TestInvalidNotificationShapeFlagged;
@@ -237,6 +238,25 @@ begin
   FreeJSONRPCMessage(Msg);
 end;
 
+procedure TParseInvalid.TestFractionalId;
+var
+  Msg: TJSONRPCMessage;
+begin
+  Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":2.5,"method":"tools/call"}');
+  try
+    Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkInvalid));
+    Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_INVALID_REQUEST);
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
+  Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":2e0,"method":"tools/call"}');
+  try
+    Expect<Integer>(Ord(Msg.Kind)).ToBe(Ord(jrkRequest));
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
+end;
+
 procedure TParseInvalid.TestArrayParams;
 var
   Msg: TJSONRPCMessage;
@@ -382,6 +402,7 @@ begin
   Test('jsonrpc ≠ "2.0" → -32600', TestWrongVersion);
   Test('missing method → -32600', TestMissingMethod);
   Test('null id → -32600 (MCP forbids null ids)', TestNullId);
+  Test('fractional id → -32600; integral exponent accepted', TestFractionalId);
   Test('array params → -32600', TestArrayParams);
   Test('readable id preserved on invalid message', TestIdPreservedOnInvalid);
   Test('invalid notification shape flagged for dropping',
