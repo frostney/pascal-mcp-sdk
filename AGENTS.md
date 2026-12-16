@@ -37,7 +37,7 @@
 
 ## Runtime / Commands
 
-lwpt is the **released binary on PATH** (checksum-verified tarball from
+lwpt is the **released binary on PATH** (checksum-verified archive from
 lwpt's GitHub releases — see `docs/guides/quick-start.md`); no sibling
 checkout, no bootstrap. CI installs the version in `.github/lwpt-version`
 through [setup-lwpt](https://github.com/frostney/setup-lwpt).

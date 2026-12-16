@@ -31,6 +31,15 @@ testing_version() {
 case "${1:-}" in
   '') cli_version ;;
   --testing) testing_version ;;
+  --verify)
+    expected=$(require_version "${2:-}" 'bump target')
+    cli=$(cli_version)
+    testing=$(testing_version)
+    if [[ $cli != "$expected" || $testing != "$expected" ]]; then
+      printf 'Expected both versions to be %s, got CLI %s and testing %s\n' "$expected" "$cli" "$testing" >&2
+      exit 1
+    fi
+    ;;
   --bump)
     latest=$(require_version "${2:-}" 'tap version')
     cli=$(cli_version)
@@ -42,5 +51,5 @@ case "${1:-}" in
       echo false
     fi
     ;;
-  *) echo 'usage: lwpt-version.sh [--testing | --bump VERSION]' >&2; exit 1 ;;
+  *) echo 'usage: lwpt-version.sh [--testing | --bump VERSION | --verify VERSION]' >&2; exit 1 ;;
 esac

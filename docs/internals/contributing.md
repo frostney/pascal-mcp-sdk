@@ -41,7 +41,7 @@ flowchart LR
   `bash .github/scripts/lwpt-version.sh` to print the CLI version.
   The `testing` library can use another release. A newer CLI can
   refuse the committed lockfile. Download the pinned CLI
-  release's tarball for your platform from
+  release archive for your platform from
   [lwpt's releases](https://github.com/frostney/lwpt/releases),
   verify the checksum, put `lwpt` on PATH. Do not invoke `fpc`
   directly except as `fpc @lwpt.cfg`.

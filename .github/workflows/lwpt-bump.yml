@@ -90,8 +90,7 @@ jobs:
           set -euo pipefail
           printf '%s\n' "$VERSION" > .github/lwpt-version
           sed -i "s/^\(testing = { source = \"frostney\/lwpt\", version = \"\)[^\"]*\"/\1$VERSION\"/" lwpt.toml
-          test "$(bash .github/scripts/lwpt-version.sh)" = "$VERSION"
-          test "$(bash .github/scripts/lwpt-version.sh --testing)" = "$VERSION"
+          bash .github/scripts/lwpt-version.sh --verify "$VERSION"
           lwpt install
           lwpt install --frozen
           lwpt agents
@@ -170,8 +169,7 @@ jobs:
           cp -R "$UNPACKED/.lwpt/modules" "$UNPACKED/.lwpt/archives" .lwpt/
           cp "$UNPACKED/.github/lwpt-version" .github/lwpt-version
           cp "$UNPACKED/lwpt.toml" "$UNPACKED/lwpt.cfg" "$UNPACKED/lwpt.lock" "$UNPACKED/AGENTS.md" .
-          test "$(bash .github/scripts/lwpt-version.sh)" = "$VERSION"
-          test "$(bash .github/scripts/lwpt-version.sh --testing)" = "$VERSION"
+          bash .github/scripts/lwpt-version.sh --verify "$VERSION"
           if [ -z "$(git status --porcelain=v1 --untracked-files=all)" ]; then
             echo "::error::the bump artifact contains no repository changes"
             exit 1
