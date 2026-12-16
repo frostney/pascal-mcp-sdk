@@ -33,11 +33,8 @@ flowchart LR
   win32+win64 combo installer from
   [freepascal.org](https://www.freepascal.org/download.html). The
   library targets **exactly 3.2.2**, with its compiler flags in
-  `source/units/MCP.inc` (`fpc -iV` prints yours). CI's Windows leg
-  installs 3.2.2 itself; the Linux and macOS legs take the package
-  manager's FPC and print its version. One more Linux leg builds and
-  tests with FPC 3.2.4-rc2, the next release, so its changes show
-  before it ships.
+  `source/units/MCP.inc` (`fpc -iV` prints yours). See the [CI matrix](tooling.md#ci)
+  for the compiler distribution and version on each platform.
 - **lwpt** — the canonical build/test/format entry point, at the
   release this repository pins: the exact `testing` version in
   `lwpt.toml` (`bash .github/scripts/lwpt-version.sh` prints it; a

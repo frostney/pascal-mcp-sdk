@@ -139,8 +139,10 @@ The checks a PR needs to merge are listed in
   `interop` and `conformance` jobs (both below).
 - **ci.yml** — push to main and manual dispatch: the wider native
   matrix (Linux x64 and arm64, macOS arm64 and x64, Win64 and Win32)
-  as the post-merge confirmation signal; it does not run the
-  conformance job.
+  as the post-merge confirmation signal. The Intel macOS leg uses the
+  official x86_64 FPC 3.2.2 archive, verifies its SHA-256 and checks
+  the compiler version and target. It needs no Homebrew compiler build.
+  The conformance job runs on PRs.
 - **pr-title.yml** — the required `conventional-title` check: the PR
   title, and on a single-commit PR the commit subject, must be a
   Conventional Commit (the squash commit's subject becomes the
