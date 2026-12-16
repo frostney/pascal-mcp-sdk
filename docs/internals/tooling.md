@@ -139,8 +139,10 @@ The checks a PR needs to merge are listed in
   `interop` and `conformance` jobs (both below).
 - **ci.yml** — push to main and manual dispatch: the wider native
   matrix (Linux x64 and arm64, macOS arm64 and x64, Win64 and Win32)
-  as the post-merge confirmation signal; it does not run the
-  conformance job.
+  as the post-merge confirmation signal. The Intel macOS leg uses the
+  official x86_64 FPC 3.2.2 archive, verifies its SHA-256 and checks
+  the compiler version and target. It needs no Homebrew compiler build.
+  The conformance job runs on PRs.
 - **pr-title.yml** — the required `conventional-title` check: the PR
   title, and on a single-commit PR the commit subject, must be a
   Conventional Commit (the squash commit's subject becomes the
@@ -150,15 +152,19 @@ The checks a PR needs to merge are listed in
 - **lwpt-bump.yml** — weekly (Mondays) and on demand: opens a PR
   when the Homebrew tap's lwpt is newer than the pin, carrying the
   complete bump (the pin, the regenerated lockfile, zero-install trees
-  and AGENTS.md command block). A failing run means the new release
-  needs a migration by hand. CI on the PR it opens waits for a
-  maintainer's **Approve workflows to run**.
+  and AGENTS.md command block). A failed build can mean the release
+  needs a migration by hand. Only the publish job uses the same App
+  as the skills refresh, after checking the artifact. Its token is
+  limited to this repository, with write access to contents and pull
+  requests. The PR checks start automatically. A rerun updates the
+  existing `chore/lwpt-bump` PR.
 - **update-project-skills.yml** — weekly (Mondays) and on demand: a
   thin caller of known-good-route's reusable workflow that refreshes
   the skills `skills-lock.json` lists and opens a draft PR when they
   changed. A skill deleted or renamed upstream stops the run until it
-  is migrated by hand. As with the lwpt bump, CI on that PR waits for
-  **Approve workflows to run**.
+  is migrated by hand. It publishes as the skills GitHub App (the
+  `SKILLS_APP_ID` variable and `SKILLS_APP_PRIVATE_KEY` secret), so CI
+  on that PR starts on its own.
 
 The lwpt pin is the exact version of the `testing` dependency in
 `lwpt.toml`: the test framework comes from the same lwpt release tag
@@ -308,7 +314,12 @@ record: landing page + docs site in one deployment, `basePath`
 - **Terminal recordings**: `.cast` files under `docs/casts/` play
   through a self-hosted asciinema-player wrapper (no CDN); the
   recordings are real captures of the built binaries — see
-  `tools/casts/`.
+  `tools/casts/`. The player loads after the page renders, so its box
+  is reserved from the start: `remark-casts` reads the recording's
+  terminal size from its header line and passes it to the player,
+  whose CSS sizes the box from it, and a recording without one fails
+  the build. The post-build check measures each box in headless
+  Chromium with JavaScript off, before any player could load.
 - A `prebuild`/`predev` script syncs `docs/images/` into `public/`;
   the app also emits the SEO/AEO surfaces (sitemap, robots, per-page
   OG images, `llms.txt` / `llms-full.txt`, JSON-LD).
@@ -317,7 +328,7 @@ record: landing page + docs site in one deployment, `basePath`
   render, every heading has an id and its table of contents lists the
   h2 and h3 headings, every in-site link, anchor and search result is
   served, its Mermaid fences rendered to SVG and its casts have their
-  player and recording, and its page actions, JSON-LD, sitemap entry,
+  player, recording and reserved size, and its page actions, JSON-LD, sitemap entry,
   `llms.txt` entry and Markdown copy name its own URL, with only
   absolute URLs in `llms.txt`, `llms-full.txt` and the copies. No ADR
   reaches the export.

@@ -6,7 +6,13 @@
 // player touches window/DOM, so it mounts in useEffect — which never
 // runs during the static export — and disposes on unmount (required
 // for React StrictMode double-mounting).
-import { useEffect, useRef } from 'react';
+//
+// Because the player arrives after the page has rendered, its box is
+// reserved from the start: `cols` and `rows`, the recording's terminal
+// size read from its header at build time, size .terminal-cast-screen
+// in app/global.css, and the player fits itself into that box
+// (`fit: 'both'`). Nothing on the page moves when it appears.
+import { type CSSProperties, useEffect, useRef } from 'react';
 import 'asciinema-player/dist/bundle/asciinema-player.css';
 import { basePath } from '@/lib/shared';
 
@@ -14,7 +20,17 @@ import { basePath } from '@/lib/shared';
 // bundles), written into the export by scripts/sync-docs-assets.mjs.
 const playerLicense = `${basePath}/licenses/terminal-player.txt`;
 
-export function TerminalCast({ src, label }: { src: string; label?: string }) {
+export function TerminalCast({
+  src,
+  label,
+  cols,
+  rows,
+}: {
+  src: string;
+  label?: string;
+  cols: number;
+  rows: number;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,7 +44,7 @@ export function TerminalCast({ src, label }: { src: string; label?: string }) {
         theme: 'pascal-mcp-sdk',
         terminalFontFamily:
           "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
-        fit: 'width',
+        fit: 'both',
         idleTimeLimit: 2,
         poster: 'npt:0:2',
       }) as { dispose(): void };
@@ -41,7 +57,11 @@ export function TerminalCast({ src, label }: { src: string; label?: string }) {
 
   return (
     <figure className="terminal-cast" aria-label={label ?? 'Terminal session'}>
-      <div ref={containerRef} />
+      <div
+        ref={containerRef}
+        className="terminal-cast-screen"
+        style={{ '--cast-cols': cols, '--cast-rows': rows } as CSSProperties}
+      />
       {label ? (
         <figcaption className="text-center text-xs text-fd-muted-foreground mt-1">
           {label} —{' '}
