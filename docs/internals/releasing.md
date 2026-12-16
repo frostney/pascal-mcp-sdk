@@ -38,5 +38,4 @@ of them:
 
 - `README.md` (install command)
 - `docs/guides/quick-start.md` and `docs/guides/shipping.md`
-- `website/app/(home)/page.tsx` (install snippet and the "How do I
-  build" FAQ answer)
+- `website/app/(home)/page.tsx` (install snippet)

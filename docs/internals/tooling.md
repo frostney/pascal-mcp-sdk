@@ -131,6 +131,13 @@ The checks a PR needs to merge are listed in
   is not repeated there), where the
   locale's code page is US-ASCII (#102); reproduce it with
   `LC_ALL=C lwpt test && LC_ALL=C ./build/mcpsmoke`.
+  The required `linux-x64` job ends with a clean build under
+  [fpc-toolchain 3.3.1-b17](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+  The [shared check](../../.github/actions/test-fpc-331/action.yml)
+  pins both the action commit and compiler build, verifies `3.3.1+17`,
+  runs the unit suites and smoke-tests all apps in development and
+  release mode. Update both pins and the expected identity together.
+  The same check runs after merge.
   The `linux-x64` job also runs `lwpt format --check` and
   `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`
   to check the updater can read the current manifest and handle CLI

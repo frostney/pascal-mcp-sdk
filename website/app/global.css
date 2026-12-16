@@ -18,6 +18,39 @@ html {
 .dark .landing-code .shiki span {
   color: var(--shiki-dark);
 }
+.landing-code pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The Quick Start compares commands in single-row Markdown tables.
+   Pair each command with its own header when the article is narrow. */
+.quick-start {
+  container-type: inline-size;
+}
+.quick-start table {
+  width: 100%;
+  table-layout: fixed;
+}
+.quick-start td code {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-wrap: balance;
+  user-select: all;
+}
+@container (width < 42rem) {
+  .quick-start table {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quick-start :is(thead, tbody, tr) {
+    display: contents;
+  }
+  .quick-start :is(th, td):nth-child(1) { order: 1; }
+  .quick-start :is(th, td):nth-child(2) { order: 2; }
+  .quick-start :is(th, td):nth-child(3) { order: 3; }
+}
 
 /* Build-time Mermaid diagrams are rendered twice (light/dark inline
    SVG, see lib/rehype-mermaid-dual.mjs); show the copy matching the

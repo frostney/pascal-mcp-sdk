@@ -1,17 +1,9 @@
 # Progress and Logging
 
-## Executive Summary
-
-Two channels, two audiences. **In-request notifications** —
-`MCPReportProgress` and `MCPLogMessage` — go to the *client* inside
-the protocol, strictly when the client opted in, and are safe to call
-unconditionally (they no-op otherwise). **Process diagnostics** —
-`MCPLogToStderr` — go to stderr, never stdout, because under stdio the
-protocol owns stdout.
+Use `MCPReportProgress` for a client waiting on a request. Send process
+diagnostics to stderr. Writing other text to stdout breaks stdio.
 
 ## Progress
-
-A long-running handler reports progress through the request context:
 
 ```pascal
 function EchoHandler(AArguments: TJSONObject;
@@ -24,54 +16,40 @@ begin
 end;
 ```
 
-`AProgress` is how far along you are; `ATotal` (optional, `-1` = no
-total) sets the scale; the optional message is human-readable.
-Notifications are emitted **only** when the request carried a
-`progressToken` in its `_meta` — without one, the call is a no-op, so
-handlers report unconditionally and stay oblivious to client
-preferences. The token round-trips verbatim into
-`notifications/progress`.
+`AProgress` measures work done. `ATotal` sets the scale (omit it or
+use `-1` for an unknown total). The message is optional.
+
+Call the helper unconditionally. If the client supplies `_meta.progressToken`,
+`notifications/progress` echoes that token unchanged. Without a token,
+the helper does nothing.
 
 ## Log messages
 
-> **Deprecated.** Logging is deprecated as of protocol revision `2026-07-28`
-> ([SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)).
-> It keeps working during the deprecation window, which is at least
-> twelve months, but new servers should not rely on it: log to stderr
-> with `MCPLogToStderr` (see [Process diagnostics](#process-diagnostics))
-> or use OpenTelemetry. Verified 2026-11-27 against the
-> [logging page](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging)
-> and the revision's changelog.
+> **Deprecated in `2026-07-28`.** The [logging specification](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging)
+> and [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)
+> allow at least twelve months for migration. Use
+> [stderr](#process-diagnostics) or OpenTelemetry for new servers.
 
-`MCPLogMessage(ACtx, Level, Data, Logger)` emits
-`notifications/message` entries scoped to the request:
+`MCPLogMessage(ACtx, Level, Data, Logger)` sends `notifications/message`
+only when the request includes `io.modelcontextprotocol/logLevel`
+in `_meta`. The value sets the minimum level. In increasing severity,
+the levels are `debug`, `info`, `notice`, `warning`, `error`,
+`critical`, `alert` and `emergency`.
 
 ```pascal
 MCPLogMessage(ACtx, 'info', 'echo invoked');
 ```
 
-Levels are RFC 5424: `debug`, `info`, `notice`, `warning`, `error`,
-`critical`, `alert`, `emergency`. Emission is opt-in per request —
-the client sets a minimum level via the
-`io.modelcontextprotocol/logLevel` key in `_meta` (the progress
-token, by contrast, is the unprefixed `progressToken` key), and
-messages below it are filtered out; without the key, no log
-notifications are sent at all.
-
 ## Delivery
 
-Request-scoped notifications are written **before** the response, on
-the same channel: under stdio they are lines preceding the response
-line; over Streamable HTTP a request that opted in becomes an SSE
-stream once its first notification is emitted — notification events
-first, the final response last. An opted-in request that emits none
-is answered as a single `application/json` object, so a client
-handles both.
+Notifications arrive in handler order before the response. Stdio
+writes one line per message. Streamable HTTP switches to SSE on the
+first notification and sends the final response last. If the handler
+emits none, expect a single `application/json` response, even with opt-in.
 
-## A worked example — what the client sees
+## What the client sees
 
-A handler that syncs three files, reporting each step and flagging a
-data problem on the way:
+This handler syncs three files and warns about a data problem.
 
 ```pascal
 function SyncHandler(AArguments: TJSONObject;
@@ -95,11 +73,9 @@ begin
 end;
 ```
 
-Called with `"progressToken": "sync-1"` and
-`"io.modelcontextprotocol/logLevel": "info"` in `_meta`, the server
-emits this stream — five notifications in handler order, then the
-response (captured from `HandleMessage`, each one line on the wire;
-abridged: the response's trailing fields are elided as `...`):
+With `progressToken: "sync-1"` and `io.modelcontextprotocol/logLevel: "info"`
+in `_meta`, the client receives five notifications and a response. This
+capture from `HandleMessage` omits trailing response fields.
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"sync started"}}
@@ -110,36 +86,16 @@ abridged: the response's trailing fields are elided as `...`):
 {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"3 files synced"}],"isError":false, ...}}
 ```
 
-(Progress numbers go on the wire as the shortest decimal that
-round-trips, written as JavaScript writes them — `1`, `0.25` — the
-way the official SDKs emit them; see
-[Numbers on the wire](../reference/results.md#numbers-on-the-wire).)
+Without the two keys, only the response arrives. Progress uses the
+[shortest decimal that round-trips](../reference/results.md#numbers-on-the-wire).
 
-The same call *without* the opt-in keys produces exactly one line —
-the response. The handler didn't change; the no-op helpers absorbed
-every call.
-
-The same shape in a real terminal, from the demo server's `echo`
-tool, which reports two progress steps and logs one message:
-notifications first, response last.
-
-[Watch: a notification stream in a terminal](../casts/progress.cast)
+[Watch the demo's echo tool stream notifications](../casts/progress.cast)
 
 ## Process diagnostics
-
-Anything your server wants to say outside the protocol — startup
-banners, operational warnings — goes to stderr:
 
 ```pascal
 MCPLogToStderr('my-server: serving on stdio');
 ```
 
-**Never `WriteLn` to stdout in a stdio server** — one stray line
-corrupts the protocol stream (see
-[Troubleshooting](troubleshooting.md)). Clients may capture, forward,
-or ignore stderr.
-
-> Notification behaviour (`notifications/progress`,
-> `notifications/message`, opt-in gating, SSE delivery) implements
-> spec revision 2026-07-28 — see
-> [Spec grounding](../internals/architecture.md#spec-grounding).
+Clients can capture, forward or ignore stderr. If a client disconnects
+on startup, [check stdout for stray text](troubleshooting.md).

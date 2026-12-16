@@ -1,185 +1,114 @@
-# Deploying the HTTP Binding
+# Deploying the HTTP binding
 
-## Executive Summary
-
-A stdio server never deploys anywhere — the MCP client launches the
-binary on the user's machine and owns its lifetime
-([Shipping your server](shipping.md) covers that story). Deployment
-enters the picture with the Streamable HTTP binding
-(`TMCPHTTPServer`): a long-lived native process serving POST + SSE on
-one endpoint. Because the binary is self-contained and the modern
-protocol revision is stateless, the deployment story is short —
-package the release binary in a small Docker image and run it on any
-host that runs containers: always-on hosts (Fly.io, Railway, a VPS)
-or Vercel's container runtime, each with the trade-offs below. TLS
-and authentication are deliberately not in the library; a reverse
-proxy or the platform's edge terminates TLS in front of you.
+Use Streamable HTTP when the server runs on a host you manage. It accepts
+stateless `2026-07-28` requests at `POST /mcp`. If a client starts with
+`initialize`, use [stdio](quick-start.md) instead.
 
 ## The server program
 
-The HTTP binding is a few lines around the same registrations a stdio
-server uses. For containers, two details matter: bind `0.0.0.0` (the
-platform routes into the container), and read the port from the
-environment (`PORT` is the convention most container hosts use; on
-Vercel it is an opt-in override, see below):
+Start with the [Quick Start](quick-start.md) project. Keep `Greet` and
+the tool registration. Replace the `uses` clause in `source/greeting.pas`.
+On Unix, `cthreads` must come first.
 
 ```pascal
-program myserver;
-
-{$I MCP.inc}
-
 uses
-  cthreads, // must be first on Unix: the listener is threaded
-  Classes, SysUtils, fpjson,
+  {$IFDEF UNIX} cthreads, {$ENDIF}
+  SysUtils, fpjson,
   MCP.Protocol, MCP.Schema, MCP.Server, MCP.Transport.HTTP;
-
-var
-  Server: TMCPServer;
-  Transport: TMCPHTTPServer;
-begin
-  Server := TMCPServer.Create('my-server', '1.0.0');
-  try
-    // ...RegisterTool / RegisterResource / RegisterPrompt...
-
-    Transport := TMCPHTTPServer.Create(Server);
-    try
-      Transport.Address := '0.0.0.0';
-      Transport.Port := StrToIntDef(GetEnvironmentVariable('PORT'), 8080);
-      Transport.AllowedOrigins.Add('https://app.example.com');
-      Transport.Run; // blocks until Stop is called from another thread
-    finally
-      Transport.Free;
-    end;
-  finally
-    Server.Free;
-  end;
-end.
 ```
 
-The binding serves the stateless `2026-07-28` revision only: every
-POST is self-contained, an SSE stream lives exactly as long as one
-request, and no session survives between calls — which is what makes
-the container's lifecycle (restarts, scale-to-zero, multiple
-instances) a non-event. State that must survive belongs behind
-explicit handles in tool arguments, exactly as under stdio (see the
-[runtime contract](shipping.md#runtime-contract)).
+Add `Transport: TMCPHTTPServer;` below `Server: TMCPServer;` in the
+`var` block. Replace `RunMCPStdioServer(Server);` with the following.
+
+```pascal
+Transport := TMCPHTTPServer.Create(Server);
+try
+  if GetEnvironmentVariable('BIND_ALL') = '1' then
+    Transport.Address := '0.0.0.0';
+  Transport.Port := StrToIntDef(GetEnvironmentVariable('PORT'), 8080);
+  Transport.Run;
+finally
+  Transport.Free;
+end;
+```
+
+[Rebuild](quick-start.md#build) and run `./build/greeting`. Leave it
+running on `127.0.0.1:8080`. In another terminal,
+[call greet over HTTP](troubleshooting.md#test-greeting-over-http).
 
 ## The Docker image
 
-FPC binaries need only libc at runtime, so a two-stage build produces
-a small image. Debian bookworm ships the supported FPC 3.2.2
-compiler and the committed dependency tree means the build stage
-needs no lwpt, just `fpc @lwpt.cfg`:
+For the plain FPC project, save this `Dockerfile` beside `sdk/` and
+`source/`. The container listens on all interfaces so Docker can forward
+traffic to it. Publish only on loopback until you have a proxy.
 
-```text
-# Dockerfile
+```dockerfile
 FROM debian:bookworm-slim AS build
-RUN apt-get update && apt-get install -y --no-install-recommends fpc \
-    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    fp-compiler fp-units-fcl libc6-dev
 WORKDIR /src
-COPY . .
-# build/ is not committed, and fpc needs -FE's directory to exist.
-RUN mkdir -p build \
-    && fpc @lwpt.cfg -O4 -dPRODUCTION -Xs -CX -XX -FEbuild source/apps/myserver.pas
+COPY sdk/lwpt.cfg sdk/
+COPY sdk/source/units sdk/source/units
+COPY source/greeting.pas source/
+RUN mkdir build && cd sdk && fpc @lwpt.cfg -O4 -dPRODUCTION -Xs -CX -XX \
+    -FU../build -FE../build ../source/greeting.pas
 
 FROM debian:bookworm-slim
-COPY --from=build /src/build/myserver /usr/local/bin/myserver
+COPY --from=build /src/build/greeting /usr/local/bin/greeting
+ENV BIND_ALL=1 PORT=8080
 EXPOSE 8080
 USER nobody
-CMD ["myserver"]
+CMD ["greeting"]
 ```
 
-Build and smoke it locally:
+Stop the local process before running the container on the same port.
 
 ```sh
-docker build -t my-mcp-server .
-# Published on the host's loopback only: the server has no
-# authentication of its own.
-docker run --rm -p 127.0.0.1:8080:8080 -e PORT=8080 my-mcp-server
+docker build -t greeting .
+docker run --rm -p 127.0.0.1:8080:8080 greeting
 ```
 
-Then exercise the endpoint the way a client will — POST a
-`server/discover` to `http://localhost:8080/mcp` (the
-[shipping guide](shipping.md#deploying-the-http-binding) shows the
-binding's rules: single endpoint, mirrored headers, Origin
-allowlist).
+## Choosing a host
 
-## Vercel
+- On a VPS, run the binary on loopback behind a reverse proxy. For long
+  calls on container hosts such as Fly.io or Railway, check the host's
+  request and idle timeouts, including for server-sent events (SSE).
+- On [Vercel](https://vercel.com/docs/functions/runtimes/container),
+  use `Dockerfile.vercel` and set `PORT=8080` in the project settings.
+  Allow for cold starts and the function duration limit, even for SSE.
 
-Since June 2026, Vercel runs arbitrary Docker images as functions:
-name the file `Dockerfile.vercel` and deploy — Vercel builds the
-image, and routes traffic to the container on port 80 by default;
-setting `PORT` in the project settings overrides it
-([Container Images](https://vercel.com/docs/functions/container-images)).
-The program above falls back to 8080 when `PORT` is unset, so set
-`PORT=8080` in the project settings (or change the fallback to 80).
-The stateless binding fits the model, but know what the model is:
-
-- **Scale-to-zero, not always-on.** Instances stop after idle
-  minutes; the container gets SIGTERM and a grace period. The first
-  request after idle pays a cold start.
-- **A duration ceiling applies to every request** — including the
-  streamed SSE response of a long tool call (300 s by default, more
-  on paid plans). Long-running tools need an always-on host instead.
-- **Process memory is not durable state.** A warm instance can keep
-  globals across requests (and serve concurrent requests from one
-  process), but nothing survives scale-to-zero or is shared across
-  instances — correctness must not depend on it, which the stateless
-  binding already assumes.
-
-## Always-on hosts
-
-For long-lived processes without request-duration ceilings, run the
-same image on a container host:
-
-- **[Fly.io](https://fly.io)** — `fly launch` reads the Dockerfile
-  and provisions a VM; usage-based pricing; no duration limits,
-  long-lived SSE is fine.
-- **[Railway](https://railway.com)** — connect the repo or push the
-  image; usage-based with a monthly minimum; no duration limits.
-- **A VPS + systemd** — copy the binary (no container required),
-  write a unit file with `Restart=on-failure`, and let the distro's
-  reverse proxy face the internet.
+One SSE stream lasts for one request. Instances may restart or run
+concurrently. Keep state that must survive in a shared store and pass
+an explicit handle in tool arguments.
 
 ## TLS, auth, and the proxy in front
 
-The library ships **no TLS and no authentication** — beyond loopback,
-that is the operator's job by design
-([shipping guide](shipping.md#deploying-the-http-binding)). In
-practice:
-
-- On Vercel/Fly/Railway, the platform edge terminates TLS; the
-  container speaks plain HTTP on the port the platform routes to
-  (`$PORT`; on Vercel, 80 unless `PORT` is set).
-- On a VPS, put nginx/Caddy in front: terminate TLS, forward to
-  `127.0.0.1:<port>`, and **disable response buffering for the
-  endpoint** (SSE needs the proxy to stream, e.g.
-  `proxy_buffering off;` in nginx).
-- The Origin allowlist stays on regardless of proxy: add your web
-  client's origin as an exact-match string via `AllowedOrigins`, and
-  leave everything else rejected — it is the spec's DNS-rebinding
-  defense, not a CORS convenience or access control. Requests
-  without an `Origin` header (non-browser clients) and loopback
-  origins are always accepted, so authentication belongs at the edge.
-  The binding answers only `POST` (an `OPTIONS` preflight gets
-  `405`), so a browser client on another origin needs CORS handled
-  at the edge or a same-origin proxy.
-- Graceful shutdown: platforms stop containers with SIGTERM. `Stop`
-  is meant to be called from another thread, not from inside a signal
-  handler — it deactivates the FCL listener, which is not documented
-  as async-signal-safe. Have the handler only set a flag that an
-  ordinary thread polls, call `Stop` from that thread, and wire it up
-  so in-flight requests finish inside the grace period.
+- The SDK serves plain HTTP without authentication. Terminate TLS and
+  authenticate requests at the edge. Forward `Mcp-*` headers and disable
+  response buffering for SSE (`proxy_buffering off;` in nginx).
+- Add each trusted browser origin to `Transport.AllowedOrigins` before
+  `Run`. The SDK accepts loopback origins and requests without `Origin`.
+  This check cannot authenticate a caller. Handle CORS preflight at the
+  proxy because the binding returns `405` for `OPTIONS`.
+- For graceful shutdown, have a signal handler set a flag. Call `Stop`
+  from a regular thread so `Run` returns. Allow time for active requests
+  to finish before the host terminates the process.
 
 ## Registering the deployed server
 
-The HTTP binding speaks only the stateless 2026-07-28 protocol
-([modern-era only](shipping.md#deploying-the-http-binding)), so a
-client connects to it over Streamable HTTP when it sends per-request
-`_meta` instead of opening with `initialize` — for example the
-official TypeScript client (v2), which
-[tools/interop-ts/http-interop.mjs](../../tools/interop-ts/http-interop.mjs)
-drives against `mcpdemo --http`. Clients that open with the classic
-`initialize` handshake register the same binary over stdio instead
-([Quick Start](quick-start.md)); nothing stops one binary from
-serving stdio locally and HTTP remotely.
+1. [Test the endpoint](troubleshooting.md#test-greeting-over-http) with
+   the deployed HTTPS URL and the credentials required by your proxy.
+   Expect `Hello, Ada!`. This checks your server and proxy.
+2. In [Grok Bot](https://docs.grok.com/grok-bot/computer-and-apps),
+   open **Connect apps → Add a custom connector**. Give it a name,
+   choose **Remote HTTPS**, set **Server URL** to your full endpoint
+   (for example `https://example.com/mcp`), configure authentication
+   and choose **Add plugin**.
+3. [Ask the Bot to call greet](quick-start.md#call-the-tool). Check
+   the tool activity and result. Grok documents the connector types
+   without promising a protocol revision. A client that sends
+   `initialize` will get [HTTP 404 and `-32601`](troubleshooting.md#http-returns-404-on-initialize).
+   Use **Command** on the Bot's computer in that case.
+
+For a working stateless client, see the SDK's
+[TypeScript HTTP test](../../tools/interop-ts/http-interop.mjs).

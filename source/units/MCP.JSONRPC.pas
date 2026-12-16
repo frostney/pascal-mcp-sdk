@@ -142,13 +142,43 @@ uses
 
   MCP.Numbers;
 
+// A valid ASCII escape can still decode to invalid UTF-8. In particular,
+// fpjson in 3.3.1+17 emits ED B0 80 for a lone \uDC00. Check strings
+// before a key, id or argument can reach the server or its reply.
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages
+// (UTF-8 requirement verified 2026-12-16).
+type
+  TEscapeParser = class(TNumberParser)
+  protected
+    procedure KeyValue(const AKey: TJSONStringType); override;
+    procedure StringValue(const AValue: TJSONStringType); override;
+  end;
+
+procedure CheckDecodedUTF8(const AText: TJSONStringType);
+begin
+  if InvalidUTF8Offset(AText) <> 0 then
+    raise EJSONParser.Create('Unicode escape produced invalid UTF-8');
+end;
+
+procedure TEscapeParser.KeyValue(const AKey: TJSONStringType);
+begin
+  CheckDecodedUTF8(AKey);
+  inherited KeyValue(AKey);
+end;
+
+procedure TEscapeParser.StringValue(const AValue: TJSONStringType);
+begin
+  CheckDecodedUTF8(AValue);
+  inherited StringValue(AValue);
+end;
+
 {$IF FPC_FULLVERSION < 30204}
 // The 3.2.2 scanner pairs any two adjacent Unicode escapes, even a
 // digit followed by a high surrogate. It also uses zero for "nothing
 // pending". Leave only surrogate runs for it, so it still decides how
 // to handle malformed pairs. 3.2.4 handles both cases itself (#26).
 type
-  TControlParser = class(TNumberParser)
+  TControlParser = class(TEscapeParser)
   protected
     procedure KeyValue(const AKey: TJSONStringType); override;
     procedure StringValue(const AValue: TJSONStringType); override;
@@ -373,7 +403,10 @@ begin
   else
     Parser := TControlParser.Create(AText, [joUTF8, joStrict]);
   {$ELSE}
-  Parser := TNumberParser.Create(AText, [joUTF8, joStrict]);
+  if Pos('\u', AText) > 0 then
+    Parser := TEscapeParser.Create(AText, [joUTF8, joStrict])
+  else
+    Parser := TNumberParser.Create(AText, [joUTF8, joStrict]);
   {$ENDIF}
   try
     Result := Parser.ParseNumbers;

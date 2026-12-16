@@ -89,7 +89,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install and verify FPC ${{ matrix.fpc-version }} final
+      - name: Install and verify FPC ${{ matrix.fpc-version }}
         if: matrix.fpc-install == 'release'
         run: .github/scripts/install-release-fpc.sh "${{ matrix.fpc-version }}"
 
@@ -163,7 +163,7 @@ jobs:
           lwpt test
           ./build/mcpsmoke
 
-      # The zero-install path the README promises: a plain fpc build
+      # The plain FPC path in the Quick Start builds
       # from the committed lwpt.cfg, no lwpt binary involved.
       - name: no-lwpt path (fpc @lwpt.cfg)
         if: runner.os == 'Linux' && matrix.fpc-install == 'release'
@@ -171,3 +171,7 @@ jobs:
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas
           test -x build-nolwpt/mcpdemo
+
+      - name: Test FPC 3.3.1 in development and release modes
+        if: matrix.name == 'linux-x64'
+        uses: ./.github/actions/test-fpc-331

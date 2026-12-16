@@ -1,7 +1,7 @@
 # Shared helpers for the cast demo scripts. Sourced, not executed.
 #
-# Every command shown is executed for real against the binaries
-# lwpt build produced — the recordings are genuine terminal sessions
+# Every command shown is executed for real against the compiled
+# binaries — the recordings are genuine terminal sessions
 # (CONTEXT.md: staged or synthesized animations are not terminal
 # recordings). The helpers only handle presentation: printing the
 # command line the way a prompt would, and pacing so playback is

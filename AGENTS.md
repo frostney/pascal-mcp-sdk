@@ -2,7 +2,7 @@
 
 ## Hard Constraints
 
-- **FreePascal only.** FPC 3.2.2 and 3.2.4, Delphi mode, flags centralised in
+- **FreePascal only.** FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), Delphi mode, flags centralised in
   `source/units/MCP.inc`. Do not introduce another compiled language or
   repeat compiler directives per unit.
 - **Zero third-party runtime dependencies.** The library uses only
@@ -38,7 +38,7 @@
 ## Runtime / Commands
 
 lwpt is the **released binary on PATH** (checksum-verified archive from
-lwpt's GitHub releases — see `docs/guides/quick-start.md`); no sibling
+lwpt's GitHub releases — see `docs/internals/contributing.md`); no sibling
 checkout, no bootstrap. CI installs the version in `.github/lwpt-version`
 through [setup-lwpt](https://github.com/frostney/setup-lwpt).
 Use `bash .github/scripts/lwpt-version.sh` to read it. The exact version
