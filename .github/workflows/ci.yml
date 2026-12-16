@@ -4,7 +4,7 @@ name: CI
 # Sister workflow:
 #
 #   pr.yml — every PR: Linux + macOS + win64 native gate (four
-#            build-and-test legs, one of them on FPC 3.2.4-rc2),
+#            build-and-test legs, one of them on FPC 3.2.4),
 #            plus the docs, interop and conformance checks.
 #   pr-title.yml — every PR: the conventional-title check.
 #   Together they supply the checks the main ruleset requires.
@@ -50,8 +50,15 @@ jobs:
             target: x86_64-linux
             runner: ubuntu-latest
             lwpt-asset: linux-x64
-            fpc-install: apt
+            fpc-install: release
+            fpc-version: 3.2.2
             format-check: true   # one runner runs format-check (platform-independent)
+          - name: linux-x64-fpc-3.2.4
+            target: x86_64-linux
+            runner: ubuntu-latest
+            lwpt-asset: linux-x64
+            fpc-install: release
+            fpc-version: 3.2.4
           - name: linux-arm64
             target: aarch64-linux
             runner: ubuntu-24.04-arm
@@ -66,7 +73,8 @@ jobs:
             target: x86_64-darwin
             runner: macos-15-intel
             lwpt-asset: macos-x64
-            fpc-install: intel-release
+            fpc-install: release
+            fpc-version: 3.2.2
           - name: win64
             target: x86_64-win64
             runner: windows-latest
@@ -92,16 +100,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install and verify FPC ${{ matrix.fpc-version }} final
+        if: matrix.fpc-install == 'release'
+        run: .github/scripts/install-release-fpc.sh "${{ matrix.fpc-version }}"
+
       - name: Install FPC (apt)
         if: matrix.fpc-install == 'apt'
         run: |
           sudo apt-get update
           sudo apt-get install -y fpc
           fpc -iV
-
-      - name: Install FPC (Intel macOS release)
-        if: matrix.fpc-install == 'intel-release'
-        run: .github/scripts/install-intel-fpc.sh
 
       - name: Install FPC (brew)
         if: matrix.fpc-install == 'brew'
@@ -140,7 +148,7 @@ jobs:
           done
           if [ -z "$FPC_BIN" ]; then echo "::error::FPC install: fpc.exe not found"; exit 1; fi
           echo "Using FPC at $FPC_BIN"
-          echo "$(dirname "$FPC_BIN")" >> "$GITHUB_PATH"
+          dirname "$FPC_BIN" >> "$GITHUB_PATH"
           echo "LWPT_FPC=$(cygpath -w "$FPC_BIN")" >> "$GITHUB_ENV"
           INSTANTFPC_BIN=$(find "$(dirname "$FPC_BIN")" -name instantfpc.exe -type f 2>/dev/null | head -1)
           if [ -n "$INSTANTFPC_BIN" ]; then
@@ -221,7 +229,7 @@ jobs:
       # and mcpsmoke again under LC_ALL=C, where the RTL's code page is
       # US-ASCII.
       - name: unit suites and mcpsmoke under LC_ALL=C
-        if: matrix.fpc-install == 'apt'
+        if: runner.os == 'Linux'
         env:
           LC_ALL: C
         run: |
@@ -231,7 +239,7 @@ jobs:
       # The zero-install path the README promises: a plain fpc build
       # from the committed lwpt.cfg, no lwpt binary involved.
       - name: no-lwpt path (fpc @lwpt.cfg)
-        if: matrix.format-check == true
+        if: runner.os == 'Linux' && matrix.fpc-install == 'release'
         run: |
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas

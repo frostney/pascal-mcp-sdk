@@ -36,7 +36,7 @@ const FAQ: { q: string; a: string; extra?: React.ReactNode }[] = [
   },
   {
     q: 'How do I build an MCP server in Pascal?',
-    a: 'Install FPC 3.2.2, add the library (lwpt add frostney/pascal-mcp-sdk@^3.0, or vendor its source units), register your tools with a name, description, and JSON Schema, and call RunMCPStdioServer. The quick start walks through a complete server in a few minutes.',
+    a: 'Install FPC 3.2.2 or 3.2.4, add the library (lwpt add frostney/pascal-mcp-sdk@^3.0, or vendor its source units), register your tools with a name, description, and JSON Schema, and call RunMCPStdioServer. The quick start walks through a complete server in a few minutes.',
   },
   {
     q: 'Which parts of the MCP specification are implemented?',

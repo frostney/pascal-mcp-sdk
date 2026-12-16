@@ -29,12 +29,13 @@ flowchart LR
 
 ## Set up once
 
-- **FPC 3.2.2** — `apt install fpc` / `brew install fpc` / the
+- **FPC 3.2.2 or 3.2.4** — `apt install fpc` / `brew install fpc` / the
   win32+win64 combo installer from
   [freepascal.org](https://www.freepascal.org/download.html). The
-  library targets **exactly 3.2.2**, with its compiler flags in
-  `source/units/MCP.inc` (`fpc -iV` prints yours). See the [CI matrix](tooling.md#ci)
-  for the compiler distribution and version on each platform.
+  library supports both releases in Delphi mode with flags in
+  `source/units/MCP.inc`. Check the full version with `fpc -iW`.
+  See the [CI matrix](tooling.md#ci) for the compiler distribution
+  and version on each platform.
 - **lwpt** — the canonical build/test/format entry point, at the
   release this repository pins: the exact `testing` version in
   `lwpt.toml` (`bash .github/scripts/lwpt-version.sh` prints it; a
@@ -109,17 +110,16 @@ Three ground rules bound every change (the full set lives in
 the ADRs under
 [docs/adr/](https://github.com/frostney/pascal-mcp-sdk/tree/main/docs/adr)):
 
-- **FreePascal only** — FPC 3.2.2, Delphi mode, flags centralised in
+- **FreePascal only** — FPC 3.2.2 and 3.2.4, Delphi mode, flags centralised in
   `MCP.inc`; no second compiled language, no per-unit directives.
 - **Zero third-party runtime dependencies** — FPC-shipped packages
   only: RTL, fpjson, fcl-base (`base64`), and fcl-web confined to
   `MCP.Transport.HTTP`.
-- **Public API changes update the reference docs** —
-  `.github/scripts/check-reference-docs.sh` fails CI when an
-  `MCP*`/`Register*` function or procedure declared in the interface
-  of `MCP.Server.pas` or `MCP.Content.pas` is missing from
-  `docs/reference/`. Public API in other units (and types, constants,
-  properties) is not gated — document it by hand.
+- **Public API changes update the reference docs** — document each new
+  entry in `docs/reference/`. The [reference coverage check](tooling.md#ci)
+  tracks selected routines, methods and properties, including extension
+  entry points and test helpers. Review overloads, types and constants
+  by hand.
 
 ## Run the gate locally
 
@@ -186,7 +186,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, and on FPC 3.2.4-rc2, the next release, so a change that breaks on it shows before it ships; on the `linux-x64` leg also the `fpc @lwpt.cfg` zero-install path, `format --check` and `agents --check` (no formatter or AGENTS.md drift), `check-reference-docs.sh` (every `MCP*`/`Register*` routine in the interface of `MCP.Server` and `MCP.Content` is documented in `docs/reference/`), and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
+| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients still talk to `mcpdemo` — a red interop job is a real cross-implementation regression |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |

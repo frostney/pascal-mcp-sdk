@@ -14,7 +14,7 @@ the library itself is covered in
 
 ## Prerequisites
 
-- **FPC 3.2.2** — `apt install fpc` / `brew install fpc` / the
+- **FPC 3.2.2 or 3.2.4** — `apt install fpc` / `brew install fpc` / the
   win32+win64 combo installer from
   [freepascal.org](https://www.freepascal.org/download.html).
 - **lwpt** (optional — for the dependency path) —

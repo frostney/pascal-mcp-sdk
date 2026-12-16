@@ -462,6 +462,33 @@ if (!fs.existsSync(search)) fail('api/search: missing from the export');
 else {
   const entries = Object.values(JSON.parse(read(search)).docs.docs);
   if (entries.length === 0) fail('api/search: no entries');
+  // A working URL alone does not make a routine in a code block searchable.
+  for (const page of pages.filter((p) => p.slug.startsWith('reference/'))) {
+    const routines = new Set(entries
+      .filter((doc) => doc.page_id === `/docs/${page.slug}`)
+      .map((doc) => doc.content));
+    visit(parse(read(page.source)), 'code', (node) => {
+      if (node.lang !== 'pascal') return;
+      for (const line of node.value.split('\n')) {
+        const [kind, qualified] = line.trim().split(/[\s(:;]+/, 2);
+        if (!['function', 'procedure'].includes(kind) || !qualified) continue;
+        const name = qualified.split('.').at(-1);
+        if (!routines.has('`' + name + '`')) fail(`api/search: ${name} missing from ${page.slug}`);
+      }
+    });
+  }
+  // A qualified declaration must lead to the method's section, even
+  // when its owner or a namesake also occurs elsewhere in the reference.
+  for (const [section, methods] of [
+    ['introspection-and-the-sans-io-seam', ['SetCancellationPoll', 'IsActiveRequestId', 'CancelsActiveRequest']],
+    ['long-lived-requests', ['ShuttingDown', 'Cancelled']],
+  ]) {
+    const url = `/docs/reference/server#${section}`;
+    for (const name of methods) {
+      if (!entries.some((doc) => doc.url === url && doc.content === '`' + name + '`'))
+        fail(`api/search: ${name} missing from ${url}`);
+    }
+  }
   for (const entry of new Set(entries.map((doc) => doc.url))) {
     const [route, fragment] = entry.split('#');
     checkSiteUrl(`${basePath}${route.replace(/\/?$/, '/')}${fragment ? `#${fragment}` : ''}`, `api/search ${entry}`);
