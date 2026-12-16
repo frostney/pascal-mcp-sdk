@@ -35,6 +35,9 @@ type
 function IsIntegralNumber(AValue: TJSONData): Boolean;
 function IsFiniteNumber(AValue: TJSONData): Boolean;
 function SameNumber(A, B: TJSONData): Boolean;
+// The canonical decimal for a token that rounded to another integer,
+// or '' to use the ordinary integer or float representation.
+function PreservedDecimal(AValue: TJSONData): string;
 
 implementation
 
@@ -49,11 +52,18 @@ type
   TRoundedFloat = class(TJSONFloatNumber)
   private
     FToken: TJSONStringType;
-    FOriginal: Double;
   protected
     function GetAsJSON: TJSONStringType; override;
+    procedure SetAsInt64(const AValue: Int64); override;
+    procedure SetAsQWord(const AValue: QWord); override;
+    procedure SetAsInteger(const AValue: Integer); override;
+    procedure SetAsFloat(const AValue: TJSONFloat); override;
+    procedure SetAsBoolean(const AValue: Boolean); override;
+    procedure SetAsString(const AValue: TJSONStringType); override;
+    procedure SetValue(const AValue: TJSONVariant); override;
   public
     constructor Create(AValue: Double; const AToken: TJSONStringType);
+    procedure Clear; override;
     function Clone: TJSONData; override;
   end;
 
@@ -77,12 +87,61 @@ constructor TRoundedFloat.Create(AValue: Double; const AToken: TJSONStringType);
 begin
   inherited Create(AValue);
   FToken := AToken;
-  FOriginal := AValue;
+end;
+
+// fpjson writes its private field separately in each setter. Even a
+// write of the same Double replaces the original decimal spelling.
+procedure TRoundedFloat.SetAsInt64(const AValue: Int64);
+begin
+  FToken := '';
+  inherited SetAsInt64(AValue);
+end;
+
+procedure TRoundedFloat.SetAsQWord(const AValue: QWord);
+begin
+  FToken := '';
+  inherited SetAsQWord(AValue);
+end;
+
+procedure TRoundedFloat.SetAsInteger(const AValue: Integer);
+begin
+  FToken := '';
+  inherited SetAsInteger(AValue);
+end;
+
+procedure TRoundedFloat.SetAsFloat(const AValue: TJSONFloat);
+begin
+  FToken := '';
+  inherited SetAsFloat(AValue);
+end;
+
+procedure TRoundedFloat.SetAsBoolean(const AValue: Boolean);
+begin
+  FToken := '';
+  inherited SetAsBoolean(AValue);
+end;
+
+procedure TRoundedFloat.SetAsString(const AValue: TJSONStringType);
+begin
+  FToken := '';
+  inherited SetAsString(AValue);
+end;
+
+procedure TRoundedFloat.SetValue(const AValue: TJSONVariant);
+begin
+  FToken := '';
+  inherited SetValue(AValue);
+end;
+
+procedure TRoundedFloat.Clear;
+begin
+  FToken := '';
+  inherited Clear;
 end;
 
 function TRoundedFloat.GetAsJSON: TJSONStringType;
 begin
-  if AsFloat = FOriginal then
+  if FToken <> '' then
     Result := FToken
   else
     Result := inherited GetAsJSON;
@@ -90,8 +149,8 @@ end;
 
 function TRoundedFloat.Clone: TJSONData;
 begin
-  if AsFloat = FOriginal then
-    Result := TRoundedFloat.Create(FOriginal, FToken)
+  if FToken <> '' then
+    Result := TRoundedFloat.Create(AsFloat, FToken)
   else
     Result := TJSONFloatNumber.Create(AsFloat);
 end;
@@ -99,7 +158,7 @@ end;
 function RoundedToInteger(AValue: TJSONData): Boolean;
 begin
   Result := (AValue is TRoundedFloat) and
-    (AValue.AsFloat = TRoundedFloat(AValue).FOriginal);
+    (TRoundedFloat(AValue).FToken <> '');
 end;
 
 // Compare decimal spellings without another floating-point conversion.
@@ -140,6 +199,14 @@ begin
     Exit(AToken);
   Result := Sign + Copy(Digits, First, Last - First + 1) + 'e' +
     IntToStr(Int64(Exponent) + Point - 1 - Last);
+end;
+
+function PreservedDecimal(AValue: TJSONData): string;
+begin
+  if RoundedToInteger(AValue) then
+    Result := DecimalKey(TRoundedFloat(AValue).FToken)
+  else
+    Result := '';
 end;
 
 procedure TNumberParser.FloatValue(const AValue: Double);
@@ -268,7 +335,7 @@ begin
   IntB := TJSONNumber(B).NumberType in [ntInteger, ntInt64, ntQWord];
   if RoundedToInteger(A) or RoundedToInteger(B) then
     Exit(RoundedToInteger(A) and RoundedToInteger(B) and
-      (DecimalKey(A.AsJSON) = DecimalKey(B.AsJSON)));
+      (PreservedDecimal(A) = PreservedDecimal(B)));
   if not IntA and not IntB then
     Exit(A.AsFloat = B.AsFloat);
   if IntA and IntB then

@@ -48,6 +48,7 @@ type
     procedure TestNullId;
     procedure TestFractionalId;
     procedure TestRoundedDecimals;
+    procedure TestReplaceRoundedDecimal;
     procedure TestArrayParams;
     procedure TestIdPreservedOnInvalid;
     procedure TestInvalidNotificationShapeFlagged;
@@ -310,6 +311,53 @@ begin
   end;
 end;
 
+procedure TParseInvalid.TestReplaceRoundedDecimal;
+const
+  NEAR_ONE = '1.00000000000000001';
+var
+  I: Integer;
+  Data, CopyOfData: TJSONData;
+begin
+  // Setting a number replaces the original decimal, even when it
+  // rounds to exactly the same Double or returns to it after an edit.
+  for I := 0 to 9 do
+  begin
+    if I = 9 then
+      Data := MCPParseJSON('1e-500')
+    else
+      Data := MCPParseJSON(NEAR_ONE);
+    try
+      case I of
+        0: Data.AsFloat := 1;
+        1: Data.AsInteger := 1;
+        2: Data.AsInt64 := 1;
+        3: Data.AsQWord := 1;
+        4: Data.AsBoolean := True;
+        5: Data.AsString := '1';
+        6: Data.Value := 1;
+        7: Data.AsUnicodeString := '1';
+        8:
+          begin
+            Data.AsFloat := 2.5;
+            Data.AsFloat := 1;
+          end;
+        9: Data.Clear;
+      end;
+      Expect<Boolean>(IsRequestId(Data)).ToBe(True);
+      CopyOfData := Data.Clone;
+      try
+        Expect<Boolean>(IsRequestId(CopyOfData)).ToBe(True);
+        Expect<Boolean>(CopyOfData.AsJSON <> NEAR_ONE).ToBe(True);
+        Expect<Boolean>(CopyOfData.AsJSON <> '1e-500').ToBe(True);
+      finally
+        CopyOfData.Free;
+      end;
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
 procedure TParseInvalid.TestArrayParams;
 var
   Msg: TJSONRPCMessage;
@@ -457,6 +505,7 @@ begin
   Test('null id → -32600 (MCP forbids null ids)', TestNullId);
   Test('fractional id → -32600; integral exponent accepted', TestFractionalId);
   Test('decimals that round to an integer stay distinct', TestRoundedDecimals);
+  Test('assigning a number forgets its original token', TestReplaceRoundedDecimal);
   Test('array params → -32600', TestArrayParams);
   Test('readable id preserved on invalid message', TestIdPreservedOnInvalid);
   Test('invalid notification shape flagged for dropping',

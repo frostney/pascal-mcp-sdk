@@ -497,7 +497,7 @@ const
 
 function SchemaFromAt(AClass: TMCPArgsClass; ADepth: Integer): TMCPSchema; forward;
 
-// A ShortString stores a byte count. With FPC 3.2.2 on arm64 Darwin,
+// A ShortString stores a byte count. On arm64 Darwin with FPC 3.2.2 (#156),
 // GetTypeData aligns past that byte (even ShortString reports 8).
 // Its standard type is always 255 bytes. Do not guess a narrower
 // property's capacity when this RTL cannot read it reliably.
