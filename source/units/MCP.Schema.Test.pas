@@ -12,7 +12,6 @@ uses
   Classes,
   Math,
   SysUtils,
-  TypInfo,
 
   fpjson,
   jsonparser,
@@ -209,12 +208,15 @@ type
     property text: ShortString read FText write FText;
   end;
 
+  TCode = string[1];
   TSmallLabel = string[17];
   TSmallArgs = class(TMCPArgs)
   private
     FText: TSmallLabel;
+    FCode: TCode;
   published
     property text: TSmallLabel read FText write FText;
+    property code: TCode read FCode write FCode;
   end;
 
   TPositive = 1..High(QWord);
@@ -1944,31 +1946,38 @@ begin
   Instance.Free;
 end;
 
+// #156: different type name lengths place the byte limit at different
+// offsets. Check both properties independently of the RTL's alignment.
 procedure TNestedSchemas.TestSmallString;
+const
+  E_ACUTE = #$C3#$A9;
 var
   Instance: TMCPArgs;
-  Problem: string;
+  S: string;
+  Output: TJSONObject;
 begin
-  Problem := '';
-  try
-    SchemaFrom(TSmallArgs).Build.Free;
-  except
-    on E: EMCPSchema do
-      Problem := E.Message;
-  end;
-  if GetTypeData(TypeInfo(TSmallLabel))^.MaxLength <> 17 then
-  begin
-    Expect<Boolean>(Pos('text', Problem) > 0).ToBe(True);
-    Expect<Boolean>(Pos('use string', Problem) > 0).ToBe(True);
-    Exit;
-  end;
-  Expect<string>(Problem).ToBe('');
-  Expect<string>(BindJson(TSmallArgs, '{"text":"abcdefghijklmnopq"}',
+  SchemaFrom(TSmallArgs).Build.Free;
+  S := StringOfChar('a', 11) + E_ACUTE + #$F0#$9F#$98#$80;
+  Expect<string>(BindJson(TSmallArgs, '{"text":"' + S + '","code":"x"}',
     Instance)).ToBe('');
-  Expect<string>(TSmallArgs(Instance).text).ToBe('abcdefghijklmnopq');
-  Instance.Free;
-  Expect<string>(BindJson(TSmallArgs, '{"text":"abcdefghijklmnopqr"}',
+  try
+    Expect<string>(TSmallArgs(Instance).text).ToBe(S);
+    Expect<string>(TSmallArgs(Instance).code).ToBe('x');
+    Output := MCPSerialize(Instance);
+    try
+      Expect<Boolean>(Pos('"text" : "' + S + '"', Output.AsJSON) > 0).ToBe(True);
+    finally
+      Output.Free;
+    end;
+  finally
+    Instance.Free;
+  end;
+  Expect<string>(BindJson(TSmallArgs, '{"text":"a' + S + '","code":"x"}',
     Instance)).ToBe('Argument "text" must be a string of at most 17 UTF-8 bytes');
+  Expect<Boolean>(Instance = nil).ToBe(True);
+  Expect<string>(BindJson(TSmallArgs, '{"text":"ok","code":"' + E_ACUTE +
+    '"}', Instance)).ToBe('Argument "code" must be a string of at most 1 UTF-8 byte');
+  Expect<Boolean>(Instance = nil).ToBe(True);
 end;
 
 procedure TNestedSchemas.TestUnsignedSubranges;
@@ -2143,7 +2152,7 @@ begin
   Test('integer subranges bind only inside their bounds',
     TestIntegerSubranges);
   Test('ShortString binds whole UTF-8 values only', TestShortStringBytes);
-  Test('bounded strings require reliable capacity at registration', TestSmallString);
+  Test('bounded strings enforce their own UTF-8 byte limits', TestSmallString);
   Test('both QWord subrange limits are enforced', TestUnsignedSubranges);
   Test('enum spelling matches the advertised name', TestExactEnum);
   Test('null nested objects refused; integral floats bind as integers',
