@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   update:
-    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@8dff3c257048d9a382cafc0d88f1b8c84d87727b
+    uses: frostney/known-good-route/.github/workflows/update-project-skills.yml@a22f1ec0cc8f7a08d400f28154dd1ccc7c59db6b
     with:
       skills-root: "."
       skills-cli-version: "1.5.23"
