@@ -122,6 +122,7 @@ type
   public
     procedure SetupTests; override;
     procedure TestSingleJSONResponse;
+    procedure TestEscapedEcho;
     procedure TestHandlerRaisedMissingCapability400;
     procedure TestRefusalAfterProgressEndsTheStream;
     procedure TestBareDiscoverProbe;
@@ -924,6 +925,21 @@ begin
   Expect<string>(ContentType).ToBe('application/json');
   Expect<Boolean>(Pos('pong', Body) > 0).ToBe(True);
   Expect<Boolean>(Pos('"resultType" : "complete"', Body) > 0).ToBe(True);
+end;
+
+procedure THTTPBinding.TestEscapedEcho;
+const
+  INPUT = 'a\u0031\ud83d\ude00\u0000b';
+  WIRE = 'a1' + #$F0#$9F#$98#$80 + '\u0000b';
+var
+  Body: string;
+begin
+  Expect<Integer>(Post('{"jsonrpc":"2.0","id":"' + INPUT +
+    '","method":"tools/call","params":{"name":"echo","arguments":' +
+    '{"message":"' + INPUT + '"},' + META_MODERN + '}}',
+    'tools/call', 'echo', Body)).ToBe(200);
+  Expect<Boolean>(Pos('"id" : "' + WIRE + '"', Body) > 0).ToBe(True);
+  Expect<Boolean>(Pos('"text" : "' + WIRE + '"', Body) > 0).ToBe(True);
 end;
 
 procedure THTTPBinding.TestHandlerRaisedMissingCapability400;
@@ -2103,6 +2119,7 @@ begin
     TestCompletionStreams);
   Test('request → single application/json response',
     TestSingleJSONResponse);
+  Test('escaped id and echo keep every byte over HTTP', TestEscapedEcho);
   Test('bare server/discover probe → 400, -32602 (not -32020)',
     TestBareDiscoverProbe);
   Test('missing _meta protocolVersion → 400, -32602',

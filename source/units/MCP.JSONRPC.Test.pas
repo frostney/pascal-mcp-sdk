@@ -65,6 +65,9 @@ type
     procedure TestBMPBeforeSurrogatePair;
     procedure TestLoneSurrogate;
     procedure TestASCII;
+    procedure TestEscapedScalars;
+    procedure TestEscapedMemberName;
+    procedure TestRawZero;
     procedure TestMixedRawAndEscaped;
     procedure TestMalformed;
   end;
@@ -472,6 +475,49 @@ begin
   ExpectParsedValue('a\u0022b', 'a"b');
 end;
 
+procedure TUnicodeEscapeInput.TestEscapedScalars;
+var
+  Code: Integer;
+begin
+  ExpectParsedValue('a\u0031\ud83d\ude00b', 'a1' + UTF8_GRINNING_FACE + 'b');
+  ExpectParsedValue('a\u0000\u0000b', 'a' + #0#0 + 'b');
+  ExpectParsedValue('a\\u0000b', 'a\u0000b');
+  ExpectParsedValue('\u005cu0000\u0022', '\u0000"');
+  ExpectParsedValue('\b\t\n\f\r\u0000', #8#9#10#12#13#0);
+  for Code := 0 to 127 do
+    ExpectParsedValue('\u' + IntToHex(Code, 4) + '\ud83d\ude00',
+      Chr(Code) + UTF8_GRINNING_FACE);
+end;
+
+procedure TUnicodeEscapeInput.TestEscapedMemberName;
+var
+  Data: TJSONData;
+begin
+  Data := MCPParseJSON('{"a\u0000b":"\u0001\u0000","a\\u0000b":"literal"}');
+  try
+    Expect<string>(TJSONObject(Data).Names[0]).ToBe('a' + #0 + 'b');
+    Expect<string>(TJSONObject(Data).Get('a' + #0 + 'b', '')).ToBe(#1#0);
+    Expect<string>(TJSONObject(Data).Get('a\u0000b', '')).ToBe('literal');
+    Expect<Boolean>(Pos('"a\u0000b" : "\u0001\u0000"', Data.AsJSON) > 0)
+      .ToBe(True);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TUnicodeEscapeInput.TestRawZero;
+var
+  Msg: TJSONRPCMessage;
+begin
+  Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1,"method":"x"}' +
+    #0 + 'extra');
+  try
+    Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_PARSE_ERROR);
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
+end;
+
 procedure TUnicodeEscapeInput.TestMixedRawAndEscaped;
 begin
   ExpectParsedValue(#$E4#$B8#$96 + '\u754c', UTF8_WORLD);
@@ -504,7 +550,10 @@ begin
   Test('non-surrogate BMP before surrogate pair stays correct',
     TestBMPBeforeSurrogatePair);
   Test('lone surrogate keeps fpjson behavior', TestLoneSurrogate);
-  Test('ASCII Unicode escape stays escaped for fpjson', TestASCII);
+  Test('escaped quote is data', TestASCII);
+  Test('all ASCII escapes before a surrogate pair', TestEscapedScalars);
+  Test('escaped zero in member names and values', TestEscapedMemberName);
+  Test('a raw zero cannot hide trailing bytes', TestRawZero);
   Test('mixed raw and escaped non-ASCII input', TestMixedRawAndEscaped);
   Test('malformed Unicode escape stays a parse error', TestMalformed);
 end;

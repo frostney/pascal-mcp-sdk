@@ -174,6 +174,9 @@ begin
   Expect<string>(Reason('tools/call', 't', FArguments,
     FSealer.Seal('tools/call', 't', FArguments, 'st-' + #$C3#$A9)))
     .ToBe('accepted:st-' + #$C3#$A9);
+  Expect<string>(Reason('tools/call', 't', FArguments,
+    FSealer.Seal('tools/call', 't', FArguments, 'a' + #0 + 'b')))
+    .ToBe('accepted:a' + #0 + 'b');
 end;
 
 procedure TSealing.TestReasons;

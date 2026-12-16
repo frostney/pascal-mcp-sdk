@@ -77,8 +77,6 @@ uses
   DateUtils,
   Math,
 
-  jsonparser,
-  jsonscanner,
   MCP.Crypto,
   MCP.JSONRPC,
   MCP.Schema;
@@ -392,20 +390,6 @@ begin
     AValue := Data.AsInt64;
 end;
 
-// The payload is the UTF-8 JSON Seal wrote; parsed as bytes, the way
-// MCP.Server parses schemas, so no code page conversion touches it.
-function ParseEnvelope(const APayload: RawByteString): TJSONData;
-var
-  Parser: TJSONParser;
-begin
-  Parser := TJSONParser.Create(APayload, [joUTF8, joStrict]);
-  try
-    Result := Parser.Parse;
-  finally
-    Parser.Free;
-  end;
-end;
-
 function TMCPRequestStateSealer.Unseal(const AMethod, ATarget: string;
   AArguments: TJSONObject; const AToken: string;
   out AState, AReason: string): Boolean;
@@ -441,7 +425,7 @@ begin
     Exit;
   end;
   try
-    Envelope := ParseEnvelope(Payload);
+    Envelope := MCPParseJSON(string(Payload));
   except
     AReason := 'malformed envelope';
     Exit;

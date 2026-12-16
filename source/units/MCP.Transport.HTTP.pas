@@ -501,7 +501,7 @@ var
 begin
   Result := 200;
   try
-    Root := GetJSON(ALine);
+    Root := MCPParseJSON(ALine);
   except
     Exit;
   end;

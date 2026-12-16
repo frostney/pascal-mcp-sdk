@@ -35,6 +35,8 @@ const
     '"io.modelcontextprotocol/clientInfo":{"name":"mcpsmoke","version":"0.1.0"},' +
     '"io.modelcontextprotocol/clientCapabilities":{}}';
   UTF8_PAYLOAD = 'h' + #$C3#$A9 + 'llo ' + #$E4#$B8#$96 + #$E7#$95#$8C;
+  ESCAPED_ID = 'a\u0031\ud83d\ude00\u0000b';
+  WIRE_ID = 'a1' + #$F0#$9F#$98#$80 + '\u0000b';
   UTF8_WORLD = #$E4#$B8#$96 + #$E7#$95#$8C;
   // base64 of mcpdemo's inline 1x1 PNG, written out literally: the
   // pixel check asserts it on the encoded wire line, so a platform's
@@ -1037,6 +1039,15 @@ begin
       META_MODERN + '}}', ResponseLine);
     Check(Pos('"text" : "a' + UTF8_WORLD + 'b"', ResponseLine) > 0,
       'tools/call echo: adjacent escapes mirrored as exact UTF-8 bytes');
+    Response.Free;
+
+    Response := RoundTripWithLine(Demo,
+      '{"jsonrpc":"2.0","id":"' + ESCAPED_ID +
+      '","method":"tools/call","params":{"name":"echo","arguments":' +
+      '{"message":"' + ESCAPED_ID + '"},' + META_MODERN + '}}', ResponseLine);
+    Check((Pos('"id" : "' + WIRE_ID + '"', ResponseLine) > 0) and
+      (Pos('"text" : "' + WIRE_ID + '"', ResponseLine) > 0),
+      'tools/call echo: escaped digit, emoji and NUL in id and text');
     Response.Free;
 
     // Raw handlers validate arguments against their advertised schema.

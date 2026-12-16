@@ -15,9 +15,8 @@ unit MCP.JSONRPC;
 // the platform RTL widestring manager and pins the conversion code page
 // to UTF-8 on every platform, so fpjson conversions preserve UTF-8 bytes
 // for every consumer, including sans-I/O embeddings, under any locale
-// (#102). Its
-// inbound parser also normalizes non-ASCII Unicode escapes before the
-// FPC 3.2.2 scanner sees them, avoiding its adjacent-escape corruption.
+// (#102). All inputs share the same strict parser, including the
+// workaround for adjacent escapes and U+0000 in FPC 3.2.2 (#26).
 // UTF-8 transport requirement verified 2026-07-20:
 // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio
 //
@@ -100,8 +99,7 @@ function BuildErrorResponse(AId: TJSONData; ACode: Integer;
   const AMessage: string; AData: TJSONData = nil): string;
 
 // Parses JSON text exactly as HandleMessage does: refuses text that is
-// not UTF-8 and decodes non-ASCII \u escapes before fpjson sees them
-// (its FPC 3.2.2 scanner mishandles adjacent ones). Raises EJSONParser
+// not UTF-8 and preserves escaped text in keys and values. Raises EJSONParser
 // on malformed text; the result is the caller's. For code that builds
 // requests for the core, such as MCP.Testing (#97 review).
 function MCPParseJSON(const AText: string): TJSONData;
@@ -137,6 +135,58 @@ implementation
 uses
   Windows;
 {$ENDIF}
+
+{$IF FPC_FULLVERSION < 30204}
+// The 3.2.2 scanner pairs any two adjacent Unicode escapes, even a
+// digit followed by a high surrogate. It also uses zero for "nothing
+// pending". Leave only surrogate runs for it, so it still decides how
+// to handle malformed pairs. 3.2.4 handles both cases itself (#26).
+type
+  TControlParser = class(TJSONParser)
+  protected
+    procedure KeyValue(const AKey: TJSONStringType); override;
+    procedure StringValue(const AValue: TJSONStringType); override;
+  end;
+
+// U+0001 cannot occur literally in strict JSON. Encode *every* escaped
+// control (including U+0001 itself) as that marker followed by one
+// printable byte. Restore the original byte before fpjson inserts a
+// member or checks for duplicate keys. No user string is reserved.
+function RestoreControls(const AValue: TJSONStringType): TJSONStringType;
+var
+  I, J: Integer;
+begin
+  Result := AValue;
+  I := Pos(#1, AValue);
+  if I = 0 then
+    Exit;
+  J := I;
+  while I <= Length(AValue) do
+  begin
+    if AValue[I] = #1 then
+    begin
+      Inc(I);
+      if (I > Length(AValue)) or not (AValue[I] in ['0'..'O']) then
+        raise EJSONParser.Create('Invalid control character');
+      Result[J] := Chr(Ord(AValue[I]) - Ord('0'));
+    end
+    else
+      Result[J] := AValue[I];
+    Inc(I);
+    Inc(J);
+  end;
+  SetLength(Result, J - 1);
+end;
+
+procedure TControlParser.KeyValue(const AKey: TJSONStringType);
+begin
+  inherited KeyValue(RestoreControls(AKey));
+end;
+
+procedure TControlParser.StringValue(const AValue: TJSONStringType);
+begin
+  inherited StringValue(RestoreControls(AValue));
+end;
 
 function HexDigitValue(AChar: Char): Integer;
 begin
@@ -189,67 +239,63 @@ begin
   end;
 end;
 
-// Accepted trade-off: parse failures remain -32700, but fpjson positions refer
-// to the normalized line rather than the original wire line because decoded
-// escapes shrink byte offsets.
-function DecodeNonASCIIUnicodeEscapes(const ALine: string): string;
+// Offsets in fpjson errors refer to the normalized line. Every six-byte
+// escape becomes at most seven bytes, including its control marker.
+function NormalizeEscapes(const ALine: string): string;
 var
   CodeUnit: Cardinal;
   InString: Boolean;
-  InputIndex, OutputIndex: Integer;
+  I, J: Integer;
 begin
-  SetLength(Result, Length(ALine));
-  InputIndex := 1;
-  OutputIndex := 0;
+  SetLength(Result, Length(ALine) + Length(ALine) div 6);
+  I := 1;
+  J := 0;
   InString := False;
-  while InputIndex <= Length(ALine) do
+  while I <= Length(ALine) do
   begin
-    if ALine[InputIndex] = '"' then
+    if ALine[I] = '"' then
+      InString := not InString
+    else if InString and (ALine[I] = '\') and (I < Length(ALine)) then
     begin
-      Inc(OutputIndex);
-      Result[OutputIndex] := ALine[InputIndex];
-      InString := not InString;
-      Inc(InputIndex);
-    end
-    else if InString and (ALine[InputIndex] = '\') and
-      (InputIndex < Length(ALine)) then
-    begin
-      if ALine[InputIndex + 1] <> 'u' then
+      if (ALine[I + 1] = 'u') and TryReadCodeUnit(ALine, I + 2, CodeUnit)
+        and ((CodeUnit < $D800) or (CodeUnit > $DFFF)) then
       begin
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex];
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex + 1];
-        Inc(InputIndex, 2);
-      end
-      else if not TryReadCodeUnit(ALine, InputIndex + 2, CodeUnit) then
-      begin
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex];
-        Inc(InputIndex);
-      end
-      else if (CodeUnit >= $80) and
-        not ((CodeUnit >= $D800) and (CodeUnit <= $DFFF)) then
-      begin
-        AppendUTF8CodePoint(Result, OutputIndex, CodeUnit);
-        Inc(InputIndex, 6);
-      end
-      else
-      begin
-        Move(ALine[InputIndex], Result[OutputIndex + 1], 6);
-        Inc(OutputIndex, 6);
-        Inc(InputIndex, 6);
+        case CodeUnit of
+          0..31:
+            begin
+              Move('\u0001'[1], Result[J + 1], 6);
+              Inc(J, 7);
+              Result[J] := Chr(Ord('0') + CodeUnit);
+            end;
+          32..127:
+            begin
+              if Chr(CodeUnit) in ['"', '\'] then
+              begin
+                Inc(J);
+                Result[J] := '\';
+              end;
+              Inc(J);
+              Result[J] := Chr(CodeUnit);
+            end;
+          else
+            AppendUTF8CodePoint(Result, J, CodeUnit);
+        end;
+        Inc(I, 6);
+        Continue;
       end;
-    end
-    else
-    begin
-      Inc(OutputIndex);
-      Result[OutputIndex] := ALine[InputIndex];
-      Inc(InputIndex);
+      // Copy the escape introducer and its next character together.
+      // Neither an escaped quote nor a literal \\u starts a token.
+      Inc(J);
+      Result[J] := ALine[I];
+      Inc(I);
     end;
+    Inc(J);
+    Result[J] := ALine[I];
+    Inc(I);
   end;
-  SetLength(Result, OutputIndex);
+  SetLength(Result, J);
 end;
+{$ENDIF}
 
 // The 1-based offset of the first byte that is not well-formed UTF-8
 // (RFC 3629: no overlong forms, no surrogates, nothing past U+10FFFF),
@@ -292,7 +338,7 @@ begin
   Result := 0;
 end;
 
-function ParseJson(const ALine: string): TJSONData;
+function MCPParseJSON(const AText: string): TJSONData;
 var
   Parser: TJSONParser;
   Offset: Integer;
@@ -301,21 +347,22 @@ begin
   // 2026-11-27 against
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages):
   // a line that is not is a parse error, never text to echo (#102).
-  Offset := InvalidUTF8Offset(ALine);
+  Offset := InvalidUTF8Offset(AText);
   if Offset > 0 then
     raise EJSONParser.CreateFmt('invalid UTF-8 at byte %d', [Offset]);
-  Parser := TJSONParser.Create(DecodeNonASCIIUnicodeEscapes(ALine),
-    [joUTF8, joStrict]);
+  if Pos(#0, AText) <> 0 then
+    raise EJSONParser.Create('Unescaped zero byte in JSON');
+  {$IF FPC_FULLVERSION < 30204}
+  if Pos('\u', AText) > 0 then
+    Parser := TControlParser.Create(NormalizeEscapes(AText), [joUTF8, joStrict])
+  else
+  {$ENDIF}
+    Parser := TJSONParser.Create(AText, [joUTF8, joStrict]);
   try
     Result := Parser.Parse;
   finally
     Parser.Free;
   end;
-end;
-
-function MCPParseJSON(const AText: string): TJSONData;
-begin
-  Result := ParseJson(AText);
 end;
 
 function Invalid(var AMessage: TJSONRPCMessage; ACode: Integer;
@@ -335,7 +382,7 @@ begin
   Result := Default(TJSONRPCMessage);
 
   try
-    Result.Raw := ParseJson(ALine);
+    Result.Raw := MCPParseJSON(ALine);
   except
     on E: Exception do
       Exit(Invalid(Result, JSONRPC_PARSE_ERROR, 'Parse error: ' + E.Message));

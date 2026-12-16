@@ -119,6 +119,7 @@ type
     procedure SetupTests; override;
     procedure TestDuplicateTool;
     procedure TestBadSchema;
+    procedure TestEscapedSchema;
     procedure TestNilToolHandler;
     procedure TestNilToolMethod;
     procedure TestNilTypedToolHandler;
@@ -1798,6 +1799,52 @@ begin
   end;
 end;
 
+procedure TRegistrationGuards.TestEscapedSchema;
+const
+  WORLD = #$E4#$B8#$96#$E7#$95#$8C;
+  ESCAPED = '\u4e16\u754c';
+var
+  Server: TMCPServer;
+  Session: TMCPSession;
+  Line: string;
+  I, J: Integer;
+  Spellings: array[0..1] of string;
+begin
+  Spellings[0] := WORLD;
+  Spellings[1] := ESCAPED;
+  for I := 0 to 1 do
+  begin
+    Server := TMCPServer.Create('t', '1');
+    try
+      ExpectToolSchemaRejected(Server, 'bad', 'bad', '{"type":"object",' +
+        '"description":"' + #$FF + '"}');
+      Server.RegisterTool('echo', 'Echo', '{"type":"object","properties":' +
+        '{"message":{"type":"string","enum":["' + Spellings[I] + '"]}}}',
+        EchoHandler);
+      Session := Server.CreateSession;
+      try
+        Expect<Boolean>(Server.HandleMessage(Session,
+          '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{' +
+          META_MODERN + '}}', Line)).ToBe(True);
+        Expect<Boolean>(Pos('"' + WORLD + '"', Line) > 0).ToBe(True);
+        for J := 0 to 1 do
+        begin
+          Expect<Boolean>(Server.HandleMessage(Session,
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{' +
+            '"name":"echo","arguments":{"message":"' + Spellings[J] +
+            '"},' + META_MODERN + '}}', Line)).ToBe(True);
+          Expect<Boolean>(Pos('"text" : "' + WORLD + '"', Line) > 0)
+            .ToBe(True);
+        end;
+      finally
+        Session.Free;
+      end;
+    finally
+      Server.Free;
+    end;
+  end;
+end;
+
 procedure TRegistrationGuards.TestNilToolHandler;
 var
   ErrorMessage: string;
@@ -2739,6 +2786,7 @@ procedure TRegistrationGuards.SetupTests;
 begin
   Test('duplicate tool name rejected', TestDuplicateTool);
   Test('invalid schema JSON rejected', TestBadSchema);
+  Test('raw schemas use the wire parser', TestEscapedSchema);
   Test('nil tool handler rejected with UTF-8 name', TestNilToolHandler);
   Test('nil tool method rejected', TestNilToolMethod);
   Test('nil typed-tool handler rejected', TestNilTypedToolHandler);

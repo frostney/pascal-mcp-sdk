@@ -102,8 +102,6 @@ uses
   {$ENDIF}
 
   fpjson,
-  jsonparser,
-  jsonscanner,
   MCP.Completion,
   MCP.Errors,
   MCP.Extensions,
@@ -1533,7 +1531,7 @@ begin
       Params.Add('progressToken', ACtx.ProgressToken)
     else
     begin
-      ProgressToken := GetJSON(ACtx.ProgressToken);
+      ProgressToken := MCPParseJSON(ACtx.ProgressToken);
       try
         Params.Add('progressToken', ProgressToken);
         ProgressToken := nil;
@@ -2980,21 +2978,15 @@ end;
 
 function TMCPServer.ParseSchema(const ASchemaJson, AToolName: string): TJSONObject;
 var
-  Parser: TJSONParser;
   Data: TJSONData;
   SchemaType: TJSONData;
 begin
-  Parser := TJSONParser.Create(ASchemaJson, [joUTF8, joStrict]);
   try
-    try
-      Data := Parser.Parse;
-    except
-      on E: Exception do
-        raise EMCPServer.CreateFmt(
-          'Invalid input schema for tool "%s": %s', [AToolName, E.Message]);
-    end;
-  finally
-    Parser.Free;
+    Data := MCPParseJSON(ASchemaJson);
+  except
+    on E: Exception do
+      raise EMCPServer.CreateFmt(
+        'Invalid input schema for tool "%s": %s', [AToolName, E.Message]);
   end;
   if (Data = nil) or (Data.JSONType <> jtObject) then
   begin
