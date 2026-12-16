@@ -357,6 +357,60 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
+  test('Back, Forward and reload restore both Quick Start choices', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${siteUrl}/docs/guides/quick-start/`, { waitUntil: 'networkidle' });
+      const select = (value) => page.locator(`[data-choice-trigger="${value}"]`).first().click();
+      const follow = (id) => page.locator(`#nd-toc a[href="#${id}"]`).click();
+      const expectChoices = async (hash, tool, client) => {
+        assert.equal(new URL(page.url()).hash, hash);
+        const active = page.locator('[data-choice-tabs] [role="tab"][aria-selected="true"]');
+        assert.deepEqual(await active.evaluateAll((tabs) =>
+          tabs.map((tab) => tab.dataset.choiceTrigger)), [tool, tool, client], hash);
+      };
+      await select('plain-fpc');
+      await select('t3-code');
+      await expectChoices('#t3-code', 'plain-fpc', 't3-code');
+      await follow('build-with-lwpt');
+      await expectChoices('#build-with-lwpt', 'lwpt', 't3-code');
+      await select('codex');
+      await page.goBack();
+      await expectChoices('#t3-code', 'plain-fpc', 't3-code');
+      await page.reload({ waitUntil: 'networkidle' });
+      await expectChoices('#t3-code', 'plain-fpc', 't3-code');
+      await page.goForward();
+      await expectChoices('#codex', 'lwpt', 'codex');
+      await follow('install-with-plain-fpc');
+      await expectChoices('#install-with-plain-fpc', 'plain-fpc', 'codex');
+      await page.reload({ waitUntil: 'networkidle' });
+      await expectChoices('#install-with-plain-fpc', 'plain-fpc', 'codex');
+      // Traversing new fragment entries must stay in the same document.
+      await page.evaluate(() => { window.sameDocument = true; });
+      await follow('antigravity');
+      await follow('grok-bot');
+      await page.goBack();
+      await expectChoices('#antigravity', 'plain-fpc', 'antigravity');
+      await page.goBack();
+      await expectChoices('#install-with-plain-fpc', 'plain-fpc', 'codex');
+      await page.goForward();
+      await expectChoices('#antigravity', 'plain-fpc', 'antigravity');
+      assert.equal(await page.evaluate(() => window.sameDocument), true);
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.locator('[role="dialog"] input').fill('Grok Bot');
+      await page.locator('[role="dialog"] button, [role="dialog"] a')
+        .filter({ hasText: /Grok Bot/i }).first().click();
+      await page.waitForURL(/#grok-bot$/);
+      await expectChoices('#grok-bot', 'plain-fpc', 'grok-bot');
+      await page.reload({ waitUntil: 'networkidle' });
+      await expectChoices('#grok-bot', 'plain-fpc', 'grok-bot');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('Quick Start tabs: sync, independence, URL hash updates, reload from prior hash, back/forward, TOC, search, keyboard, copy, zoom, themes', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });
@@ -639,7 +693,7 @@ describe('exported site interactive UI (Playwright)', () => {
       await wireRoutes(context);
       const page = await context.newPage();
 
-      for (const { slug } of docsWithJson) {
+      for (const { slug, fences } of docsWithJson) {
         const hash = slug === 'guides/quick-start' ? '#antigravity' : '';
         await page.goto(`${siteUrl}/docs/${slug}/${hash}`, { waitUntil: 'networkidle' });
         if (c.colorScheme === 'dark') {
@@ -653,11 +707,17 @@ describe('exported site interactive UI (Playwright)', () => {
         await assertNoJsonTreeOverflow(page, `${slug} default (${c.label})`);
 
         // Expand every interactive JSON block on the page and verify zero inner overflow.
-        const expandButtons = page.locator('[data-json-viewer="ready"] button[aria-label="Expand all"]');
-        const count = await expandButtons.count();
-        for (let i = 0; i < count; i += 1) {
-          const btn = expandButtons.nth(i);
-          if (await btn.isVisible()) await btn.click();
+        const viewers = page.locator('[data-json-viewer="ready"]');
+        assert.equal(await viewers.count(), fences.length, slug);
+        for (const [i, fence] of fences.entries()) {
+          const viewer = viewers.nth(i);
+          const label = `${slug} example ${i + 1} (${c.label})`;
+          assert.ok(await viewer.isVisible(), label);
+          const expand = viewer.getByRole('button', { name: 'Expand all', exact: true });
+          if (await expand.count()) await expand.click();
+          const expected = collectJsonPaths(parseJsonDocument(fence)).all.length;
+          assert.equal(await viewer.locator('button[aria-expanded="true"]').count(), expected, label);
+          assert.equal(await viewer.locator('button[aria-expanded="false"]').count(), 0, label);
         }
         await assertNoJsonTreeOverflow(page, `${slug} expanded (${c.label})`);
       }

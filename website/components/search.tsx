@@ -8,18 +8,35 @@ import {
   SearchDialogInput,
   SearchDialogList,
   SearchDialogOverlay,
-  type SearchItemType,
   type SharedProps,
 } from 'fumadocs-ui/components/dialog/search';
 import { useDocsSearch } from 'fumadocs-core/search/client';
 import { staticClient } from 'fumadocs-core/search/client/orama-static';
 import { useI18n } from 'fumadocs-ui/contexts/i18n';
-import { useCallback } from 'react';
-import { CHOICE_TABS_SYNC_HASH_EVENT } from '@/components/choice-tabs';
+import { FrameworkProvider } from 'fumadocs-core/framework';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { basePath } from '@/lib/shared';
 
-function normalizePath(pathname: string): string {
-  return pathname.endsWith('/') ? pathname : `${pathname}/`;
+// Same-page results behave like the table of contents. Native fragment
+// navigation dispatches the history events used to save the tab choices.
+function useSearchRouter() {
+  const router = useRouter();
+  return {
+    refresh: router.refresh,
+    push(href: string) {
+      const to = new URL(href, window.location.href);
+      const path = to.pathname.startsWith(basePath) ? to.pathname : basePath + to.pathname;
+      if (
+        to.hash && to.origin === window.location.origin &&
+        path.replace(/\/$/, '') === window.location.pathname.replace(/\/$/, '') &&
+        to.search === window.location.search
+      ) {
+        window.location.assign(to.hash);
+        return;
+      }
+      router.push(href);
+    },
+  };
 }
 
 export default function DefaultSearchDialog(props: SharedProps) {
@@ -33,41 +50,24 @@ export default function DefaultSearchDialog(props: SharedProps) {
     }),
   });
 
-  // SearchDialogList navigates with Next's router.push(), which updates
-  // location.hash asynchronously via history.pushState without firing
-  // hashchange on same-page jumps. Pass the selected item's hash directly
-  // so ChoiceTabs activates and syncs the target panel immediately.
-  const handleSelect = useCallback((item: SearchItemType) => {
-    if (item.type === 'action' || item.external || !item.url.includes('#')) return;
-    const [rawPath, rawHash] = item.url.split('#');
-    if (!rawHash) return;
-    const targetPath = normalizePath(
-      rawPath.startsWith(basePath) ? rawPath : `${basePath}${rawPath}`,
-    );
-    if (targetPath === normalizePath(window.location.pathname)) {
-      window.dispatchEvent(
-        new CustomEvent(CHOICE_TABS_SYNC_HASH_EVENT, { detail: { hash: `#${rawHash}` } }),
-      );
-    }
-  }, []);
-
   return (
-    <SearchDialog
-      search={search}
-      onSearchChange={setSearch}
-      isLoading={query.isLoading}
-      onSelect={handleSelect}
-      {...props}
-    >
-      <SearchDialogOverlay />
-      <SearchDialogContent>
-        <SearchDialogHeader>
-          <SearchDialogIcon />
-          <SearchDialogInput />
-          <SearchDialogClose />
-        </SearchDialogHeader>
-        <SearchDialogList items={query.data !== 'empty' ? query.data : null} />
-      </SearchDialogContent>
-    </SearchDialog>
+    <FrameworkProvider useRouter={useSearchRouter} usePathname={usePathname} useParams={useParams}>
+      <SearchDialog
+        search={search}
+        onSearchChange={setSearch}
+        isLoading={query.isLoading}
+        {...props}
+      >
+        <SearchDialogOverlay />
+        <SearchDialogContent>
+          <SearchDialogHeader>
+            <SearchDialogIcon />
+            <SearchDialogInput />
+            <SearchDialogClose />
+          </SearchDialogHeader>
+          <SearchDialogList items={query.data !== 'empty' ? query.data : null} />
+        </SearchDialogContent>
+      </SearchDialog>
+    </FrameworkProvider>
   );
 }

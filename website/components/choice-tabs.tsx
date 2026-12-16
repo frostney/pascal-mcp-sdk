@@ -41,8 +41,6 @@ const ICONS: Record<string, ComponentType<{ className?: string; 'aria-hidden'?: 
   layers: Layers,
 };
 
-export const CHOICE_TABS_SYNC_HASH_EVENT = 'choice-tabs:sync-hash';
-
 const ChoiceTabsPageContext = createContext<{
   values: Record<string, string>;
   select: (groupKey: string, value: string, anchorId?: string) => void;
@@ -71,22 +69,6 @@ function readHistoryChoices(
     }
   }
   return next;
-}
-
-function writeHistoryState(choices: Record<string, string>, anchorId?: string) {
-  if (typeof window === 'undefined') return;
-  try {
-    const prev =
-      window.history.state && typeof window.history.state === 'object'
-        ? (window.history.state as Record<string, unknown>)
-        : {};
-    const url = anchorId
-      ? `${window.location.pathname}${window.location.search}#${encodeURIComponent(anchorId)}`
-      : undefined;
-    window.history.replaceState({ ...prev, __choiceTabs: choices }, '', url);
-  } catch {
-    // Ignore history write restrictions in constrained browsing contexts.
-  }
 }
 
 function resolveHashTarget(
@@ -140,6 +122,22 @@ export function ChoiceTabsProvider({
 
   const [values, setValues] = useState<Record<string, string>>(defaults);
   const valuesRef = useRef<Record<string, string>>(defaults);
+  // A native anchor jump creates an entry with null state. Preserve the
+  // current page's router metadata there too, or Next will reload on Back.
+  const pageState = useRef<Record<string, unknown>>({});
+  const saveEntry = useCallback((choices: Record<string, string>, anchorId?: string) => {
+    try {
+      if (window.history.state && typeof window.history.state === 'object') {
+        pageState.current = window.history.state;
+      }
+      const url = anchorId
+        ? `${window.location.pathname}${window.location.search}#${encodeURIComponent(anchorId)}`
+        : undefined;
+      window.history.replaceState({ ...pageState.current, __choiceTabs: choices }, '', url);
+    } catch {
+      // The selected panels still work when a browser restricts history writes.
+    }
+  }, []);
 
   const commit = useCallback((next: Record<string, string>) => {
     valuesRef.current = next;
@@ -151,22 +149,26 @@ export function ChoiceTabsProvider({
       if (!validByGroup.get(groupKey)?.has(value)) return;
       const next = { ...valuesRef.current, [groupKey]: value };
       commit(next);
-      writeHistoryState(next, anchorId);
+      saveEntry(next, anchorId);
     },
-    [commit, validByGroup],
+    [commit, saveEntry, validByGroup],
   );
 
-  // Restore page-local history state on mount; direct URL hash always wins
-  // for its group and reveals/scrolls the linked panel before paint.
-  useLayoutEffect(() => {
-    const next = readHistoryChoices(defaults, validByGroup);
+  // A new fragment entry has no saved choices. Carry both groups forward
+  // and save them there so Back, Forward and reload agree. An explicit
+  // fragment always wins for the group it addresses.
+  const restoreEntry = useCallback(() => {
+    const next = readHistoryChoices(valuesRef.current, validByGroup);
     const match = resolveHashTarget(window.location.hash, anchors);
     if (match) next[match.groupKey] = match.value;
     commit(next);
+    saveEntry(next);
     if (match) scrollIntoViewDeferred(match.target);
-  }, [anchors, commit, defaults, validByGroup]);
+  }, [anchors, commit, saveEntry, validByGroup]);
 
-  // Single set of page-level listeners for hash, history, TOC/link clicks, and search.
+  useLayoutEffect(restoreEntry, [restoreEntry]);
+
+  // Reveal linked headings, including a repeated click on the current fragment.
   useEffect(() => {
     const applyHash = (rawHash: string): boolean => {
       const match = resolveHashTarget(rawHash, anchors);
@@ -176,13 +178,9 @@ export function ChoiceTabsProvider({
       return true;
     };
 
-    const onHashChange = () => {
-      applyHash(window.location.hash);
-    };
-    const onPopState = () => {
-      if (!applyHash(window.location.hash)) {
-        commit(readHistoryChoices(defaults, validByGroup));
-      }
+    const pagePath = withSlash(window.location.pathname);
+    const onNavigation = () => {
+      if (withSlash(window.location.pathname) === pagePath) restoreEntry();
     };
     const onDocumentClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
@@ -201,22 +199,15 @@ export function ChoiceTabsProvider({
         // Ignore malformed hrefs.
       }
     };
-    const onCustomSync = (event: Event) => {
-      const hash = (event as CustomEvent<{ hash?: string }>).detail?.hash;
-      if (hash) applyHash(hash);
-    };
-
-    window.addEventListener('hashchange', onHashChange);
-    window.addEventListener('popstate', onPopState);
-    window.addEventListener(CHOICE_TABS_SYNC_HASH_EVENT, onCustomSync);
+    window.addEventListener('hashchange', onNavigation);
+    window.addEventListener('popstate', onNavigation);
     document.addEventListener('click', onDocumentClick, true);
     return () => {
-      window.removeEventListener('hashchange', onHashChange);
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener(CHOICE_TABS_SYNC_HASH_EVENT, onCustomSync);
+      window.removeEventListener('hashchange', onNavigation);
+      window.removeEventListener('popstate', onNavigation);
       document.removeEventListener('click', onDocumentClick, true);
     };
-  }, [anchors, commit, defaults, validByGroup]);
+  }, [anchors, commit, restoreEntry]);
 
   const contextValue = useMemo(() => ({ values, select }), [values, select]);
   return (
