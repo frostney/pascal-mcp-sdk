@@ -47,10 +47,11 @@ resources, versioning, `server/discover` — are collected in the
 architecture page's
 [Spec grounding](../internals/architecture.md#spec-grounding)), and
 the core protocol surface **interop-tested against both
-official MCP TypeScript clients**: the stable v2 client
-(`@modelcontextprotocol/client` 2.5.0, pinned + auto-probe modes, over
-stdio and Streamable HTTP, including MRTR auto-fulfilment) and the v1
-SDK (`@modelcontextprotocol/sdk`, the classic handshake era). Those batteries drive `mcpdemo`. The content types `mcpdemo`
+official MCP TypeScript clients**. The v2 battery runs
+`@modelcontextprotocol/client` 2.5.0 in pinned and automatic modes over
+stdio and in pinned mode over Streamable HTTP, including MRTR
+auto-fulfilment. The v1 battery uses `@modelcontextprotocol/sdk` 1.30.0
+for the classic handshake. Both drive `mcpdemo`. The content types `mcpdemo`
 does not return (audio, resource links, embedded resources, mixed
 results and non-text prompt messages) are covered by the unit suites,
 the `mcpsmoke` content battery and the official conformance suite
@@ -61,8 +62,9 @@ the grounding notes.
 Paging, which `mcpdemo` leaves off by default, is covered by the server
 unit suite and the `mcpsmoke` pagination battery, which runs
 `mcpdemo --page-size 2` over stdio.
-A separate TypeScript battery uses the official Tasks schemas with
-`mcpconformance` over stdio and Streamable HTTP. It checks the task
+A separate TypeScript battery uses the Tasks schemas from
+`@modelcontextprotocol/ext-tasks` 0.2.3 with `mcpconformance` over
+stdio and Streamable HTTP. It checks the task
 subscription acknowledgment, status notifications, `tasks/get` result
 and local close. The TypeScript batteries leave MCP Apps and Skills
 to the other checks below.

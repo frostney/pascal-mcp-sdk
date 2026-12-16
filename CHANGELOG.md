@@ -1,6 +1,43 @@
 # Changelog
 
 All notable changes to pascal-mcp-sdk are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are generated from Conventional Commits by git-cliff.
+## [4.0.0] - 2026-12-16
+
+### Breaking Changes
+
+- check elicitation form fields before sending input requests (#163)
+- enforce inclusive integer bounds in tool schemas (#160)
+- reject duplicate URI template variables and defer capture copies (#158)
+- preserve JSON values and enforce exact typed inputs and request IDs (#155)
+
+### Bug Fixes
+
+- bind bounded strings at their UTF-8 byte limit on ARM (#164)
+- release task inputs on exit and recheck stream deadlines before sending (#157)
+- reserve the terminal recordings' space before the player loads (#144)
+
+### Internal
+
+- sync provisioned skills (#148)
+- install the pinned LWPT CLI through setup-lwpt (#165)
+- verify Tasks notifications with the TypeScript client over stdio and HTTP (#159)
+- support FPC 3.2.4 final and check SDK reference coverage (#154)
+- verify that refreshed skills drafts can merge (#151)
+- bump lwpt to 0.10.1 (#150)
+- install the Free Pascal binary on Intel macOS (#153)
+- publish lwpt updates with the repository app (#149)
+- publish the weekly skills refresh as the skills App so its pull request checks run (#147)
+- refresh project Agent Skills and move the weekly refresh to known-good-route 8ee85dc (#146)
+- refresh project Agent Skills (#145)
+
+### New Features
+
+- walk list pages and drive streams with the test client (#162)
+
+### Performance
+
+- reuse parsed HTTP messages and tool names and stop enum scans early (#161)
+
 ## [3.0.0] - 2026-11-28
 
 ### Breaking Changes

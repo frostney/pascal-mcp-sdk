@@ -470,9 +470,9 @@ without the envelope is malformed anyway, and the core's `-32602`
 error would point at the headers instead; the tolerance never lets a
 request without `_meta` succeed (spec verified 2026-11-26:
 [`_meta`](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#_meta)).
-The official client sends the full envelope and headers even on its
-first `server/discover` probe (re-checked 2026-11-26 against
-`@modelcontextprotocol/client` 2.0.0).
-Proven end-to-end by the `tools/interop-ts` Streamable HTTP battery
-(`http-interop.mjs`) driving `mcpdemo --http`, including streamed
-progress notifications.
+In automatic mode, `@modelcontextprotocol/client` 2.5.0 sends the
+full `_meta` envelope and matching `MCP-Protocol-Version` and
+`Mcp-Method` headers on its first `server/discover` probe (verified
+2026-12-16 against `mcpdemo --http`). The Streamable HTTP battery
+(`tools/interop-ts/http-interop.mjs`) pins the protocol version and
+checks the same server, including streamed progress notifications.

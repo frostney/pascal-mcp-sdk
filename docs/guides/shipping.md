@@ -104,9 +104,29 @@ diagnostics go to stderr, and secrets come from the environment.
 ## Library versioning
 
 The library follows semver (lwpt package versions and git tags), so
-`lwpt add frostney/pascal-mcp-sdk@^3.0` keeps you on compatible
+`lwpt add frostney/pascal-mcp-sdk@^4.0` keeps you on compatible
 releases. Adopting a newer MCP protocol revision is a minor version at
 most as long as `supportedVersions` still contains everything
 previously advertised; dropping a revision is breaking. The release
 process itself is described in
 [Releasing](../internals/releasing.md).
+
+### Upgrading from 3.x
+
+Before switching to 4.x, check the inputs your clients send and the
+schemas your server registers.
+
+- Use a string or an integer for each [request ID](../reference/server.md#introspection-and-the-sans-io-seam).
+  For [typed arguments](schemas.md#typed-argument-classes), match enum
+  names exactly and keep bounded strings within their UTF-8 byte limit.
+- Check integer defaults, inputs and structured results against the
+  [inclusive bounds](schemas.md#the-enforced-subset). A result outside
+  the supported schema becomes a tool error.
+- Give each [URI template variable](resources.md#resource-templates)
+  a distinct name. If two captures must match, compare them in the reader.
+- Keep [elicitation forms](../reference/client-requests.md#request-entry-builders)
+  flat. Use `AddMultiSelect` for a list of choices.
+
+FPC 3.2.2 and 3.2.4 final are both supported. On 3.2.2, limit JSON
+object keys to 255 decoded UTF-8 bytes and URI template variable
+names to 255 bytes. FPC 3.2.4 preserves longer names.
