@@ -830,6 +830,8 @@ ObjectSchema: TMCPSchema;                         // {"type":"object"}
   .AddArray(AName, AItemType, ADescription = '', ARequired = True)
   .AddArray(AName, AItems: TMCPSchema, ADescription = '', ARequired = True)
   .AddObject(AName, ASchema: TMCPSchema, ADescription = '', ARequired = True)
+  .WithMinimum(AValue: Int64) / WithMaximum(AValue: Int64)
+  .WithUnsignedMinimum(AValue: QWord) / WithUnsignedMaximum(AValue: QWord)
   .WithDefault(AValue)       // string, Int64, Double or Boolean
   .Build: TJSONObject        // owned by the caller; the builder is spent
 
@@ -842,12 +844,19 @@ function MCPSerialize(AObj: TMCPArgs): TJSONObject;
 | Function | Contract |
 | --- | --- |
 | `AddArray`, `AddObject` | The nested `TMCPSchema` is built and consumed by the call |
+| `WithMinimum`, `WithMaximum` | Inclusive bounds on the property added last. It must be an integer. Repeated or inconsistent bounds and incompatible defaults raise `EMCPSchema` |
+| `WithUnsignedMinimum`, `WithUnsignedMaximum` | The same checks with a `QWord` bound, including values above `High(Int64)` |
 | `WithDefault` | Applies to the primitive property added last and makes it optional; raises `EMCPSchema` when the default does not fit it or it already has one |
 | `SchemaFrom` | Published properties to a schema: scalars, enums, dynamic arrays of `string`, `Integer`, `Int64`, `Double` or `Boolean` and `TMCPArgs` descendants as nested objects, each read and written through the same field (at most 16 levels, as binding and `MCPSerialize` also enforce); raises `EMCPSchema` for anything else |
 | `MCPBindArguments` | Creates an `AClass` instance from `AArguments` (borrowed), nested objects and arrays included; `False` with an in-band message naming the path on a missing or mistyped argument; the caller owns `AInstance` on success |
 | `MCPSerialize` | The reverse, as a new object the caller owns; a nil nested object is left out; raises `EMCPSchema` for an unmapped property, a class property that is not a `TMCPArgs` read and written through the same field, or a value with no JSON form (NaN) |
 
 ### Schema checks
+
+`SchemaFrom` publishes the declared minimum and maximum for integer
+properties and the supported integer array element types. The server
+also checks raw integer bounds on input and structured output.
+See [integer bounds and migration](../guides/schemas.md#the-enforced-subset).
 
 `MCP.Schema` exposes the checks the server runs on arguments and
 structured output (see [the enforced subset](../guides/schemas.md#the-enforced-subset)):

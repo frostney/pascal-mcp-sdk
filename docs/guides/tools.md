@@ -100,10 +100,10 @@ example a client capability it needs and did not declare, raise
 
 ## Validation before your handler runs
 
-Every call is checked before the handler runs. A raw schema's
-arguments are checked against the enforced subset — `type`,
-`properties`, `required`, `items`, `enum`, `default`, nested to any
-depth; a typed tool's are checked as they bind to its argument class.
+The SDK checks raw arguments against the
+[enforced schema subset](schemas.md#the-enforced-subset), including
+integer bounds on nested properties and array items. Typed tools check
+each value as it binds to the argument class.
 Violations become in-band `isError` results
 in the same shape for raw and typed tools, so the model sees what it
 got wrong and retries. Absent optional arguments are seeded with their

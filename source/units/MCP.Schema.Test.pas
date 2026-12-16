@@ -1521,12 +1521,15 @@ begin
   Expect<string>(Built(SchemaFrom(TProbeNested)))
     .ToBe('{ "type" : "object", "properties" : { "name" : { "type" : "string" }, ' +
     '"opts" : { "type" : "object", "properties" : { "limit" : { "type" : ' +
-    '"integer" }, "tags" : { "type" : "array", "items" : { "type" : "string" } } }, ' +
+    '"integer", "minimum" : -2147483648, "maximum" : 2147483647 }, ' +
+    '"tags" : { "type" : "array", "items" : { "type" : "string" } } }, ' +
     '"required" : ["limit", "tags"] }, "scores" : { "type" : "array", "items" : ' +
     '{ "type" : "number" } }, "flags" : { "type" : "array", "items" : { "type" : ' +
     '"boolean" } }, "counts" : { "type" : "array", "items" : { "type" : ' +
-    '"integer" } }, "extra" : { "type" : "object", "properties" : { "limit" : ' +
-    '{ "type" : "integer" }, "tags" : { "type" : "array", "items" : { "type" : ' +
+    '"integer", "minimum" : -9223372036854775808, ' +
+    '"maximum" : 9223372036854775807 } }, "extra" : { "type" : "object", ' +
+    '"properties" : { "limit" : { "type" : "integer", "minimum" : -2147483648, ' +
+    '"maximum" : 2147483647 }, "tags" : { "type" : "array", "items" : { "type" : ' +
     '"string" } } }, "required" : ["limit", "tags"] } }, "required" : ["name", ' +
     '"opts", "scores", "flags", "counts"] }');
 end;

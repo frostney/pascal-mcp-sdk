@@ -19,12 +19,20 @@ property and returns the builder for chaining:
 Server.RegisterTool('search', 'Search the product catalog',
   ObjectSchema
     .AddString('query', 'Search terms')
-    .AddInteger('limit', 'Maximum results', False),
+    .AddInteger('limit', 'Maximum results', False)
+    .WithMinimum(1).WithMaximum(200),
   SearchHandler);
 ```
 
 - `AddString`, `AddNumber`, `AddInteger`, `AddBoolean` — one call per
   property, each with an optional description.
+- `WithMinimum(1).WithMaximum(200)` includes both endpoints. The
+  last property you added must be an integer. Apply the bounds before
+  adding the next property. Either bound can stand alone. For values
+  above `High(Int64)` use
+  `WithUnsignedMinimum` or `WithUnsignedMaximum` with a `QWord`.
+  An incompatible default, duplicate bound or reversed range raises
+  `EMCPSchema` and leaves the builder unchanged.
 - `AddEnum('mode', ['fast', 'thorough'])` — a string limited to the
   listed values.
 - `AddArray('tags', 'string')` — an array of a primitive type
@@ -217,12 +225,43 @@ schema node has one `type` (`object`, `array`, `string`, `number`,
 | --- | --- |
 | `object` | `properties` (each a node), `required` |
 | `array` | `items` (a node) |
+| `integer` | `minimum`, `maximum` (inclusive integer bounds) |
 | primitives | `enum` (entries of another type never match), `default` (a primitive) |
 | any | `description`, `title`; `$schema` at the root, naming JSON Schema 2020-12 |
 
 Input schemas may also carry `x-mcp-header` on a property (see
 [Routing headers](tools.md#routing-headers-x-mcp-header)); it names an
 HTTP header and does not constrain the value.
+
+For example, the following raw property accepts steps 1 through 200.
+The server supplies 100 when the caller omits the optional property.
+Values 0 and 201 produce a tool error before the handler runs.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "steps": { "type": "integer", "minimum": 1, "maximum": 200, "default": 100 }
+  }
+}
+```
+
+The same checks apply to integer items inside arrays. Bounds must be
+integers and the minimum cannot exceed the maximum. A bounded property's
+default must satisfy its type, bounds and any enum. For typed arguments
+`SchemaFrom` publishes the range of each Pascal integer property and
+supported integer array element, including subranges. Integer nodes keep
+their full signed or unsigned value. Use decimal integer tokens for large
+values and a client that can represent them exactly.
+
+**Migrating raw schemas.** A raw output schema whose only previously
+unsupported keywords were integer bounds now participates in structured
+output validation. Return a value in range. An out-of-range result
+becomes a tool error and loses its structured content. Richer output
+schemas remain the handler's responsibility. An existing input registration
+marked `.ApplicationValidated` keeps application validation and receives
+no seeded defaults. Remove the mark to use the SDK checks for a schema
+inside the subset.
 
 Objects and arrays nest to any depth. `integer` means a number with no
 fractional part, so `2.0` counts, for floats up to 2^53 in magnitude

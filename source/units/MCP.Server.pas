@@ -369,7 +369,8 @@ type
     // Escape hatch (#23): declare that this tool's handler owns its
     // argument validation. Required for raw-handler schemas that use
     // keywords outside the server-enforced subset (type/properties/
-    // required/enum/default); such tools skip call-time validation.
+    // required/items/enum/default/integer bounds). These tools skip
+    // call-time validation.
     function ApplicationValidated: TMCPToolOptions;
     // Declares a client capability the tool needs ('sampling',
     // 'elicitation', 'roots', ...). A request whose clientCapabilities
@@ -2394,7 +2395,8 @@ begin
       else if not FTools[I].AppValidated then
         raise EMCPServer.CreateFmt(
           'Tool "%s" inputSchema %s — outside the server-validated ' +
-          'subset (type/properties/required/items/enum/default). Mark ' +
+          'subset (type/properties/required/items/enum/default/' +
+          'integer bounds). Mark ' +
           'the registration .ApplicationValidated to take over argument ' +
           'validation', [FTools[I].Definition.Get('name', ''), Violation]);
     end;

@@ -131,6 +131,7 @@ type
     function AddPropertySchema(const AName: string; AProperty: TJSONObject;
       const ADescription: string; ARequired: Boolean): TMCPSchema;
     function SetDefault(AValue: TJSONData): TMCPSchema;
+    function AddBound(const AKeyword: string; AValue: TJSONData): TMCPSchema;
   public
     function AddString(const AName: string; const ADescription: string = '';
       ARequired: Boolean = True): TMCPSchema;
@@ -152,6 +153,12 @@ type
     // A nested object shaped by ASchema (built and consumed here).
     function AddObject(const AName: string; constref ASchema: TMCPSchema;
       const ADescription: string = ''; ARequired: Boolean = True): TMCPSchema;
+    // Inclusive limits on the last integer property. Use the unsigned
+    // forms for bounds above High(Int64), without ambiguous overloads.
+    function WithMinimum(AValue: Int64): TMCPSchema;
+    function WithMaximum(AValue: Int64): TMCPSchema;
+    function WithUnsignedMinimum(AValue: QWord): TMCPSchema;
+    function WithUnsignedMaximum(AValue: QWord): TMCPSchema;
     // A default for the property added last, which then becomes
     // optional: the server seeds the default into arguments that omit it.
     function WithDefault(const AValue: string): TMCPSchema; overload;
@@ -225,6 +232,7 @@ function MCPWireNumber(AValue: Double): TJSONData;
 // and may use:
 //   object      properties (each a node), required (names)
 //   array       items (a node)
+//   integer     minimum and maximum (inclusive integer values)
 //   primitives  enum (entries of another type never match), default
 //               (a primitive)
 //   any node    description, title; $schema at the root, naming
@@ -521,6 +529,45 @@ begin
   Result := SchemaFromAt(AClass, 0);
 end;
 
+// The same RTTI limits drive discovery and binding. FPC stores the
+// bounds of unsigned 32-bit types in signed LongInt slots.
+procedure SignedLimits(AType: PTypeInfo; out AMinimum, AMaximum: Int64);
+var
+  Data: PTypeData;
+begin
+  Data := GetTypeData(AType);
+  if AType^.Kind = tkInt64 then
+  begin
+    AMinimum := Data^.MinInt64Value;
+    AMaximum := Data^.MaxInt64Value;
+  end
+  else if Data^.OrdType in [otUByte, otUWord, otULong] then
+  begin
+    AMinimum := LongWord(Data^.MinValue);
+    AMaximum := LongWord(Data^.MaxValue);
+  end
+  else
+  begin
+    AMinimum := Data^.MinValue;
+    AMaximum := Data^.MaxValue;
+  end;
+end;
+
+procedure DescribeLimits(ANode: TJSONObject; AType: PTypeInfo);
+var
+  Minimum, Maximum: Int64;
+begin
+  if AType^.Kind = tkQWord then
+  begin
+    ANode.Add('minimum', TJSONQWordNumber.Create(GetTypeData(AType)^.MinQWordValue));
+    ANode.Add('maximum', TJSONQWordNumber.Create(GetTypeData(AType)^.MaxQWordValue));
+    Exit;
+  end;
+  SignedLimits(AType, Minimum, Maximum);
+  ANode.Add('minimum', Minimum);
+  ANode.Add('maximum', Maximum);
+end;
+
 function SchemaFromAt(AClass: TMCPArgsClass; ADepth: Integer): TMCPSchema;
 var
   ItemType: string;
@@ -562,7 +609,10 @@ begin
         tkFloat:
           Result := Result.AddNumber(Prop^.Name, '', Req);
         tkInteger, tkInt64, tkQWord:
-          Result := Result.AddInteger(Prop^.Name, '', Req);
+          begin
+            Result := Result.AddInteger(Prop^.Name, '', Req);
+            DescribeLimits(Result.FCore.FLast, Prop^.PropType);
+          end;
         tkBool:
           Result := Result.AddBoolean(Prop^.Name, '', Req);
         tkDynArray:
@@ -571,6 +621,9 @@ begin
             if ItemType = 'int64' then
               ItemType := 'integer';
             Result := Result.AddArray(Prop^.Name, ItemType, '', Req);
+            if ItemType = 'integer' then
+              DescribeLimits(TJSONObject(Result.FCore.FLast.Find('items')),
+                GetTypeData(Prop^.PropType)^.ElType2);
           end;
         tkClass:
           begin
@@ -611,7 +664,10 @@ begin
           Result.FCore.FProperties.Find(Prop^.Name));
         case Prop^.PropType^.Kind of
           tkInteger:
-            PropObj.Add('default', Prop^.Default);
+            if GetTypeData(Prop^.PropType)^.OrdType = otULong then
+              PropObj.Add('default', Int64(LongWord(Prop^.Default)))
+            else
+              PropObj.Add('default', Prop^.Default);
           tkBool:
             PropObj.Add('default', Prop^.Default <> 0);
           tkEnumeration:
@@ -1252,6 +1308,58 @@ begin
   Result := AddPropertySchema(AName, ASchema.Build, ADescription, ARequired);
 end;
 
+function TMCPSchema.AddBound(const AKeyword: string;
+  AValue: TJSONData): TMCPSchema;
+var
+  Core: TMCPSchemaCore;
+  Problem: string;
+begin
+  try
+    Core := ActiveCore;
+    if (Core.FLast = nil) or (Core.FLast.Get('type', '') <> 'integer') then
+      raise EMCPSchema.Create(AKeyword + ' needs an integer property');
+    if Core.FLast.Find(AKeyword) <> nil then
+      raise EMCPSchema.CreateFmt('Property "%s" already has a %s',
+        [Core.FLastName, AKeyword]);
+    Core.FLast.Add(AKeyword, AValue);
+    AValue := nil;
+    // A bound can follow the default or the other bound. Validate the
+    // whole property and roll back on failure, even through an alias.
+    try
+      Problem := MCPSchemaSubsetViolation(Core.FLast, False);
+      if Problem <> '' then
+        raise EMCPSchema.CreateFmt('Property "%s": %s', [Core.FLastName,
+          Problem]);
+    except
+      Core.FLast.Delete(AKeyword);
+      raise;
+    end;
+    Result := Self;
+  finally
+    AValue.Free;
+  end;
+end;
+
+function TMCPSchema.WithMinimum(AValue: Int64): TMCPSchema;
+begin
+  Result := AddBound('minimum', TJSONInt64Number.Create(AValue));
+end;
+
+function TMCPSchema.WithMaximum(AValue: Int64): TMCPSchema;
+begin
+  Result := AddBound('maximum', TJSONInt64Number.Create(AValue));
+end;
+
+function TMCPSchema.WithUnsignedMinimum(AValue: QWord): TMCPSchema;
+begin
+  Result := AddBound('minimum', TJSONQWordNumber.Create(AValue));
+end;
+
+function TMCPSchema.WithUnsignedMaximum(AValue: QWord): TMCPSchema;
+begin
+  Result := AddBound('maximum', TJSONQWordNumber.Create(AValue));
+end;
+
 function TMCPSchema.SetDefault(AValue: TJSONData): TMCPSchema;
 var
   Core: TMCPSchemaCore;
@@ -1367,56 +1475,9 @@ function JoinPath(const APath, AName: string): string; forward;
 function MatchesType(AValue: TJSONData; const AType: string): Boolean;
   forward;
 
-// A JSON integer as Int64. A float with no fractional part (2.0, 2e0)
-// counts as JSON Schema's integer does, within +-2^53 (IsIntegralNumber),
-// so binding agrees with the subset validator (#95 review).
 function ReadSignedInteger(AValue: TJSONData; out AResult: Int64): Boolean;
-var
-  UnsignedValue: QWord;
 begin
-  Result := (AValue.JSONType = jtNumber) and IsIntegralNumber(AValue);
-  if not Result then
-    Exit;
-  if TJSONNumber(AValue).NumberType = ntFloat then
-  begin
-    AResult := Trunc(AValue.AsFloat); // within 2^53: exact, no overflow
-    Exit;
-  end;
-  if TJSONNumber(AValue).NumberType = ntQWord then
-  begin
-    UnsignedValue := AValue.AsQWord;
-    if UnsignedValue > QWord(High(Int64)) then
-      Exit(False);
-    AResult := Int64(UnsignedValue);
-  end
-  else
-    AResult := AValue.AsInt64;
-end;
-
-function ReadUnsignedInteger(AValue: TJSONData; out AResult: QWord): Boolean;
-var
-  SignedValue: Int64;
-begin
-  Result := (AValue.JSONType = jtNumber) and IsIntegralNumber(AValue);
-  if not Result then
-    Exit;
-  if TJSONNumber(AValue).NumberType = ntFloat then
-  begin
-    SignedValue := Trunc(AValue.AsFloat); // within 2^53
-    if SignedValue < 0 then
-      Exit(False);
-    AResult := QWord(SignedValue);
-    Exit;
-  end;
-  if TJSONNumber(AValue).NumberType = ntQWord then
-    AResult := AValue.AsQWord
-  else
-  begin
-    SignedValue := AValue.AsInt64;
-    if SignedValue < 0 then
-      Exit(False);
-    AResult := QWord(SignedValue);
-  end;
+  Result := TrySignedInteger(AValue, AResult);
 end;
 
 function Mismatch(const APath, AExpected: string; out AError: string): Boolean;
@@ -1447,29 +1508,6 @@ begin
     Exit(MatchesType(AItem, AItemType));
   Result := ReadSignedInteger(AItem, ASigned) and (ASigned >= AMinimum) and
     (ASigned <= AMaximum);
-end;
-
-// The declared bounds of an integer element type, so a subrange such as
-// -100..100 binds only values inside it, as a flat property does (#95
-// review).
-procedure ElementBounds(AProp: PPropInfo; const AItemType: string;
-  out AMinimum, AMaximum: Int64);
-var
-  Element: PTypeData;
-begin
-  AMinimum := Low(Int64);
-  AMaximum := High(Int64);
-  Element := GetTypeData(GetTypeData(AProp^.PropType)^.ElType2);
-  if AItemType = 'integer' then
-  begin
-    AMinimum := Element^.MinValue;
-    AMaximum := Element^.MaxValue;
-  end
-  else if AItemType = 'int64' then
-  begin
-    AMinimum := Element^.MinInt64Value;
-    AMaximum := Element^.MaxInt64Value;
-  end;
 end;
 
 type
@@ -1542,7 +1580,10 @@ begin
   Items.ItemType := CheckedArrayItemType(AProp, AInstance.ClassName);
   if AValue.JSONType <> jtArray then
     Exit(Mismatch(APath, 'an array', AError));
-  ElementBounds(AProp, Items.ItemType, Minimum, Maximum);
+  Minimum := 0;
+  Maximum := 0;
+  if (Items.ItemType = 'integer') or (Items.ItemType = 'int64') then
+    SignedLimits(GetTypeData(AProp^.PropType)^.ElType2, Minimum, Maximum);
   SizeItems(Items, AValue.Count);
   for I := 0 to AValue.Count - 1 do
   begin
@@ -1570,50 +1611,27 @@ end;
 function BindInteger(AInstance: TMCPArgs; AProp: PPropInfo; AValue: TJSONData;
   const APath: string; out AError: string): Boolean;
 var
-  TypeData: PTypeData;
-  SignedValue: Int64;
-  UnsignedValue, Minimum, Maximum: QWord;
+  SignedValue, Minimum, Maximum: Int64;
+  UnsignedValue: QWord;
 begin
   Result := True;
-  case AProp^.PropType^.Kind of
-    tkInteger:
-      begin
-        TypeData := GetTypeData(AProp^.PropType);
-        if TypeData^.OrdType in [otUByte, otUWord, otULong] then
-        begin
-          if not ReadUnsignedInteger(AValue, UnsignedValue) then
-            Exit(Mismatch(APath, 'an integer', AError));
-          Minimum := QWord(LongWord(TypeData^.MinValue));
-          Maximum := QWord(LongWord(TypeData^.MaxValue));
-          if (UnsignedValue < Minimum) or (UnsignedValue > Maximum) then
-            Exit(Mismatch(APath, 'an integer', AError));
-          SetOrdProp(AInstance, AProp, Int64(UnsignedValue));
-        end
-        else
-        begin
-          if not ReadSignedInteger(AValue, SignedValue) or
-            (SignedValue < TypeData^.MinValue) or
-            (SignedValue > TypeData^.MaxValue) then
-            Exit(Mismatch(APath, 'an integer', AError));
-          SetOrdProp(AInstance, AProp, SignedValue);
-        end;
-      end;
-    tkInt64:
-      // Inside the declared range, as tkInteger is (#95 review).
-      if ReadSignedInteger(AValue, SignedValue) and
-        (SignedValue >= GetTypeData(AProp^.PropType)^.MinInt64Value) and
-        (SignedValue <= GetTypeData(AProp^.PropType)^.MaxInt64Value) then
-        SetInt64Prop(AInstance, AProp, SignedValue)
-      else
-        Exit(Mismatch(APath, 'an integer', AError));
-    tkQWord:
-      if ReadUnsignedInteger(AValue, UnsignedValue) and
-        (UnsignedValue >= GetTypeData(AProp^.PropType)^.MinQWordValue) and
-        (UnsignedValue <= GetTypeData(AProp^.PropType)^.MaxQWordValue) then
-        SetQWordProperty(AInstance, AProp, UnsignedValue)
-      else
-        Exit(Mismatch(APath, 'an integer', AError));
+  if AProp^.PropType^.Kind = tkQWord then
+  begin
+    if not TryUnsignedInteger(AValue, UnsignedValue) or
+      (UnsignedValue < GetTypeData(AProp^.PropType)^.MinQWordValue) or
+      (UnsignedValue > GetTypeData(AProp^.PropType)^.MaxQWordValue) then
+      Exit(Mismatch(APath, 'an integer', AError));
+    SetQWordProperty(AInstance, AProp, UnsignedValue);
+    Exit;
   end;
+  SignedLimits(AProp^.PropType, Minimum, Maximum);
+  if not ReadSignedInteger(AValue, SignedValue) or (SignedValue < Minimum) or
+    (SignedValue > Maximum) then
+    Exit(Mismatch(APath, 'an integer', AError));
+  if AProp^.PropType^.Kind = tkInt64 then
+    SetInt64Prop(AInstance, AProp, SignedValue)
+  else
+    SetOrdProp(AInstance, AProp, SignedValue);
 end;
 
 function BindString(AInstance: TMCPArgs; AProp: PPropInfo; AValue: TJSONData;
@@ -1947,6 +1965,11 @@ begin
       Exit(NodeLabel(APath) + 'items must be an object schema');
     Result := NodeViolation(TJSONObject(Value), APath + '[]', False, AInput);
   end
+  else if ((Key = 'minimum') or (Key = 'maximum')) and (AType = 'integer') then
+  begin
+    if not MatchesType(Value, 'integer') then
+      Result := NodeLabel(APath) + Key + ' must be an integer';
+  end
   else if (Key = 'enum') and IsPrimitiveType(AType) then
   begin
     // Entries of another type are allowed, as before #91: they can
@@ -1961,6 +1984,27 @@ begin
   end
   else
     Result := NodeLabel(APath) + 'uses unsupported keyword "' + Key + '"';
+end;
+
+// Check related keywords only after their kinds have been checked, so
+// order in a raw schema makes no difference. Keep the default policy of
+// previously supported schemas when no bound was supplied.
+function LimitsViolation(ANode: TJSONObject; const APath: string): string;
+var
+  Lower, Upper, Seed: TJSONData;
+  Problem: string;
+begin
+  Result := '';
+  Lower := ANode.Find('minimum');
+  Upper := ANode.Find('maximum');
+  if (Lower = nil) and (Upper = nil) then
+    Exit;
+  if (Lower <> nil) and (Upper <> nil) and IntegerLess(Upper, Lower) then
+    Exit(NodeLabel(APath) + 'minimum must not exceed maximum');
+  Seed := ANode.Find('default');
+  if (Seed <> nil) and not MCPValidateAgainstSchema(ANode, Seed, 'default',
+    False, Problem) then
+    Result := NodeLabel(APath) + Problem;
 end;
 
 function NodeViolation(ANode: TJSONObject; const APath: string;
@@ -1986,7 +2030,10 @@ begin
     if Result <> '' then
       Exit;
   end;
-  Result := '';
+  if NodeType = 'integer' then
+    Result := LimitsViolation(ANode, APath)
+  else
+    Result := '';
 end;
 
 function MCPSchemaSubsetViolation(ASchema: TJSONObject;
@@ -2123,7 +2170,7 @@ function ValidateNode(ANode: TJSONObject; AValue: TJSONData;
   out AError: string): Boolean;
 var
   NodeType: string;
-  EnumData, ItemSchema: TJSONData;
+  EnumData, ItemSchema, Limit: TJSONData;
   I: Integer;
   Matched: Boolean;
 begin
@@ -2134,6 +2181,21 @@ begin
   begin
     AError := Subject(AKind, APath) + ' must be ' + TypePhrase(NodeType);
     Exit;
+  end;
+  if NodeType = 'integer' then
+  begin
+    Limit := ANode.Find('minimum');
+    if (Limit <> nil) and IntegerLess(AValue, Limit) then
+    begin
+      AError := Subject(AKind, APath) + ' must be at least ' + Limit.AsJSON;
+      Exit;
+    end;
+    Limit := ANode.Find('maximum');
+    if (Limit <> nil) and IntegerLess(Limit, AValue) then
+    begin
+      AError := Subject(AKind, APath) + ' must be at most ' + Limit.AsJSON;
+      Exit;
+    end;
   end;
   EnumData := ANode.Find('enum');
   if (EnumData <> nil) and (EnumData.JSONType = jtArray) then
