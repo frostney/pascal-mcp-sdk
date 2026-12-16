@@ -37,9 +37,10 @@ flowchart LR
   See the [CI matrix](tooling.md#ci) for the compiler distribution
   and version on each platform.
 - **lwpt** — the canonical build/test/format entry point, at the
-  release this repository pins: the exact `testing` version in
-  `lwpt.toml` (`bash .github/scripts/lwpt-version.sh` prints it; a
-  newer lwpt can refuse the committed lockfile). Download that
+  release pinned in `.github/lwpt-version`. Run
+  `bash .github/scripts/lwpt-version.sh` to print the CLI version.
+  The `testing` library can use another release. A newer CLI can
+  refuse the committed lockfile. Download the pinned CLI
   release's tarball for your platform from
   [lwpt's releases](https://github.com/frostney/lwpt/releases),
   verify the checksum, put `lwpt` on PATH. Do not invoke `fpc`

@@ -21,10 +21,8 @@ exclude = [".lwpt/**"]
 # dependencies (see docs/internals/architecture.md). testing is the co-located
 # *.Test.pas framework; resolved from the lwpt release tag pinned below via an
 # include filter (one filtered fetch per package), mirroring duetto.
-# This exact version is also the toolchain pin: CI installs the lwpt
-# release of the same tag (.github/scripts/lwpt-version.sh reads it
-# from here). A range would let a fresh resolve select a later tag
-# than the binary.
+# Pin the test library exactly for reproducible installs. CI reads
+# the independent lwpt CLI version from .github/lwpt-version.
 testing = { source = "frostney/lwpt", version = "0.10.1", include = ["packages/testing/**"], exclude = ["**/*.Test.pas"] }
 
 [build]
