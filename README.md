@@ -5,7 +5,7 @@ Free Pascal. Expose tools, resources and prompts over stdio or Streamable
 HTTP on Linux, macOS and Windows. The SDK uses only packages shipped with FPC.
 
 **[Build your first server](docs/guides/quick-start.md)** with lwpt or
-plain FPC. Connect Claude Code, Codex or Grok Bot and call `greet`.
+plain FPC. Call `greet` from Claude Code, Codex, Grok Bot, Antigravity or T3 Code.
 
 ## Install
 
@@ -39,6 +39,6 @@ For a larger example, see [mcpdemo](source/apps/mcpdemo.pas) and the
 - [Guides and API reference](https://frostney.github.io/pascal-mcp-sdk/docs/)
 - [Protocol coverage](docs/reference/protocol-coverage.md) — both transports
   support `2026-07-28`. Stdio also accepts the classic `initialize` handshake.
-- [Deploy over HTTPS](docs/guides/deployment.md) — configure your host,
-  TLS and authentication.
+- [Deploy over HTTPS](docs/guides/deployment.md) — deploy a Docker image
+  on Vercel or Railway with authentication.
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

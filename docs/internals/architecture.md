@@ -352,7 +352,7 @@ against the published final text
 - **The prose pages are not the whole truth — the schema anchor is.**
   Interop against the official TypeScript client (via
   `tools/interop-ts/`) surfaced two requirements the prose pages
-  underplay: `DiscoverResult` requires a **top-level `serverInfo`**
+  underplay: `DiscoverResult` requires a top-level `serverInfo`
   field (the `_meta` stamp alone reads as a legacy server to the
   probe), and `ttlMs` + `cacheScope` (SEP-2549 CacheableResult) are
   **required** on discover/list/read results. Both are implemented and

@@ -83,7 +83,7 @@ capture from `HandleMessage` omits trailing response fields.
 {"jsonrpc":"2.0","method":"notifications/message","params":{"level":"warning","data":"3 rows skipped: bad encoding"}}
 {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"sync-1","progress":2,"total":3,"message":"synced orders.csv"}}
 {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"sync-1","progress":3,"total":3,"message":"synced events.csv"}}
-{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"3 files synced"}],"isError":false, ...}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"3 files synced"}],"isError":false}}
 ```
 
 Without the two keys, only the response arrives. Progress uses the

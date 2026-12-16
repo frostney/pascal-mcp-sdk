@@ -9,7 +9,7 @@ import { basePath, gitConfig, siteUrl } from '@/lib/shared';
 export const metadata: Metadata = {
   title: { absolute: 'pascal-mcp-sdk — Build an MCP server in Pascal' },
   description:
-    'Write a tool in Free Pascal and call it from Claude Code, Codex or Grok Bot. Start with lwpt or plain FPC.',
+    'Write a tool in Free Pascal and call it from Claude Code, Codex, Grok Bot, Antigravity or T3 Code. Start with lwpt or plain FPC.',
   alternates: { canonical: `${siteUrl}/` },
 };
 
@@ -84,8 +84,8 @@ export default async function HomePage() {
         </div>
         <h1 className="text-4xl font-bold text-balance">Build an MCP server in Pascal</h1>
         <p className="text-lg text-fd-muted-foreground text-balance">
-          Write a tool in Free Pascal and call it from Claude Code, Codex
-          or Grok Bot.
+          Write a tool in Free Pascal and call it from Claude Code, Codex,
+          Grok Bot, Antigravity or T3 Code.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <Link

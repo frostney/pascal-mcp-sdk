@@ -20,6 +20,7 @@ import { chromium } from 'playwright';
 import { visit } from 'unist-util-visit';
 import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
+import { parseJsonDocument } from '../lib/json-tree.mjs';
 
 // Mirrors basePath, siteUrl and docsContentRoute in lib/shared.ts.
 const basePath = '/pascal-mcp-sdk';
@@ -240,14 +241,20 @@ for (const page of pages) {
 
   // Each Mermaid fence of the source renders as one light and one dark
   // SVG (lib/rehype-mermaid-dual.mjs), and no fence is left as code.
+  // Each valid JSON fence renders as an interactive <JsonViewer>
+  // (lib/rehype-json-viewer.mjs) with no leftover capture markers.
   // Each paragraph that is a lone link to a .cast file renders as the
   // terminal player (lib/remark-casts.mjs); the player's link to the
   // recording is checked with every other href in step 1.
   let fences = 0;
+  let validJsonFences = 0;
   page.castUrls = [];
   const castPlayers = [];
   visit(parse(read(page.source)), ['code', 'paragraph'], (node) => {
     if (node.type === 'code' && node.lang === 'mermaid') fences += 1;
+    if (node.type === 'code' && node.lang === 'json' && parseJsonDocument(node.value).ok) {
+      validJsonFences += 1;
+    }
     const [only] = node.type === 'paragraph' && node.children.length === 1 ? node.children : [];
     if (only?.type === 'link' && isLocalCast(only.url)) {
       const { url, player } = recording(path.resolve(path.dirname(page.source), only.url));
@@ -255,6 +262,25 @@ for (const page of pages) {
       castPlayers.push(player);
     }
   });
+  const jsonViewers = (article.match(/data-json-viewer="ready"/g) ?? []).length;
+  if (jsonViewers !== validJsonFences) {
+    fail(`${where}: ${validJsonFences} valid JSON fence(s) in its source, ${jsonViewers} JsonViewer(s) rendered`);
+  }
+  if (article.includes('data-json-viewer-raw=')) {
+    fail(`${where}: leftover data-json-viewer-raw marker in rendered HTML`);
+  }
+  if (page.slug === 'guides/quick-start') {
+    const syncGroups = (article.match(/data-choice-tabs="build-tool"/g) ?? []).length;
+    const clientGroups = (article.match(/data-choice-tabs="client"/g) ?? []).length;
+    const triggers = (article.match(/data-choice-trigger="/g) ?? []).length;
+    const panels = (article.match(/data-choice-value="/g) ?? []).length;
+    if (syncGroups !== 2 || clientGroups !== 1) {
+      fail(`${where}: expected 2 build-tool and 1 client ChoiceTabs groups, found ${syncGroups} and ${clientGroups}`);
+    }
+    if (triggers === 0 || panels !== triggers) {
+      fail(`${where}: ChoiceTabs trigger/panel mismatch (${triggers} triggers, ${panels} panels)`);
+    }
+  }
   const light = (article.match(/\sid="mermaid-light-\d+"/g) ?? []).length;
   const dark = (article.match(/\sid="mermaid-dark-\d+"/g) ?? []).length;
   if (light !== fences || dark !== fences) {
@@ -325,12 +351,12 @@ for (const page of pages) {
     fail(`${where}: describedby ${describedBy.join(', ') || '(none)'}, expected ${siteUrl}/llms.txt`);
   }
 
-  // 4. Both page actions, Copy Markdown and View Options, name this
-  // page's own Markdown copy, under the basePath: fumadocs-ui adds it
-  // only under Vite.
+  // 4. Fumadocs adds the project prefix to both action URLs. The browser
+  // tests also check the actual outgoing request and the menu links.
   const actionUrls = [...html.matchAll(/\\?"markdownUrl\\?":\\?"([^"\\]+)\\?"/g)].map((m) => m[1]);
-  if (actionUrls.length !== 2 || actionUrls.some((url) => url !== page.copyPath)) {
-    fail(`${where}: page actions name ${actionUrls.join(', ') || 'no Markdown copy'}, expected ${page.copyPath} on both`);
+  const actionPath = page.copyPath.slice(basePath.length);
+  if (actionUrls.length !== 2 || actionUrls.some((url) => url !== actionPath)) {
+    fail(`${where}: page actions name ${actionUrls.join(', ') || 'no Markdown copy'}, expected ${actionPath} on both`);
   }
 
   // 5. The JSON-LD names the page by the URL it is served at.
@@ -535,6 +561,63 @@ if (playerPages.length > 0) {
             );
           }
         }
+      }
+      // Also verify static / no-JS fallbacks and assistive-tech visibility
+      // for Quick Start choice panels and interactive JSON viewers at both
+      // phone and desktop widths.
+      await page.goto(`${siteUrl}/docs/guides/quick-start/`, { waitUntil: 'load' });
+      const noJsQuickStart = await page.evaluate(() => {
+        const panels = [...document.querySelectorAll('.choice-tabs-panel')];
+        return {
+          totalPanels: panels.length,
+          hiddenLists: [...document.querySelectorAll('.choice-tabs-list')].every(
+            (el) => getComputedStyle(el).display === 'none',
+          ),
+          visiblePanels: panels.filter(
+            (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0,
+          ).length,
+          ariaHiddenPanels: panels.filter((el) => el.closest('[aria-hidden="true"]') !== null).length,
+        };
+      });
+      if (
+        !noJsQuickStart.hiddenLists ||
+        noJsQuickStart.totalPanels === 0 ||
+        noJsQuickStart.visiblePanels !== noJsQuickStart.totalPanels ||
+        noJsQuickStart.ariaHiddenPanels > 0
+      ) {
+        fail(
+          `docs/guides/quick-start/index.html: no-JS fallback at ${width} px ` +
+            `(${JSON.stringify(noJsQuickStart)})`,
+        );
+      }
+
+      await page.goto(`${siteUrl}/docs/guides/progress-and-logging/`, { waitUntil: 'load' });
+      const noJsJson = await page.evaluate(() => {
+        const viewer = document.querySelector('[data-json-viewer="ready"]');
+        if (!viewer) return null;
+        const toolbar = viewer.querySelector('.json-viewer-toolbar');
+        const tree = viewer.querySelector('.json-viewer-tree');
+        const raw = viewer.querySelector('.json-viewer-raw');
+        return {
+          toolbarHidden: toolbar ? getComputedStyle(toolbar).display === 'none' : false,
+          treeHidden: tree ? getComputedStyle(tree).display === 'none' : false,
+          rawVisible:
+            raw !== null &&
+            getComputedStyle(raw).display !== 'none' &&
+            raw.getBoundingClientRect().height > 0,
+          rawAriaHidden: raw !== null && raw.closest('[aria-hidden="true"]') !== null,
+        };
+      });
+      if (
+        !noJsJson?.toolbarHidden ||
+        !noJsJson.treeHidden ||
+        !noJsJson.rawVisible ||
+        noJsJson.rawAriaHidden
+      ) {
+        fail(
+          `docs/guides/progress-and-logging/index.html: JSON no-JS fallback failed at ${width} px ` +
+            `(${JSON.stringify(noJsJson)})`,
+        );
       }
       await context.close();
     }
