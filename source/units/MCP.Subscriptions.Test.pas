@@ -25,7 +25,8 @@ uses
 const
   META =
     '"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",' +
-    '"io.modelcontextprotocol/clientCapabilities":{}}';
+    '"io.modelcontextprotocol/clientCapabilities":{},"progressToken":7,' +
+    '"io.modelcontextprotocol/logLevel":"debug"}';
   SUB7 = '"_meta" : { "io.modelcontextprotocol/subscriptionId" : 7 }';
 
 var
@@ -74,6 +75,7 @@ type
     procedure SetupTests; override;
     procedure TestNoSource;
     procedure TestRequestChecks;
+    procedure TestQuietSetup;
     procedure TestAcknowledgmentFirst;
     procedure TestNotifications;
     procedure TestStringIdAndClose;
@@ -114,6 +116,7 @@ end;
 function TTickSource.Agree(AValue: TJSONData;
   const ACtx: TMCPRequestContext): TJSONData;
 begin
+  MCPLogMessage(ACtx, 'info', 'agreeing');
   if AValue.JSONType <> jtNumber then
     raise EMCPProtocolError.Create(JSONRPC_INVALID_PARAMS,
       'Invalid params: ticks must be a number');
@@ -125,6 +128,7 @@ end;
 function TTickSource.Open(AAgreed: TJSONData;
   const ACtx: TMCPRequestContext): TMCPSubscriptionFeed;
 begin
+  MCPReportProgress(ACtx, 1, 1, 'opening');
   Result := TTickFeed.Create;
   TTickFeed(Result).FLeft := AAgreed.AsInteger;
 end;
@@ -234,6 +238,20 @@ end;
 // The acknowledgment is the first frame, and names only what was agreed:
 // not the core's list changes or resource subscriptions, nor keys no
 // source serves.
+procedure TListenSuite.TestQuietSetup;
+var
+  Response: string;
+begin
+  AddSubscriptionSource(FServer, TTickSource.Create);
+  Response := Listen('"notifications":{"ticks":false},');
+  Expect<Boolean>(Pos('-32602', Response) > 0).ToBe(True);
+  Expect<string>(Captured).ToBe('');
+  Listen('"notifications":{"ticks":1},');
+  Expect<string>(Captured).ToBe('');
+  Step;
+  Expect<Boolean>(Pos('subscriptions/acknowledged', Captured) > 0).ToBe(True);
+end;
+
 procedure TListenSuite.TestAcknowledgmentFirst;
 var
   Response: string;
@@ -399,6 +417,7 @@ end;
 
 procedure TListenSuite.SetupTests;
 begin
+  Test('no progress or logs before acknowledgment or error', TestQuietSetup);
   Test('without a source the method answers -32601', TestNoSource);
   Test('the filter, the id, the transport and the era are checked',
     TestRequestChecks);

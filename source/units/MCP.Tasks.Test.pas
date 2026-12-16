@@ -186,6 +186,7 @@ type
     procedure TestClassicEra;
     procedure TestBadParams;
     procedure TestSelectorAfterInput;
+    procedure TestAdmission;
     procedure TestMaxActive;
     procedure TestTtl;
     procedure TestMaxKept;
@@ -200,6 +201,7 @@ type
     procedure TestListenRefusals;
     procedure TestEnableRefusedCleanly;
     procedure TestManyFollowedTasks;
+    procedure TestExpiryDuringSend;
     procedure TestNoStateAfterExpiry;
   end;
 
@@ -1096,6 +1098,49 @@ begin
   end;
 end;
 
+// Poll once before preparation and again on the way to admission.
+function CancelAdmission(ASession: TMCPSession; AData: Pointer): Boolean;
+begin
+  Dec(PInteger(AData)^);
+  if PInteger(AData)^ < 0 then
+    raise Exception.Create('The transport stopped polling');
+  Result := PInteger(AData)^ = 0;
+end;
+
+procedure TTasksSuite.TestAdmission;
+const
+  CALL = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":' +
+    '{"name":"must","arguments":{"ms":0},' + META + '}}';
+var
+  Session: TMCPSession;
+  Line, TaskId: string;
+  Turn, Polls: Integer;
+begin
+  RegisterFixture;
+  FTasks.MaxActive := 1;
+  FTasks.MaxKept := 1;
+  Session := FServer.CreateSession;
+  try
+    Session.SetCancellationPoll(CancelAdmission, @Polls);
+    for Turn := 1 to 2 do
+    begin
+      Polls := Turn;
+      FServer.HandleMessage(Session, CALL, Line);
+      Expect<string>(Line).ToBe('');
+    end;
+    Polls := 0;
+    FServer.HandleMessage(Session, CALL, Line);
+    Expect<Boolean>(Pos('-32603', Line) > 0).ToBe(True);
+    Expect<Boolean>(WaitStarted).ToBe(False);
+  finally
+    Session.Free;
+  end;
+  // No cancellation or exception kept the only slot or a parked worker.
+  TaskId := StartTask('must', '{"ms":0}');
+  Expect<Boolean>(TaskId <> '').ToBe(True);
+  WaitFor(TaskId, 'completed').Free;
+end;
+
 procedure TTasksSuite.TestMaxActive;
 var
   Response: TJSONObject;
@@ -1575,6 +1620,93 @@ begin
   end;
 end;
 
+// The store uses real monotonic time. Only the stream's clock jumps,
+// so both snapshots are still current when the feed hands them over.
+var
+  DeliveryTime: Int64;
+
+function DeliveryClock: Int64;
+begin
+  Result := DeliveryTime;
+end;
+
+type
+  TDeliveryProbe = class
+  public
+    FLines: string;
+    FAdvanceDuringPoll: Boolean;
+    function Cancelled: Boolean;
+  end;
+
+function TDeliveryProbe.Cancelled: Boolean;
+begin
+  if FAdvanceDuringPoll and (FLines <> '') then
+    Inc(DeliveryTime, 120000);
+  Result := False;
+end;
+
+procedure SlowSink(const ALine: string; AUserData: Pointer);
+var
+  Probe: TDeliveryProbe;
+begin
+  Probe := TDeliveryProbe(AUserData);
+  Probe.FLines := Probe.FLines + ALine + #10;
+  if Pos('notifications/tasks', ALine) > 0 then
+    Inc(DeliveryTime, 120000);
+end;
+
+procedure TTasksSuite.TestExpiryDuringSend;
+var
+  First, Second: string;
+  Session: TMCPSession;
+  Host: TMCPStreamHost;
+  Probe: TDeliveryProbe;
+
+  procedure Deliver(AExpireDuringPoll: Boolean);
+  var
+    Stream: TMCPStream;
+  begin
+    Probe.FLines := '';
+    Probe.FAdvanceDuringPoll := AExpireDuringPoll;
+    DeliveryTime := MCPNowMs;
+    Stream := OpenListen(FServer, Session, Host,
+      '["' + First + '","' + Second + '"]');
+    try
+      Stream.Clock := @DeliveryClock;
+      Stream.CancelProbe := Probe.Cancelled;
+      Stream.Step(SlowSink, Probe);
+      Expect<Boolean>(Pos('notifications/subscriptions/acknowledged',
+        Probe.FLines) > 0).ToBe(True);
+      Expect<Boolean>(Pos('"taskId" : "' + First + '"', Probe.FLines) > 0)
+        .ToBe(not AExpireDuringPoll);
+      Expect<Integer>(Pos('"taskId" : "' + Second + '"', Probe.FLines)).ToBe(0);
+      Expect<Integer>(Pos('deadline', Probe.FLines)).ToBe(0);
+    finally
+      Stream.Free;
+    end;
+  end;
+
+begin
+  RegisterFixture;
+  FTasks.TtlMs := 60000;
+  First := StartTask('wait', '{"ms":0}');
+  Second := StartTask('wait', '{"ms":0}');
+  WaitFor(First, 'completed').Free;
+  WaitFor(Second, 'completed').Free;
+  Host := TMCPStreamHost.Create;
+  Session := FServer.CreateSession;
+  Probe := TDeliveryProbe.Create;
+  try
+    Session.StreamHost := Host;
+    Deliver(False);
+    Deliver(True);
+  finally
+    Probe.Free;
+    Session.Free;
+    Host.Free;
+  end;
+end;
+
 // A handler that returns after its task expired sends no new state.
 procedure TTasksSuite.TestNoStateAfterExpiry;
 var
@@ -1730,6 +1862,7 @@ begin
   Test('unknown tasks and bad params answer -32602', TestBadParams);
   Test('a selector runs the retry of an input round as a task',
     TestSelectorAfterInput);
+  Test('a cancelled call or a throwing poll leaves no task', TestAdmission);
   Test('MaxActive: optional calls run as usual, required ones -32603',
     TestMaxActive);
   Test('a task past its ttlMs is gone and its handler cancelled', TestTtl);
@@ -1755,6 +1888,8 @@ begin
     TestEnableRefusedCleanly);
   Test('every followed task''s first state is sent, past the queue size',
     TestManyFollowedTasks);
+  Test('recheck expiry at the sink after a slow poll or write',
+    TestExpiryDuringSend);
   Test('a state after the task expired is not sent', TestNoStateAfterExpiry);
 end;
 

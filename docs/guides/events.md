@@ -164,7 +164,14 @@ the subscription opened (later pages get the age grown by the time
 since); once the stream has caught up, later checks get `-1`. The next
 check, and the retry after a failure, are timed from when the check
 returned, and heartbeats keep their interval during a long backlog
-scan.
+scan. Each step yields after 50 checks or 8 ms of work, whichever it
+reaches first. A single check or write can take longer. Overdue pages
+resume on the next step.
+
+Every number in an occurrence must be finite, including inside arrays,
+`_meta` and fields outside the payload schema. A bad first page gets
+`-32603` before any stream opens. A bad later page terminates the stream
+without sending the invalid occurrence.
 
 On Streamable HTTP the response is an SSE stream that opens at once,
 and the client cancels by closing the connection, which the server

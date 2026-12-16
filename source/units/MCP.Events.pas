@@ -481,6 +481,11 @@ begin
     if (Occurrence = nil) or (Occurrence.JSONType <> jtObject) then
       raise EEventMistake.CreateFmt('Event type "%s" returned an occurrence ' +
         'that is no object', [FTypes[AType].Name]);
+    // Metadata and provider-specific members also have to survive
+    // JSON encoding, even when the payload schema is descriptive.
+    if MCPHasNonFiniteNumber(Occurrence) then
+      raise EEventMistake.CreateFmt('Event type "%s" returned a NaN or ' +
+        'infinite number', [FTypes[AType].Name]);
     Data := TJSONObject(Occurrence).Find('data');
     Timestamp := TJSONObject(Occurrence).Find('timestamp');
     // An eventId is a string, _meta an object, and a poll's cursor is
@@ -1006,14 +1011,19 @@ end;
 function TEventStream.Step(ASink: TMCPLineSink; ASinkData: Pointer): Int64;
 const
   STEP_BUDGET = 50;
+  STEP_BUDGET_MS = 8;
 var
   Page: TJSONObject;
   Budget: Integer;
+  Started: Int64;
+  Advanced: Boolean;
 begin
   Result := High(Int64);
+  Started := Now;
   if Cancelled then
     Exit;
-  if FPending <> nil then
+  Advanced := FPending <> nil;
+  if Advanced then
   begin
     Page := FPending;
     FPending := nil;
@@ -1026,9 +1036,14 @@ begin
   end;
   Budget := STEP_BUDGET;
   HeartbeatIfDue(ASink, ASinkData);
-  while not Cancelled and (Now >= FNextCheck) and (Budget > 0) do
+  // A slow provider or sink can take longer than the whole slice.
+  // Always advance one due page, even when earlier cancellation
+  // probes used the entire slice. Then yield between calls.
+  while not Cancelled and (Now >= FNextCheck) and (Budget > 0) and
+    (not Advanced or (Now - Started < STEP_BUDGET_MS)) do
   begin
     CheckAgain(ASink, ASinkData);
+    Advanced := True;
     Dec(Budget);
     // Between pages too: a long scan keeps the granted interval (#126
     // review).

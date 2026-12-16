@@ -1181,6 +1181,17 @@ procedure TSubsetSchemas.TestUnconstrainedNonFiniteRefused;
 var
   Obj: TJSONObject;
 begin
+  Expect<Boolean>(MCPHasNonFiniteNumber(nil)).ToBe(False);
+  Obj := TJSONObject.Create(['ok', 3.25]);
+  try
+    Obj.Add('empty', TJSONData(nil));
+    Expect<Boolean>(MCPHasNonFiniteNumber(Obj)).ToBe(False);
+    Obj.Add('nested', NaNInArray);
+    Expect<Boolean>(MCPHasNonFiniteNumber(Obj)).ToBe(True);
+    Expect<Integer>(Obj.Count).ToBe(3);
+  finally
+    Obj.Free;
+  end;
   // No "items" and no named property constrain these, yet NaN has no
   // JSON form.
   Expect<string>(CheckBuilt('{"type":"array"}', NaNInArray))

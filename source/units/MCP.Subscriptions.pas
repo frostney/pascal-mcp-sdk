@@ -50,6 +50,12 @@ type
   // What one stream gets from one source, asked while the stream lasts,
   // from the thread that drives the stream.
   TMCPSubscriptionFeed = class
+  protected
+    // A notification the stream skips once MCPNowMs reaches ADeadlineMs.
+    // AQueue is borrowed and takes AParams with the deadline. The
+    // deadline stays with the item until it is sent.
+    procedure QueueUntil(AQueue: TJSONArray; const AMethod: string;
+      AParams: TJSONObject; ADeadlineMs: Int64);
   public
     // Appends the notifications due now to AOut (borrowed for the call;
     // what is appended is AOut's), each an object with the method and
@@ -112,6 +118,11 @@ const
     'promptsListChanged', 'resourcesListChanged', 'resourceSubscriptions');
 
 type
+  TExpiringNotification = class(TJSONObject)
+  public
+    FDeadlineMs: Int64;
+  end;
+
   TSubscriptions = class
   private
     FServer: TMCPServer; // borrowed: the server owns this object
@@ -151,6 +162,16 @@ function InvalidParams(const AWhat: string): EMCPProtocolError;
 begin
   Result := EMCPProtocolError.Create(JSONRPC_INVALID_PARAMS,
     'Invalid params: ' + AWhat);
+end;
+
+procedure TMCPSubscriptionFeed.QueueUntil(AQueue: TJSONArray;
+  const AMethod: string; AParams: TJSONObject; ADeadlineMs: Int64);
+var
+  Item: TExpiringNotification;
+begin
+  Item := TExpiringNotification.Create(['method', AMethod, 'params', AParams]);
+  Item.FDeadlineMs := ADeadlineMs;
+  AQueue.Add(Item);
 end;
 
 { TListenStream }
@@ -195,6 +216,7 @@ var
   I, J: Integer;
   Item: TJSONObject;
   Params: TJSONData;
+  Deadline: Int64;
 begin
   Result := High(Int64);
   if Cancelled then
@@ -212,6 +234,13 @@ begin
     for J := 0 to Due.Count - 1 do
     begin
       Item := TJSONObject(Due.Items[J]);
+      Deadline := High(Int64);
+      if Item is TExpiringNotification then
+      begin
+        Deadline := TExpiringNotification(Item).FDeadlineMs;
+        if Now >= Deadline then
+          Continue;
+      end;
       Params := Item.Extract('params');
       if not (Params is TJSONObject) then
       begin
@@ -219,7 +248,7 @@ begin
         Params := TJSONObject.Create;
       end;
       if not SendNotification(Item.Get('method', ''), TJSONObject(Params),
-        ASink, ASinkData) then
+        ASink, ASinkData, False, Deadline) then
         Exit;
     end;
   finally
@@ -314,6 +343,7 @@ var
   Source: TMCPSubscriptionSource;
   Problem: string;
   Admitted: Boolean;
+  Quiet: TMCPRequestContext;
 begin
   // The method is defined for 2026-07-28 (it replaces the classic
   // resources/subscribe).
@@ -351,6 +381,10 @@ begin
   if not Admitted then
     raise EMCPProtocolError.Create(JSONRPC_INTERNAL_ERROR,
       'Too many subscriptions are open; try again later');
+  // No source can emit a notification ahead of the acknowledgment,
+  // or ahead of the error if setup refuses the request.
+  Quiet := ACtx;
+  Quiet.Notifier := nil;
   Acknowledged := TJSONObject.Create;
   Feeds := TList.Create;
   try
@@ -360,11 +394,11 @@ begin
       Value := TJSONObject(Filter).Find(Source.FilterKey);
       if Value = nil then
         Continue;
-      Agreed := Source.Agree(Value, ACtx);
+      Agreed := Source.Agree(Value, Quiet);
       if Agreed = nil then
         Continue;
       Acknowledged.Add(Source.FilterKey, Agreed);
-      Feeds.Add(Source.Open(Agreed, ACtx));
+      Feeds.Add(Source.Open(Agreed, Quiet));
     end;
   except
     for I := 0 to Feeds.Count - 1 do
