@@ -483,7 +483,7 @@ begin
         'that is no object', [FTypes[AType].Name]);
     // Metadata and provider-specific members also have to survive
     // JSON encoding, even when the payload schema is descriptive.
-    if HasNonFiniteNumber(Occurrence) then
+    if MCPHasNonFiniteNumber(Occurrence) then
       raise EEventMistake.CreateFmt('Event type "%s" returned a NaN or ' +
         'infinite number', [FTypes[AType].Name]);
     Data := TJSONObject(Occurrence).Find('data');

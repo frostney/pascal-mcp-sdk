@@ -732,13 +732,13 @@ end;
 type
   TTestProbe = class
   public
-    ElapsedMs: Integer;
+    FElapsedMs: Integer;
     function Cancelled: Boolean;
   end;
 
 function TTestProbe.Cancelled: Boolean;
 begin
-  Inc(FakeNow, ElapsedMs);
+  Inc(FakeNow, FElapsedMs);
   Result := ProbeCancelled;
 end;
 
@@ -1453,7 +1453,7 @@ begin
   // Every step with overdue work must still advance one page.
   Probe := TTestProbe.Create;
   try
-    Probe.ElapsedMs := 3;
+    Probe.FElapsedMs := 3;
     FStream.CancelProbe := Probe.Cancelled;
     AgeLog := '';
     Step(1030);

@@ -120,7 +120,7 @@ const
 type
   TExpiringNotification = class(TJSONObject)
   public
-    DeadlineMs: Int64;
+    FDeadlineMs: Int64;
   end;
 
   TSubscriptions = class
@@ -170,7 +170,7 @@ var
   Item: TExpiringNotification;
 begin
   Item := TExpiringNotification.Create(['method', AMethod, 'params', AParams]);
-  Item.DeadlineMs := ADeadlineMs;
+  Item.FDeadlineMs := ADeadlineMs;
   AQueue.Add(Item);
 end;
 
@@ -237,7 +237,7 @@ begin
       Deadline := High(Int64);
       if Item is TExpiringNotification then
       begin
-        Deadline := TExpiringNotification(Item).DeadlineMs;
+        Deadline := TExpiringNotification(Item).FDeadlineMs;
         if Now >= Deadline then
           Continue;
       end;

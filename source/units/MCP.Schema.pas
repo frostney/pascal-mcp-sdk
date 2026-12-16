@@ -248,7 +248,7 @@ function MCPSchemaSubsetViolation(ASchema: TJSONObject;
 
 // True for a NaN or infinite float anywhere in AValue (borrowed),
 // including metadata and other fields outside a validated schema.
-function HasNonFiniteNumber(AValue: TJSONData): Boolean;
+function MCPHasNonFiniteNumber(AValue: TJSONData): Boolean;
 
 // Checks AValue against a subset schema: types (integer means an
 // integral JSON number), required members, enum membership, nested
@@ -2227,7 +2227,7 @@ end;
 
 // True when AValue holds a NaN or infinite float anywhere, which no
 // JSON text can carry.
-function HasNonFiniteNumber(AValue: TJSONData): Boolean;
+function MCPHasNonFiniteNumber(AValue: TJSONData): Boolean;
 var
   I: Integer;
 begin
@@ -2238,7 +2238,7 @@ begin
       Exit(not IsFiniteNumber(AValue));
     jtObject, jtArray:
       for I := 0 to AValue.Count - 1 do
-        if HasNonFiniteNumber(AValue.Items[I]) then
+        if MCPHasNonFiniteNumber(AValue.Items[I]) then
           Exit(True);
   end;
   Result := False;
@@ -2250,7 +2250,7 @@ begin
   Result := ValidateNode(ASchema, AValue, AKind, '', ASeedDefaults, AError);
   // Parts no keyword constrains (items of an array without "items",
   // members no property names) must still be writable JSON.
-  if Result and HasNonFiniteNumber(AValue) then
+  if Result and MCPHasNonFiniteNumber(AValue) then
   begin
     AError := Subject(AKind, '') + ' contains a NaN or infinite number';
     Result := False;

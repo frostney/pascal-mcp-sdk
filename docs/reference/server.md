@@ -832,6 +832,7 @@ function MCPSerialize(AObj: TMCPArgs): TJSONObject;
 structured output (see [the enforced subset](../guides/schemas.md#the-enforced-subset)):
 
 ```pascal
+function MCPHasNonFiniteNumber(AValue: TJSONData): Boolean;
 function MCPSchemaSubsetViolation(ASchema: TJSONObject;
   AObjectRoot: Boolean): string;
 function MCPValidateAgainstSchema(ASchema: TJSONObject; AValue: TJSONData;
@@ -840,6 +841,7 @@ function MCPValidateAgainstSchema(ASchema: TJSONObject; AValue: TJSONData;
 
 | Function | Contract |
 | --- | --- |
+| `MCPHasNonFiniteNumber` | Borrows `AValue` and returns `True` for a NaN or infinity anywhere in the value, including nested objects and arrays. Returns `False` for `nil`, JSON null and values containing only finite numbers. The check leaves the tree unchanged |
 | `MCPSchemaSubsetViolation` | `''` when `ASchema` is inside the subset, otherwise the first violation with its path. `AObjectRoot` also requires an `object` root, as input schemas need. `ASchema` is borrowed |
 | `MCPValidateAgainstSchema` | `True` when `AValue` conforms; otherwise `False` with the first violation in `AError`, naming the value with `AKind` (`'argument'` gives `Missing required argument "a.b"`). `ASchema` must be inside the subset. Both are borrowed; with `ASeedDefaults`, absent optional properties that declare a default are added to `AValue` |
 

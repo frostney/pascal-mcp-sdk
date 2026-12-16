@@ -1633,14 +1633,14 @@ end;
 type
   TDeliveryProbe = class
   public
-    Lines: string;
-    AdvanceDuringPoll: Boolean;
+    FLines: string;
+    FAdvanceDuringPoll: Boolean;
     function Cancelled: Boolean;
   end;
 
 function TDeliveryProbe.Cancelled: Boolean;
 begin
-  if AdvanceDuringPoll and (Lines <> '') then
+  if FAdvanceDuringPoll and (FLines <> '') then
     Inc(DeliveryTime, 120000);
   Result := False;
 end;
@@ -1650,7 +1650,7 @@ var
   Probe: TDeliveryProbe;
 begin
   Probe := TDeliveryProbe(AUserData);
-  Probe.Lines := Probe.Lines + ALine + #10;
+  Probe.FLines := Probe.FLines + ALine + #10;
   if Pos('notifications/tasks', ALine) > 0 then
     Inc(DeliveryTime, 120000);
 end;
@@ -1666,8 +1666,8 @@ var
   var
     Stream: TMCPStream;
   begin
-    Probe.Lines := '';
-    Probe.AdvanceDuringPoll := AExpireDuringPoll;
+    Probe.FLines := '';
+    Probe.FAdvanceDuringPoll := AExpireDuringPoll;
     DeliveryTime := MCPNowMs;
     Stream := OpenListen(FServer, Session, Host,
       '["' + First + '","' + Second + '"]');
@@ -1676,11 +1676,11 @@ var
       Stream.CancelProbe := Probe.Cancelled;
       Stream.Step(SlowSink, Probe);
       Expect<Boolean>(Pos('notifications/subscriptions/acknowledged',
-        Probe.Lines) > 0).ToBe(True);
-      Expect<Boolean>(Pos('"taskId" : "' + First + '"', Probe.Lines) > 0)
+        Probe.FLines) > 0).ToBe(True);
+      Expect<Boolean>(Pos('"taskId" : "' + First + '"', Probe.FLines) > 0)
         .ToBe(not AExpireDuringPoll);
-      Expect<Integer>(Pos('"taskId" : "' + Second + '"', Probe.Lines)).ToBe(0);
-      Expect<Integer>(Pos('deadline', Probe.Lines)).ToBe(0);
+      Expect<Integer>(Pos('"taskId" : "' + Second + '"', Probe.FLines)).ToBe(0);
+      Expect<Integer>(Pos('deadline', Probe.FLines)).ToBe(0);
     finally
       Stream.Free;
     end;
