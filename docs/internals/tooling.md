@@ -133,9 +133,16 @@ The checks a PR needs to merge are listed in
   `LC_ALL=C lwpt test && LC_ALL=C ./build/mcpsmoke`.
   One leg additionally runs the platform-independent gates:
   `lwpt format --check`, `lwpt agents --check`, and
-  `.github/scripts/check-reference-docs.sh` (every
-  `MCP*`/`Register*` function or procedure in the interface of
-  `MCP.Server` and `MCP.Content` must appear in `docs/reference/`). Plus
+  `.github/scripts/test-reference-docs.sh`. The latter exercises
+  `check-reference-docs.sh` with the real reference and with individual
+  entries removed. The reference must name the `MCP*` and `Register*`
+  routines in Server and Content, free routines in Apps, Events, Skills,
+  Subscriptions, Tasks and Testing, plus those six units’ public
+  methods and properties. Testing members belong in `test-client.md`.
+  Each extension has its own section starting with
+  `From` and the unit name in backticks in `server.md`. A mention in
+  another section does not count.
+  Private members and transport internals stay outside this check. Plus
   the markdownlint job (the required `docs` check), and the required
   `interop` and `conformance` jobs (both below).
 - **ci.yml** — push to main and manual dispatch: the wider native

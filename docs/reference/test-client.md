@@ -44,7 +44,7 @@ property Session: TMCPSession;             // owned by the client
 | `ClearInputAnswers` | Forgets every canned response |
 | `Request` | One request with the `_meta` envelope added to `AParamsJson` (an object); a key of yours in `_meta` wins over the envelope's |
 | `CallTool`, `GetPrompt` | Answer `input_required` rounds from the canned responses and retry with the echoed `requestState`, while every requested key has an answer, at most ten times; then, or without an answer, they return the latest response. A round that asks for nothing is retried with its `requestState` alone |
-| `Discover`, the list methods, `ReadResource`, `Complete` | One request each |
+| `Discover`, `ListTools`, `ListResources`, `ListPrompts`, `ReadResource`, `Complete` | One request each |
 | `AwaitTask` | Polls `tasks/get` for a task (declare the Tasks extension with `SetClientCapabilities` first) until it is completed, failed or cancelled, and returns that response. While the task waits for input, it answers the requests it has canned answers for with `tasks/update`, keys matched exactly, so a key the server suffixed (`confirm#2`) needs an answer of its own. It returns an `input_required` response as it is when a requested key has no answer, and an error response as it is; past `ATimeoutMs` it raises `EMCPTesting` |
 | `Notifications` | The notification lines the last call emitted, in order, across every round it answered; cleared when a call starts, before it checks its arguments |
 | `LastResponseLine` | The raw response line of the last round, for byte-exact assertions; `''` when that round got no response, such as a cancelled one |

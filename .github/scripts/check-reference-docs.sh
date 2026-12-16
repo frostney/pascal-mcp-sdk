@@ -1,40 +1,63 @@
 #!/usr/bin/env bash
-# Reference-docs drift gate: every public symbol the consumer-facing
-# units declare with an MCP or Register prefix must be mentioned
-# somewhere in docs/reference/. The reference pages are hand-written; this keeps
-# them honest the same way `lwpt agents --check` keeps AGENTS.md
-# honest — additions to the public surface fail CI until documented.
+# Reference pages are hand-written. Keep public entry points in sync
+# without turning private storage or transport hooks into a public API.
 set -euo pipefail
-
 cd "$(dirname "$0")/../.."
 
-UNITS="source/units/MCP.Server.pas source/units/MCP.Content.pas"
-DOCS=docs/reference
+# MCP.* units follow the layout in docs/internals/code-style.md. A free
+# routine starts in column one. Extension and test-client classes and
+# record helpers declare their own public methods and properties.
+symbols() {
+  awk -v unit="$1" '
+    /^interface$/ { inside = 1; next }
+    /^implementation$/ { exit }
+    !inside { next }
+    /^  ((strict )?(private|protected)|end;)/ { exposed = 0 }
+    /^  (public|published)/ || / = record helper for / { exposed = 1 }
+    /^[[:space:]]*(class +)?(function|procedure|property) +/ {
+      if (/^[[:space:]]/ && !exposed) next
+      name = ($1 == "class" ? $3 : $2)
+      sub(/[^A-Za-z0-9_].*/, "", name)
+      if (unit == "Server" || unit == "Content") {
+        if (name ~ /^(MCP[A-Z]|Register)/) print name
+      } else print name
+    }
+  ' "source/units/MCP.$1.pas" | sort -u
+}
 
-# Public surface = the interface section, symbol names captured from
-# function/procedure declarations, filtered to the consumer-facing
-# prefixes (MCP* free functions and helpers, Register* methods).
+# An incidental mention in a different extension is no substitute for
+# the reference itself. Each extension starts with “From `MCP.<unit>`”.
+extension_reference() {
+  awk -v start="From \`MCP.$1\`" '
+    /^From `MCP\./ || /^#/ { printing = index($0, start) == 1 }
+    printing
+  ' docs/reference/server.md
+}
+
 missing=0
 count=0
-for unit in $UNITS; do
-  symbols=$(awk '/^interface$/,/^implementation$/' "$unit" \
-    | grep -oE '(function|procedure) +[A-Za-z0-9_]+' \
-    | awk '{print $2}' \
-    | grep -E '^(MCP[A-Z]|Register)' \
-    | sort -u)
-  for sym in $symbols; do
+for unit in Server Content Apps Events Skills Subscriptions Tasks Testing; do
+  names=$(symbols "$unit")
+  if [[ -z "$names" ]]; then
+    echo "no public symbols found in MCP.$unit" >&2
+    exit 1
+  fi
+  case "$unit" in
+    Server|Content) reference=$(cat docs/reference/*.md) ;;
+    Testing) reference=$(cat docs/reference/test-client.md) ;;
+    *) reference=$(extension_reference "$unit") ;;
+  esac
+  for name in $names; do
     count=$((count + 1))
-    if ! grep -rqw "$sym" "$DOCS"; then
-      echo "undocumented public symbol: $sym (declared in $unit, absent from $DOCS/)"
+    if ! grep -qw "$name" <<< "$reference"; then
+      echo "undocumented public symbol: $name (declared in MCP.$unit)"
       missing=1
     fi
   done
 done
 
 if [ "$missing" -ne 0 ]; then
-  echo
-  echo "Add the symbol(s) to the appropriate page under $DOCS/."
+  echo "Add the symbol(s) to the appropriate page under docs/reference/."
   exit 1
 fi
-
-echo "reference docs cover all $count public MCP*/Register* symbols in $UNITS"
+echo "reference docs cover all $count checked public symbols"

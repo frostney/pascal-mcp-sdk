@@ -115,12 +115,11 @@ the ADRs under
 - **Zero third-party runtime dependencies** — FPC-shipped packages
   only: RTL, fpjson, fcl-base (`base64`), and fcl-web confined to
   `MCP.Transport.HTTP`.
-- **Public API changes update the reference docs** —
-  `.github/scripts/check-reference-docs.sh` fails CI when an
-  `MCP*`/`Register*` function or procedure declared in the interface
-  of `MCP.Server.pas` or `MCP.Content.pas` is missing from
-  `docs/reference/`. Public API in other units (and types, constants,
-  properties) is not gated — document it by hand.
+- **Public API changes update the reference docs** — document each new
+  entry in `docs/reference/`. The [reference coverage check](tooling.md#ci)
+  tracks selected routines, methods and properties, including extension
+  entry points and test helpers. Review overloads, types and constants
+  by hand.
 
 ## Run the gate locally
 
@@ -187,7 +186,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), the reference coverage check, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
+| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients still talk to `mcpdemo` — a red interop job is a real cross-implementation regression |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |

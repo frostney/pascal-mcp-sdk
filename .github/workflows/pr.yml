@@ -179,7 +179,7 @@ jobs:
 
       - name: reference docs cover the public surface
         if: matrix.name == 'linux-x64'   # platform-independent; one runner
-        run: .github/scripts/check-reference-docs.sh
+        run: .github/scripts/test-reference-docs.sh
 
       - name: lwpt health (complexity within the manifest ceilings?)
         if: matrix.name == 'linux-x64'   # platform-independent; one runner

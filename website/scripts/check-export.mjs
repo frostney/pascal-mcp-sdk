@@ -462,6 +462,18 @@ if (!fs.existsSync(search)) fail('api/search: missing from the export');
 else {
   const entries = Object.values(JSON.parse(read(search)).docs.docs);
   if (entries.length === 0) fail('api/search: no entries');
+  // A working URL alone does not make a routine in a code block searchable.
+  for (const page of pages.filter((p) => p.slug.startsWith('reference/'))) {
+    const routines = new Set(entries
+      .filter((doc) => doc.page_id === `/docs/${page.slug}`)
+      .map((doc) => doc.content));
+    visit(parse(read(page.source)), 'code', (node) => {
+      if (node.lang !== 'pascal') return;
+      for (const [, name] of node.value.matchAll(/^\s*(?:function|procedure)\s+([A-Za-z_][A-Za-z_0-9]*)\b/gm)) {
+        if (!routines.has('`' + name + '`')) fail(`api/search: ${name} missing from ${page.slug}`);
+      }
+    });
+  }
   for (const entry of new Set(entries.map((doc) => doc.url))) {
     const [route, fragment] = entry.split('#');
     checkSiteUrl(`${basePath}${route.replace(/\/?$/, '/')}${fragment ? `#${fragment}` : ''}`, `api/search ${entry}`);
