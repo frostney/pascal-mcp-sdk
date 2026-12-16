@@ -38,6 +38,10 @@ function SameNumber(A, B: TJSONData): Boolean;
 // The canonical decimal for a token that rounded to another integer,
 // or '' to use the ordinary integer or float representation.
 function PreservedDecimal(AValue: TJSONData): string;
+// Both operands must satisfy IsIntegralNumber.
+function IntegerLess(A, B: TJSONData): Boolean;
+function TrySignedInteger(AValue: TJSONData; out AResult: Int64): Boolean;
+function TryUnsignedInteger(AValue: TJSONData; out AResult: QWord): Boolean;
 
 implementation
 
@@ -297,6 +301,70 @@ begin
   F := AValue.AsFloat;
   Result := (Abs(F) <= MAX_EXACT_FLOAT_INTEGER) and IsIntegralDouble(F) and
     not RoundedToInteger(AValue);
+end;
+
+// A JSON integer as Int64. A float with no fractional part (2.0, 2e0)
+// counts as JSON Schema's integer does, within +-2^53 (IsIntegralNumber),
+// so binding agrees with the subset validator (#95 review).
+function TrySignedInteger(AValue: TJSONData; out AResult: Int64): Boolean;
+var
+  UnsignedValue: QWord;
+begin
+  Result := (AValue.JSONType = jtNumber) and IsIntegralNumber(AValue);
+  if not Result then
+    Exit;
+  if TJSONNumber(AValue).NumberType = ntFloat then
+  begin
+    AResult := Trunc(AValue.AsFloat); // within 2^53: exact, no overflow
+    Exit;
+  end;
+  if TJSONNumber(AValue).NumberType = ntQWord then
+  begin
+    UnsignedValue := AValue.AsQWord;
+    if UnsignedValue > QWord(High(Int64)) then
+      Exit(False);
+    AResult := Int64(UnsignedValue);
+  end
+  else
+    AResult := AValue.AsInt64;
+end;
+
+function TryUnsignedInteger(AValue: TJSONData; out AResult: QWord): Boolean;
+var
+  SignedValue: Int64;
+begin
+  Result := (AValue.JSONType = jtNumber) and IsIntegralNumber(AValue);
+  if not Result then
+    Exit;
+  if TJSONNumber(AValue).NumberType = ntFloat then
+  begin
+    SignedValue := Trunc(AValue.AsFloat); // within 2^53
+    if SignedValue < 0 then
+      Exit(False);
+    AResult := QWord(SignedValue);
+    Exit;
+  end;
+  if TJSONNumber(AValue).NumberType = ntQWord then
+    AResult := AValue.AsQWord
+  else
+  begin
+    SignedValue := AValue.AsInt64;
+    if SignedValue < 0 then
+      Exit(False);
+    AResult := QWord(SignedValue);
+  end;
+end;
+
+// An integral node that cannot be read as Int64 is necessarily a
+// QWord above High(Int64), larger than any signed operand. No decimal
+// conversion or intermediate double is needed.
+function IntegerLess(A, B: TJSONData): Boolean;
+var
+  Left, Right: Int64;
+begin
+  if not TrySignedInteger(A, Left) then
+    Exit(not TrySignedInteger(B, Right) and (A.AsQWord < B.AsQWord));
+  Result := not TrySignedInteger(B, Right) or (Left < Right);
 end;
 
 // True when the integer of magnitude AMagnitude (sign apart) is exact

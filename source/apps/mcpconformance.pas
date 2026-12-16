@@ -168,6 +168,18 @@ begin
   Result := MCPStructuredResult(TJSONString.Create('not a number'));
 end;
 
+// The same range on input and output. Only badOutput asks for a
+// deliberate violation so the smoke check can observe the server's error.
+function FixtureSteps(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  if AArguments.Get('badOutput', False) then
+    Result := MCPStructuredResult(TJSONIntegerNumber.Create(201))
+  else
+    Result := MCPStructuredResult(
+      TJSONIntegerNumber.Create(AArguments.Get('steps', -1)));
+end;
+
 // A tool definition with an outputSchema, for the #91 fixture tools.
 function OutputTool(const AName, ADescription,
   AOutputSchema: string): TJSONObject;
@@ -765,6 +777,8 @@ const
      Description: 'Diagnostic logging validator tool'; Handler: LoggingTool));
 
 procedure RegisterTools(AServer: TMCPServer);
+const
+  STEP_RANGE = '"type":"integer","minimum":1,"maximum":200';
 var
   I: Integer;
 begin
@@ -787,6 +801,12 @@ begin
   AServer.RegisterTool(OutputTool('fixture_bad_output',
     'Returns output that breaks its schema (not a suite scenario)',
     '{"type":"integer"}'), FixtureBadOutput);
+  AServer.RegisterTool(JSONObjectOf('{"name":"fixture_steps",' +
+    '"description":"Return a bounded integer (not a suite scenario)",' +
+    '"inputSchema":{"type":"object","properties":{"steps":{' +
+    STEP_RANGE + ',"default":100},"badOutput":{"type":"boolean"}}},' +
+    '"outputSchema":{' + STEP_RANGE + '}}'),
+    FixtureSteps);
   AServer.RegisterTool('test_custom_headers',
     'Tool whose region argument is mirrored into an Mcp-Param header',
     CUSTOM_HEADER_SCHEMA, CustomHeaders).ApplicationValidated;

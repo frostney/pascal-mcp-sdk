@@ -288,14 +288,11 @@ auto-fulfilment driver. The `mcpsmoke` battery covers the same flow.
 
 ### Per-call schema enforcement
 
-Since the HTTP era inverted the trust boundary (#23), **every
-raw-handler tool call is validated against its registered schema's
-enforceable subset before the handler runs** — the recursive JSON
-Schema 2020-12 subset `MCP.Schema` defines (`type`, `properties`,
-`required`, `items`, `enum`, `default`, `description`, `title`; see
-[the enforced subset](../guides/schemas.md#the-enforced-subset)), which
-covers everything the builders emit — with violations returned as
-in-band `isError` results, the same shape the typed path produces.
+Before dispatch, `MCP.Schema` checks raw arguments against the
+[enforced schema subset](../guides/schemas.md#the-enforced-subset)
+(#23). The recursive check includes integer bounds and covers the
+schemas produced by the builders. Violations return in-band
+`isError` results in the same shape as typed argument errors.
 Since #91 the same subset also checks **structured output** against a
 tool's `outputSchema` before the result is sent (any root type), and a
 mismatch becomes an `isError` result.
