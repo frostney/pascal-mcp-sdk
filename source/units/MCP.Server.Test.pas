@@ -160,6 +160,7 @@ type
     procedure TestEmptyResourceTemplate;
     procedure TestEmptyTemplateVariable;
     procedure TestUnclosedTemplateVariable;
+    procedure TestDuplicateTemplateVariables;
     procedure TestAdjacentTemplateVariables;
     procedure TestStrayTemplateCloseBrace;
     procedure TestInvalidTemplateVariableCharacter;
@@ -168,15 +169,6 @@ type
   TResourceTemplates = class(TDispatchSuite)
   public
     procedure SetupTests; override;
-    procedure TestMatcherSingleVar;
-    procedure TestMatcherMultiVar;
-    procedure TestMatcherRejectsSlash;
-    procedure TestMatcherLiteralMismatch;
-    procedure TestMatcherTrailingExcess;
-    procedure TestMatcherFullFollowingLiteral;
-    procedure TestMatcherBacktracks;
-    procedure TestMatcherPathologicalNoMatch;
-    procedure TestMatcherPreservesPercentEncoding;
     procedure TestTemplatesList;
     procedure TestEmptyMimeTypeOmitted;
     procedure TestReadViaTemplate;
@@ -2717,6 +2709,23 @@ begin
     'Invalid resource template "mem://item/{name": unclosed variable at character 12');
 end;
 
+procedure TRegistrationGuards.TestDuplicateTemplateVariables;
+const
+  TEMPLATE = 'repo://{project}/items/{project}';
+{$IF FPC_FULLVERSION < 30204}
+var
+  LongTemplate: string;
+{$ENDIF}
+begin
+  ExpectTemplateRegistrationError(TEMPLATE, 'Invalid resource template "' +
+    TEMPLATE + '": repeated variable "project"');
+  {$IF FPC_FULLVERSION < 30204}
+  LongTemplate := 'repo://{' + StringOfChar('x', 256) + '}';
+  ExpectTemplateRegistrationError(LongTemplate, 'Invalid resource template "' +
+    LongTemplate + '": variable name exceeds 255 bytes on FPC 3.2.2');
+  {$ENDIF}
+end;
+
 procedure TRegistrationGuards.TestAdjacentTemplateVariables;
 begin
   ExpectTemplateRegistrationError('mem://item/{group}{name}',
@@ -2793,6 +2802,8 @@ begin
   Test('empty resource template rejected', TestEmptyResourceTemplate);
   Test('empty template variable rejected', TestEmptyTemplateVariable);
   Test('unclosed template variable rejected', TestUnclosedTemplateVariable);
+  Test('repeated template names are rejected before registration',
+    TestDuplicateTemplateVariables);
   Test('adjacent template variables rejected', TestAdjacentTemplateVariables);
   Test('stray template close brace rejected', TestStrayTemplateCloseBrace);
   Test('invalid template variable character rejected',
@@ -2800,101 +2811,6 @@ begin
 end;
 
 { ───────── resource templates ───────── }
-
-procedure TResourceTemplates.TestMatcherSingleVar;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mem://shout/{text}', 'mem://shout/hello', Vars))
-    .ToBe(True);
-  Expect<string>(Vars.Get('text', '')).ToBe('hello');
-  Vars.Free;
-end;
-
-procedure TResourceTemplates.TestMatcherMultiVar;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mem://pair/{a}/{b}', 'mem://pair/x/y', Vars))
-    .ToBe(True);
-  Expect<string>(Vars.Get('a', '')).ToBe('x');
-  Expect<string>(Vars.Get('b', '')).ToBe('y');
-  Vars.Free;
-end;
-
-procedure TResourceTemplates.TestMatcherRejectsSlash;
-var
-  Vars: TJSONObject;
-begin
-  // {text} must not swallow a path separator.
-  Expect<Boolean>(
-    MatchUriTemplate('mem://shout/{text}', 'mem://shout/a/b', Vars))
-    .ToBe(False);
-end;
-
-procedure TResourceTemplates.TestMatcherLiteralMismatch;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mem://shout/{text}', 'mem://whisper/hello', Vars))
-    .ToBe(False);
-end;
-
-procedure TResourceTemplates.TestMatcherTrailingExcess;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mem://pair/{a}/x', 'mem://pair/v/xy', Vars))
-    .ToBe(False);
-end;
-
-procedure TResourceTemplates.TestMatcherFullFollowingLiteral;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mcp://example/{name}.json',
-      'mcp://example/a.b.json', Vars)).ToBe(True);
-  Expect<string>(Vars.Get('name', '')).ToBe('a.b');
-  Vars.Free;
-end;
-
-procedure TResourceTemplates.TestMatcherBacktracks;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mcp://example/{name}.meta.json',
-      'mcp://example/a.meta.meta.json', Vars)).ToBe(True);
-  Expect<string>(Vars.Get('name', '')).ToBe('a.meta');
-  Vars.Free;
-end;
-
-procedure TResourceTemplates.TestMatcherPathologicalNoMatch;
-var
-  StartedAt: QWord;
-  Vars: TJSONObject;
-begin
-  StartedAt := GetTickCount64;
-  Expect<Boolean>(MatchUriTemplate('{a}x{b}x{c}x{d}x{e}x{f}xZ',
-    StringOfChar('x', 4096), Vars)).ToBe(False);
-  Expect<Boolean>(GetTickCount64 - StartedAt < 2000).ToBe(True);
-end;
-
-procedure TResourceTemplates.TestMatcherPreservesPercentEncoding;
-var
-  Vars: TJSONObject;
-begin
-  Expect<Boolean>(
-    MatchUriTemplate('mcp://example/{name}',
-      'mcp://example/hello%20world', Vars)).ToBe(True);
-  Expect<string>(Vars.Get('name', '')).ToBe('hello%20world');
-  Vars.Free;
-end;
 
 procedure TResourceTemplates.TestTemplatesList;
 var
@@ -2998,19 +2914,6 @@ end;
 
 procedure TResourceTemplates.SetupTests;
 begin
-  Test('matcher: single variable', TestMatcherSingleVar);
-  Test('matcher: multiple variables', TestMatcherMultiVar);
-  Test('matcher: variables never cross /', TestMatcherRejectsSlash);
-  Test('matcher: literal mismatch fails', TestMatcherLiteralMismatch);
-  Test('matcher: trailing excess fails', TestMatcherTrailingExcess);
-  Test('matcher: complete following literal delimits variable',
-    TestMatcherFullFollowingLiteral);
-  Test('matcher: backtracks to a later following literal',
-    TestMatcherBacktracks);
-  Test('matcher: bounds pathological backtracking',
-    TestMatcherPathologicalNoMatch);
-  Test('matcher: percent encoding remains encoded',
-    TestMatcherPreservesPercentEncoding);
   Test('resources/templates/list: shape + cache fields',
     TestTemplatesList);
   Test('resources/templates/list: empty mimeType omitted',

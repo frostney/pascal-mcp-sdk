@@ -91,11 +91,19 @@ startup.
 Matching is intentionally limited to RFC 6570 **level 1** (`{var}`
 expressions):
 
-- Variables must be non-empty and separated by literal text; matching
+- Variables must be non-empty and separated by literal text. Matching
   uses the complete following literal and may backtrack.
+- Give each variable a distinct, case-sensitive name. Registration now
+  rejects repeated names because the reader gets one value per key.
+  Replace `repo://{project}/items/{project}` with
+  `repo://{project}/items/{item}` and compare the two in the reader
+  if they must be equal.
+- On FPC 3.2.2, use at most 255 bytes per variable name so each name
+  fits a JSON object key. FPC 3.2.4 preserves longer names. This limit
+  applies to the names only. Captured values can be longer.
 - **Exact resources win** over template matches.
-- Captured values are passed to readers exactly as encoded in the URI
-  — percent-decoding is not performed. Decode in the reader if your
+- The reader receives the original URI text, including percent escapes.
+  Decode in the reader if your
   variables can carry encoded characters.
 
 ### Suggesting variable values

@@ -4,8 +4,8 @@ unit MCP.UriTemplate;
 // registration and matching a URI to a template on resources/read.
 // {var} captures one or more characters excluding '/', delimited by
 // the complete following literal with bounded backtracking. Variable
-// names use [A-Za-z0-9_]. Captures are raw URI substrings;
-// percent-decoding is deliberately not performed. Resource-template
+// names are unique, case-sensitive and use [A-Za-z0-9_]. Captures
+// are raw URI substrings with percent escapes intact. Resource-template
 // semantics verified 2026-07-20:
 // https://modelcontextprotocol.io/specification/2026-07-28/server/resources
 //
@@ -108,6 +108,16 @@ begin
         'not be empty', [ATemplate]);
       Exit;
     end;
+    {$IF FPC_FULLVERSION < 30204}
+    // fpjson stores object keys in ShortStrings on 3.2.2. Two names
+    // with the same first 255 bytes would collide in the captures.
+    if CloseBrace - Index - 1 > 255 then
+    begin
+      AError := Format('Invalid resource template "%s": variable name ' +
+        'exceeds 255 bytes on FPC 3.2.2', [ATemplate]);
+      Exit;
+    end;
+    {$ENDIF}
     for VariableIndex := Index + 1 to CloseBrace - 1 do
       if not IsUriTemplateVariableCharacter(ATemplate[VariableIndex]) then
       begin
@@ -115,6 +125,14 @@ begin
           'must contain only A-Z, a-z, 0-9, and _', [ATemplate]);
         Exit;
       end;
+    // Braces are never literal in this grammar. Search the whole token
+    // so {x}, {X} and {xy} remain distinct.
+    if Pos(Copy(ATemplate, Index, CloseBrace - Index + 1), ATemplate) <> Index then
+    begin
+      AError := Format('Invalid resource template "%s": repeated variable "%s"',
+        [ATemplate, Copy(ATemplate, Index + 1, CloseBrace - Index - 1)]);
+      Exit;
+    end;
     PreviousWasVariable := True;
     Index := CloseBrace + 1;
   end;
@@ -125,8 +143,8 @@ function MatchUriTemplate(const ATemplate, AUri: string;
   out AVars: TJSONObject): Boolean;
 type
   TVariableCapture = record
-    Name: string;
-    Value: string;
+    NameStart, NameLength: Integer;
+    ValueStart, ValueLength: Integer;
   end;
   TVariableCaptures = array of TVariableCapture;
   TFailedStateRow = array of Boolean;
@@ -164,7 +182,7 @@ var
 
   function MatchFrom(ATemplateIndex, AUriIndex: Integer): Boolean;
   var
-    CaptureIndex, CloseBrace, MaxValueEnd, ValueEnd: Integer;
+    CaptureIndex, CloseBrace, FirstValueEnd, MaxValueEnd, ValueEnd: Integer;
     StartTemplateIndex, StartUriIndex: Integer;
   begin
     StartTemplateIndex := ATemplateIndex;
@@ -187,18 +205,23 @@ var
         while (MaxValueEnd <= Length(AUri)) and
           (AUri[MaxValueEnd] <> '/') do
           Inc(MaxValueEnd);
-        for ValueEnd := AUriIndex + 1 to MaxValueEnd do
+        // A final variable has just one possible end. A slash before
+        // it or an empty segment leaves no candidate.
+        FirstValueEnd := AUriIndex + 1;
+        if (CloseBrace = Length(ATemplate)) and (AUriIndex <= Length(AUri)) then
+          FirstValueEnd := Length(AUri) + 1;
+        CaptureIndex := Length(Captures);
+        SetLength(Captures, CaptureIndex + 1);
+        Captures[CaptureIndex].NameStart := ATemplateIndex + 1;
+        Captures[CaptureIndex].NameLength := CloseBrace - ATemplateIndex - 1;
+        Captures[CaptureIndex].ValueStart := AUriIndex;
+        for ValueEnd := FirstValueEnd to MaxValueEnd do
         begin
-          CaptureIndex := Length(Captures);
-          SetLength(Captures, CaptureIndex + 1);
-          Captures[CaptureIndex].Name := Copy(ATemplate,
-            ATemplateIndex + 1, CloseBrace - ATemplateIndex - 1);
-          Captures[CaptureIndex].Value := Copy(AUri, AUriIndex,
-            ValueEnd - AUriIndex);
+          Captures[CaptureIndex].ValueLength := ValueEnd - AUriIndex;
           if MatchFrom(CloseBrace + 1, ValueEnd) then
             Exit(True);
-          SetLength(Captures, CaptureIndex);
         end;
+        SetLength(Captures, CaptureIndex);
         RememberFailedVariableStates(ATemplateIndex, AUriIndex, MaxValueEnd);
         RememberFailedState(StartTemplateIndex, StartUriIndex);
         Exit(False);
@@ -227,8 +250,14 @@ begin
   if not Result then
     Exit;
   AVars := TJSONObject.Create;
-  for I := 0 to High(Captures) do
-    AVars.Add(Captures[I].Name, Captures[I].Value);
+  try
+    for I := 0 to High(Captures) do
+      AVars.Add(Copy(ATemplate, Captures[I].NameStart, Captures[I].NameLength),
+        Copy(AUri, Captures[I].ValueStart, Captures[I].ValueLength));
+  except
+    FreeAndNil(AVars);
+    raise;
+  end;
 end;
 
 end.

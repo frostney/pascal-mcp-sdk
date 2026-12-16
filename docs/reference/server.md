@@ -153,6 +153,12 @@ function MatchUriTemplate(const ATemplate, AUri: string;
   out AVars: TJSONObject): Boolean;
 ```
 
+Repeated variable names make the template invalid. The matcher returns
+`False` with `AVars = nil` for invalid templates and misses. On success
+the caller owns `AVars` and receives the raw URI text for each variable.
+See [Resource templates](../guides/resources.md#resource-templates)
+for naming and matching rules.
+
 Resource, template and prompt registrations return
 `TMCPDefinitionOptions` for fluent decoration, like tools return
 `TMCPToolOptions`:
