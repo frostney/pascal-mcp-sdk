@@ -66,7 +66,7 @@ jobs:
             target: x86_64-darwin
             runner: macos-15-intel
             lwpt-asset: macos-x64
-            fpc-install: brew
+            fpc-install: intel-release
           - name: win64
             target: x86_64-win64
             runner: windows-latest
@@ -98,6 +98,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fpc
           fpc -iV
+
+      - name: Install FPC (Intel macOS release)
+        if: matrix.fpc-install == 'intel-release'
+        run: .github/scripts/install-intel-fpc.sh
 
       - name: Install FPC (brew)
         if: matrix.fpc-install == 'brew'
