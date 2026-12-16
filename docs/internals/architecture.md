@@ -109,8 +109,9 @@ Rules live in the layer that owns them and nowhere else:
 is the line-oriented protocol surface. Unit tests drive both directly
 (no pipes, no processes); `RunMCPStdioLoop` creates one session for
 its connection and passes it on every call; `MCP.Transport.HTTP` does
-the same per HTTP request. This mirrors duetto's `WS.Protocol`
-discipline: one tested core, transports as delivery.
+the same per HTTP request. HTTP parses the body once to validate the
+headers. It lends the same message to `HandleParsedMessage` and frees it
+after delivery. The line entry point also calls `HandleParsedMessage`.
 
 Passing nil or a session from another server is API misuse and raises
 `EMCPServer`; malformed wire input is still converted to JSON-RPC
@@ -118,10 +119,9 @@ errors.
 
 ### Request-scoped notifications
 
-The one addition to line-in/line-out is the **per-call notification
-sink**: the sink and its user data are arguments to the
-`HandleMessage` overload, so shared server state retains no transport
-state. A session keeps two transport hooks: the cancellation poll and
+Both `HandleMessage` and `HandleParsedMessage` accept a **per-call
+notification sink** and its user data. The server retains neither.
+A session keeps two transport hooks, the cancellation poll and
 its borrowed user data (#93), installed for the connection and
 consulted only while one of its requests runs, and the stream host
 (#126), handed to each 2026-07-28 handler.
@@ -130,10 +130,15 @@ consulted only while one of its requests runs, and the stream host
 sequenceDiagram
     participant Client
     participant Transport as Transport<br/>(stdio or HTTP)
-    participant Core as TMCPServer<br/>HandleMessage
+    participant Core as TMCPServer
     participant Handler
-    Client->>Transport: one JSON-RPC line
-    Transport->>Core: HandleMessage(session, line, sink)
+    Client->>Transport: one JSON-RPC message
+    alt stdio
+        Transport->>Core: HandleMessage(session, line, sink)
+    else HTTP
+        Transport->>Transport: parse once and check headers
+        Transport->>Core: HandleParsedMessage(session, message, sink)
+    end
     Core->>Handler: dispatch (era-blind TMCPRequestContext)
     Handler--)Transport: MCPReportProgress / MCPLogMessage → sink
     Note over Transport: stdio writes notification lines…<br/>…HTTP emits SSE events on the POST response
@@ -229,7 +234,9 @@ flowchart LR
 
 Registries and request-visible configuration (`Instructions`, cache
 policy, error redaction, and dual-era mode) are populated at startup
-and freeze when the first session is created. That is why no
+and freeze when the first session is created. Each tool keeps its
+validated name beside its definition. Lookups compare those names in
+registration order without reading JSON fields. That is why no
 `listChanged`/`subscribe` capability is advertised, and why
 `subscriptions/listen` (`MCP.Subscriptions`) agrees to none of the
 core's list changes or resource subscriptions: it carries extensions'
@@ -399,11 +406,11 @@ sequenceDiagram
     alt notification
         T-->>C: 202, no body
     else plain request
-        T->>Core: HandleMessage(session, line)
+        T->>Core: HandleParsedMessage(session, message)
         Core->>T: response line
         T-->>C: application/json, status<br/>mapped from the outcome
     else request opted into notifications
-        T->>Core: HandleMessage(session, line, SSE sink)
+        T->>Core: HandleParsedMessage(session, message, SSE sink)
         alt a notification is emitted
             Core--)C: 200 text/event-stream, opened by the first<br/>event (progress / log)
             Core->>T: final response (result or error)

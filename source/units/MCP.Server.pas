@@ -171,6 +171,7 @@ type
     const ACtx: TMCPRequestContext): TJSONArray of object;
 
   TMCPToolRegistration = record
+    Name: string; // Validated once. No option can rename a tool.
     Definition: TJSONObject; // owned: name/description/inputSchema/...
     Handler: TMCPToolHandler;
     Method: TMCPToolMethod;
@@ -974,6 +975,13 @@ type
     function HandleMessage(ASession: TMCPSession; const ALine: string;
       ASink: TMCPLineSink; ASinkData: Pointer;
       out AResponse: string): Boolean; overload;
+
+    // For transports that have already parsed the wire line. Borrows
+    // the message for one call. Validation may seed argument defaults.
+    // The caller still owns Raw and must call FreeJSONRPCMessage.
+    function HandleParsedMessage(ASession: TMCPSession;
+      const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+      out AResponse: string): Boolean;
 
     // The x-mcp-header parameters of tool AName (#90): the parameters a
     // Streamable HTTP client mirrors into Mcp-Param-* headers, which
@@ -2398,7 +2406,7 @@ begin
           'subset (type/properties/required/items/enum/default/' +
           'integer bounds). Mark ' +
           'the registration .ApplicationValidated to take over argument ' +
-          'validation', [FTools[I].Definition.Get('name', ''), Violation]);
+          'validation', [FTools[I].Name, Violation]);
     end;
   // Before anything is allocated, so a failed start can be fixed and
   // retried (#98 review).
@@ -3072,6 +3080,7 @@ begin
       raise EMCPServer.CreateFmt(
         'Tool "%s" must have exactly one callable', [ToolName]);
     SetLength(FTools, Length(FTools) + 1);
+    FTools[High(FTools)].Name := ToolName;
     FTools[High(FTools)].Definition := ADefinition;
     FTools[High(FTools)].Handler := AHandler;
     FTools[High(FTools)].Method := AMethod;
@@ -3181,6 +3190,7 @@ begin
       raise EMCPServer.CreateFmt(
         'Typed tool "%s" must have exactly one callable', [ToolName]);
     SetLength(FTools, Length(FTools) + 1);
+    FTools[High(FTools)].Name := ToolName;
     FTools[High(FTools)].Definition := ADefinition;
     FTools[High(FTools)].ArgsClass := AArgsClass;
     FTools[High(FTools)].ArgsHandler := AHandler;
@@ -3453,7 +3463,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FTools) do
-    if FTools[I].Definition.Get('name', '') = AName then
+    if FTools[I].Name = AName then
       Exit(I);
   Result := -1;
 end;
@@ -3671,6 +3681,19 @@ function TMCPServer.HandleMessage(ASession: TMCPSession;
   out AResponse: string): Boolean;
 var
   Msg: TJSONRPCMessage;
+begin
+  Msg := ParseJSONRPCMessage(ALine);
+  try
+    Result := HandleParsedMessage(ASession, Msg, ASink, ASinkData, AResponse);
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
+end;
+
+function TMCPServer.HandleParsedMessage(ASession: TMCPSession;
+  const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+  out AResponse: string): Boolean;
+var
   ReasonData: TJSONData;
   RequestToken: TMCPRequestCancellationToken;
 begin
@@ -3681,92 +3704,71 @@ begin
   if ASession.FOwner <> Self then
     raise EMCPServer.Create('Session belongs to another server');
   FreezeConfiguration;
-  Msg := ParseJSONRPCMessage(ALine);
-  try
-    case Msg.Kind of
-      jrkInvalid:
+  case AMessage.Kind of
+    jrkInvalid:
+      begin
+        // Notification-shaped invalid messages (method present, id
+        // absent) are dropped: JSON-RPC 2.0 §4.1 forbids replying to
+        // notifications, and MCP treats malformed notifications as
+        // fire-and-forget no-ops (see the classification note in
+        // MCP.JSONRPC). Id-carrying invalid requests keep the reply.
+        if not AMessage.NotificationShaped then
         begin
-          // Notification-shaped invalid messages (method present, id
-          // absent) are dropped: JSON-RPC 2.0 §4.1 forbids replying to
-          // notifications, and MCP treats malformed notifications as
-          // fire-and-forget no-ops (see the classification note in
-          // MCP.JSONRPC). Id-carrying invalid requests keep the reply.
-          if not Msg.NotificationShaped then
-          begin
-            AResponse := InvalidMessageResponse(Msg);
-            Result := True;
-          end;
+          AResponse := InvalidMessageResponse(AMessage);
+          Result := True;
         end;
-      jrkNotification:
+      end;
+    jrkNotification:
+      begin
+        if AMessage.Method = 'notifications/initialized' then
+          ASession.CompleteLegacyInitialize;
+        // Accepted reasons are logged best-effort for debugging.
+        if ASession.TryCancelRequest(CancellationRequestId(AMessage)) then
         begin
-          if Msg.Method = 'notifications/initialized' then
-            ASession.CompleteLegacyInitialize;
-          // Accepted reasons are logged best-effort for debugging.
-          if ASession.TryCancelRequest(CancellationRequestId(Msg)) then
-          begin
-            ReasonData := Msg.Params.Find('reason');
-            if ReasonData <> nil then
-              TryLogToStderr('MCP cancellation reason: ' +
-                SanitizeLogText(ReasonData.AsString));
-          end;
-          // All other notifications are deliberately ignored. Invalid
-          // cancellation params are fire-and-forget no-ops, never errors.
-          Result := False;
+          ReasonData := AMessage.Params.Find('reason');
+          if ReasonData <> nil then
+            TryLogToStderr('MCP cancellation reason: ' +
+              SanitizeLogText(ReasonData.AsString));
         end;
-      jrkRequest:
-        begin
-          RequestToken := nil;
-          // Initialize commits the legacy lifecycle and its response is
-          // never cancellable, so it deliberately has no request token.
-          if Msg.Method <> 'initialize' then
-            RequestToken := TMCPRequestCancellationToken(
-              ASession.BeginRequest(Msg.Id));
+        // All other notifications are deliberately ignored. Invalid
+        // cancellation params are fire-and-forget no-ops, never errors.
+        Result := False;
+      end;
+    jrkRequest:
+      begin
+        RequestToken := nil;
+        // Initialize commits the legacy lifecycle and its response is
+        // never cancellable, so it deliberately has no request token.
+        if AMessage.Method <> 'initialize' then
+          RequestToken := TMCPRequestCancellationToken(
+            ASession.BeginRequest(AMessage.Id));
+        try
           try
-            try
-              AResponse := DispatchRequest(ASession, ASink, ASinkData, Msg);
-            except
-              // A handler's deliberate JSON-RPC error (#88).
-              on E: EMCPProtocolError do
-                AResponse := ProtocolErrorResponse(Msg, E);
-              on E: Exception do
-                AResponse := BuildErrorResponse(Msg.Id,
-                  JSONRPC_INTERNAL_ERROR,
-                  ExceptionClientMessage('dispatch/' + Msg.Method,
-                    'Internal error: ', 'Internal error', E));
-            end;
-            // A server that accepted cancellation MUST NOT send the
-            // response, even when the cooperative handler returned one.
-            // Spec verified 2026-07-21:
-            // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
-            if (RequestToken <> nil) and RequestToken.IsCancelled then
-              AResponse := ''
-            else
-              Result := True;
-          finally
-            ASession.EndRequest(RequestToken);
-            RequestToken.Free;
+            AResponse := DispatchRequest(ASession, ASink, ASinkData, AMessage);
+          except
+            // A handler's deliberate JSON-RPC error (#88).
+            on E: EMCPProtocolError do
+              AResponse := ProtocolErrorResponse(AMessage, E);
+            on E: Exception do
+              AResponse := BuildErrorResponse(AMessage.Id,
+                JSONRPC_INTERNAL_ERROR,
+                ExceptionClientMessage('dispatch/' + AMessage.Method,
+                  'Internal error: ', 'Internal error', E));
           end;
+          // A server that accepted cancellation MUST NOT send the
+          // response, even when the cooperative handler returned one.
+          // Spec verified 2026-07-21:
+          // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
+          if (RequestToken <> nil) and RequestToken.IsCancelled then
+            AResponse := ''
+          else
+            Result := True;
+        finally
+          ASession.EndRequest(RequestToken);
+          RequestToken.Free;
         end;
-    end;
-  finally
-    FreeJSONRPCMessage(Msg);
+      end;
   end;
-end;
-
-// The dual-era server "selects its behavior from how the client
-// opens" (spec compatibility matrix): the presence of the required
-// modern _meta key marks a modern request; an initialize request
-// selects legacy semantics. A legacy _meta like progressToken does
-// NOT mark a request modern — only the protocolVersion key does.
-function IsModernRequest(AParams: TJSONObject): Boolean;
-var
-  MetaData: TJSONData;
-begin
-  if AParams = nil then
-    Exit(False);
-  MetaData := AParams.Find('_meta');
-  Result := (MetaData <> nil) and (MetaData.JSONType = jtObject) and
-    (TJSONObject(MetaData).Find(META_KEY_PROTOCOL_VERSION) <> nil);
 end;
 
 function TMCPServer.DispatchRequest(ASession: TMCPSession;
@@ -3789,7 +3791,7 @@ begin
       BuildUnsupportedVersionData([MCP_PROTOCOL_VERSION], 'initialize')));
   end;
 
-  if FDualEra and not IsModernRequest(AMessage.Params) then
+  if FDualEra and not MCPIsModernRequest(AMessage.Params) then
     Exit(DispatchLegacyRequest(ASession, ASink, ASinkData, AMessage));
 
   Dispatch := TMCPRequestDispatch.Create(

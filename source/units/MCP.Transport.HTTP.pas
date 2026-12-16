@@ -5,7 +5,7 @@ unit MCP.Transport.HTTP;
 // the server answers each request with either one JSON object or an
 // SSE stream scoped to that request. This unit is the second thin
 // shell around the sans-I/O core — every protocol decision lives in
-// MCP.Server.HandleMessage; here we validate the transport profile,
+// MCP.Server.HandleParsedMessage. Here we validate the transport profile,
 // move bytes, and map JSON-RPC outcomes onto HTTP status codes.
 // Substrate: fcl-web's fphttpserver, which ships inside FPC 3.2.2
 // (the same interpretation of the dependency rule that admits fpjson);
@@ -178,7 +178,7 @@ type
     // AMalformedRequest: the request lacked a required per-request
     // field, so a -32602 answer maps to 400 (#79).
     procedure AnswerRequest(ARequest: TFPHTTPConnectionRequest;
-      AResponse: TFPHTTPConnectionResponse; const ABody: string;
+      AResponse: TFPHTTPConnectionResponse; const AMessage: TJSONRPCMessage;
       AStream, AMalformedRequest: Boolean);
   public
     constructor Create(AServer: TMCPServer);
@@ -1248,7 +1248,7 @@ end;
 // handler actually emits a notification, or when it parks a push
 // stream (#126).
 procedure TMCPHTTPServer.AnswerRequest(ARequest: TFPHTTPConnectionRequest;
-  AResponse: TFPHTTPConnectionResponse; const ABody: string;
+  AResponse: TFPHTTPConnectionResponse; const AMessage: TJSONRPCMessage;
   AStream, AMalformedRequest: Boolean);
 var
   Session: TMCPSession;
@@ -1282,7 +1282,7 @@ begin
       Produced := False;
       Parked := nil;
       try
-        Produced := FServer.HandleMessage(Session, ABody, @SSESink,
+        Produced := FServer.HandleParsedMessage(Session, AMessage, @SSESink,
           @Stream, ResponseLine);
         // A parked stream goes on the response its notifications
         // opened, in place of the placeholder (#126 review).
@@ -1303,7 +1303,7 @@ begin
     end
     else
     begin
-      Produced := FServer.HandleMessage(Session, ABody, nil, nil,
+      Produced := FServer.HandleParsedMessage(Session, AMessage, nil, nil,
         ResponseLine);
       // A push stream's handler answers with a placeholder: the stream
       // writes its own frames from here on (MCPTakeStream's rule).
@@ -1386,6 +1386,8 @@ begin
     Exit;
   end;
 
+  // One tree for the header checks and dispatch. Its borrowed views
+  // stay alive until the response (including any stream) has finished.
   Msg := ParseJSONRPCMessage(Body);
   try
     if Msg.Kind = jrkRequest then
@@ -1396,14 +1398,14 @@ begin
           MCP_ERROR_HEADER_MISMATCH, Failure));
         Exit;
       end;
-      AnswerRequest(ARequest, AResponse, Body, WantsStream(Msg),
+      AnswerRequest(ARequest, AResponse, Msg, WantsStream(Msg),
         MissingRequiredMeta(Msg.Params) <> '');
     end
     else
       // Notifications (well-formed or dropped-malformed) and invalid
       // request-shaped bodies alike go through the core; the header
       // profile defines no requirements for notification POSTs.
-      AnswerRequest(ARequest, AResponse, Body, False, False);
+      AnswerRequest(ARequest, AResponse, Msg, False, False);
   finally
     FreeJSONRPCMessage(Msg);
   end;

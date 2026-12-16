@@ -2077,8 +2077,7 @@ begin
   Result := (AType <> '') and (JSON_TYPE_NAMES[AValue.JSONType] = AType) and
     ((AValue.JSONType <> jtNumber) or IsFiniteNumber(AValue));
 end;
-// Equal primitive JSON values: same JSON type and the same text (for
-// numbers, the same numeric value).
+// Compare primitive values without allocating their JSON encodings.
 function SamePrimitive(A, B: TJSONData): Boolean;
 begin
   if (A = nil) or (B = nil) then
@@ -2089,10 +2088,14 @@ begin
   case A.JSONType of
     jtNumber:
       Result := SameNumber(A, B);
+    jtString:
+      Result := A.AsString = B.AsString;
+    jtBoolean:
+      Result := A.AsBoolean = B.AsBoolean;
     jtNull:
       Result := True;
   else
-    Result := A.AsJSON = B.AsJSON;
+    Result := False;
   end;
 end;
 
@@ -2207,7 +2210,10 @@ begin
     Matched := False;
     for I := 0 to EnumData.Count - 1 do
       if SamePrimitive(EnumData.Items[I], AValue) then
+      begin
         Matched := True;
+        Break;
+      end;
     if not Matched then
     begin
       AError := Subject(AKind, APath) + ' must be ' + TypePhrase(NodeType) +

@@ -302,6 +302,7 @@ type
     procedure TestNestedPathsInMessages;
     procedure TestArrayItems;
     procedure TestEnumsOfAnyPrimitive;
+    procedure TestEnumFirstMatch;
     procedure TestDefaultsSeededOnlyWhenAsked;
     procedure TestRootValueMessages;
     procedure TestIntegralFloats;
@@ -988,6 +989,52 @@ begin
     .ToBe('');
 end;
 
+type
+  TEnumText = class(TJSONString)
+  protected
+    function GetAsJSON: TJSONStringType; override;
+    function GetAsString: TJSONStringType; override;
+  public
+    FEncodes, FReads: Integer;
+  end;
+
+function TEnumText.GetAsJSON: TJSONStringType;
+begin
+  Inc(FEncodes);
+  Result := inherited GetAsJSON;
+end;
+
+function TEnumText.GetAsString: TJSONStringType;
+begin
+  Inc(FReads);
+  Result := inherited GetAsString;
+end;
+
+// Count the actual work, independent of the machine's speed.
+procedure TSubsetSchemas.TestEnumFirstMatch;
+const
+  TEXT = 'a' + #0 + #$C3#$A9 + #$F0#$9F#$98#$80;
+var
+  First, Later, Value: TEnumText;
+  Schema: TJSONObject;
+  Error: string;
+begin
+  First := TEnumText.Create(TJSONStringType(TEXT));
+  Later := TEnumText.Create(TJSONStringType('later'));
+  Schema := TJSONObject.Create(['type', 'string', 'enum',
+    TJSONArray.Create([First, Later])]);
+  Value := TEnumText.Create(TJSONStringType(TEXT));
+  try
+    Expect<Boolean>(MCPValidateAgainstSchema(Schema, Value, 'argument',
+      False, Error)).ToBe(True);
+    Expect<Integer>(First.FEncodes + Later.FEncodes + Value.FEncodes).ToBe(0);
+    Expect<Integer>(Later.FReads).ToBe(0);
+  finally
+    Value.Free;
+    Schema.Free;
+  end;
+end;
+
 procedure TSubsetSchemas.TestEnumsOfAnyPrimitive;
 begin
   Expect<string>(Check('{"type":"string","enum":["a","b"]}', '"c"'))
@@ -1239,6 +1286,7 @@ begin
   Test('nested paths in messages, non-ASCII byte-exact',
     TestNestedPathsInMessages);
   Test('array items checked with their index', TestArrayItems);
+  Test('no encoding or later lookup after an enum match', TestEnumFirstMatch);
   Test('enums of strings, integers and booleans', TestEnumsOfAnyPrimitive);
   Test('defaults seeded into nested objects only when asked',
     TestDefaultsSeededOnlyWhenAsked);
