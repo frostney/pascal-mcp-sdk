@@ -256,8 +256,16 @@ JSON-RPC envelope on one line):
   "outputSchema": {
     "type": "object",
     "properties": {
-      "words": { "type": "integer" },
-      "bytes": { "type": "integer" }
+      "words": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+      }
     },
     "required": ["words", "bytes"]
   },
