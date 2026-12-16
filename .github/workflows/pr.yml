@@ -74,7 +74,7 @@ jobs:
 
       - name: Install and verify FPC ${{ matrix.fpc-version }} final
         if: matrix.fpc-install == 'release'
-        run: .github/scripts/install-linux-fpc.sh "${{ matrix.fpc-version }}"
+        run: .github/scripts/install-release-fpc.sh "${{ matrix.fpc-version }}"
 
       - name: Install FPC (brew)
         if: matrix.fpc-install == 'brew'

@@ -73,7 +73,8 @@ jobs:
             target: x86_64-darwin
             runner: macos-15-intel
             lwpt-asset: macos-x64
-            fpc-install: intel-release
+            fpc-install: release
+            fpc-version: 3.2.2
           - name: win64
             target: x86_64-win64
             runner: windows-latest
@@ -101,7 +102,7 @@ jobs:
 
       - name: Install and verify FPC ${{ matrix.fpc-version }} final
         if: matrix.fpc-install == 'release'
-        run: .github/scripts/install-linux-fpc.sh "${{ matrix.fpc-version }}"
+        run: .github/scripts/install-release-fpc.sh "${{ matrix.fpc-version }}"
 
       - name: Install FPC (apt)
         if: matrix.fpc-install == 'apt'
@@ -109,10 +110,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fpc
           fpc -iV
-
-      - name: Install FPC (Intel macOS release)
-        if: matrix.fpc-install == 'intel-release'
-        run: .github/scripts/install-intel-fpc.sh
 
       - name: Install FPC (brew)
         if: matrix.fpc-install == 'brew'
@@ -242,7 +239,7 @@ jobs:
       # The zero-install path the README promises: a plain fpc build
       # from the committed lwpt.cfg, no lwpt binary involved.
       - name: no-lwpt path (fpc @lwpt.cfg)
-        if: matrix.fpc-install == 'release'
+        if: runner.os == 'Linux' && matrix.fpc-install == 'release'
         run: |
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas
