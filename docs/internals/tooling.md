@@ -131,9 +131,11 @@ The checks a PR needs to merge are listed in
   is not repeated there), where the
   locale's code page is US-ASCII (#102); reproduce it with
   `LC_ALL=C lwpt test && LC_ALL=C ./build/mcpsmoke`.
-  One leg additionally runs the platform-independent gates:
-  `lwpt format --check`, `lwpt agents --check`, and
-  `.github/scripts/test-reference-docs.sh`. The latter exercises
+  The `linux-x64` job also runs `lwpt format --check` and
+  `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`
+  to check the updater can read the current manifest and handle CLI
+  and library versions that differ. The reference check in
+  `.github/scripts/test-reference-docs.sh` exercises
   `check-reference-docs.sh` with the real reference and with individual
   entries removed. The reference must name the `MCP*` and `Register*`
   routines in Server and Content, free routines in Apps, Events, Skills,

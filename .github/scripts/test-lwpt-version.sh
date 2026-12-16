@@ -2,6 +2,8 @@
 # Exercise CI's two independent inputs, including a deliberately skewed pair.
 set -euo pipefail
 reader="$(cd "$(dirname "$0")" && pwd)/lwpt-version.sh"
+# Exercise the real input that the weekly updater will edit, too.
+bash "$reader" --testing >/dev/null
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"

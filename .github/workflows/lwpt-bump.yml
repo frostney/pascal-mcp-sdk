@@ -6,7 +6,7 @@ name: lwpt weekly bump
 # only when neither would be downgraded and at least one advances.
 # The PR carries those two versions plus the regenerated
 # lwpt.cfg/lwpt.lock and committed zero-install trees
-# (.lwpt/modules + .lwpt/archives, stale archives pruned), and the
+# (.lwpt/modules + .lwpt/archives, replaced archives pruned by lwpt), and the
 # regenerated AGENTS.md command block. No workflow file changes, so
 # the publisher needs only contents and pull requests write access.
 #
@@ -92,9 +92,6 @@ jobs:
           sed -i "s/^\(testing = { source = \"frostney\/lwpt\", version = \"\)[^\"]*\"/\1$VERSION\"/" lwpt.toml
           test "$(bash .github/scripts/lwpt-version.sh)" = "$VERSION"
           test "$(bash .github/scripts/lwpt-version.sh --testing)" = "$VERSION"
-          # Stale archives are not pruned by install; drop them so the
-          # committed zero-install tree carries exactly the new tag.
-          rm -f .lwpt/archives/*.tar.gz
           lwpt install
           lwpt install --frozen
           lwpt agents

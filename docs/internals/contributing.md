@@ -188,7 +188,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
+| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), `bash .github/scripts/test-lwpt-version.sh` (independent CLI and library pins), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients drive `mcpdemo` and the Tasks tools on `mcpconformance` over stdio and Streamable HTTP |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |
