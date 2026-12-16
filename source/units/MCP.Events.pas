@@ -301,7 +301,7 @@ begin
     if FindType(AName) >= 0 then
       raise EMCPServer.CreateFmt('Event type "%s" is already registered',
         [AName]);
-    if not Assigned(ACheck) and not Assigned(ACheckMethod) then
+    if not (Assigned(ACheck) or Assigned(ACheckMethod)) then
       raise EMCPServer.CreateFmt('Event type "%s" needs a check', [AName]);
     if (AInputSchema = nil) or (APayloadSchema = nil) then
       raise EMCPServer.CreateFmt('Event type "%s" needs an input and a ' +

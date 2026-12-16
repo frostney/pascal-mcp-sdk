@@ -1,14 +1,8 @@
 # Prompts
 
-## Executive Summary
-
-A prompt is a reusable message template your server offers to the
-*user* of an MCP client (tools are model-invoked; prompts are
-user-invoked — a slash command, a menu entry). The client lists your
-prompts, the user picks one and fills its declared arguments, and your
-handler returns the messages the client feeds to its model. Register
-prompts with `RegisterPrompt`; build messages with `MCPMessages` and
-the message helpers.
+A user chooses a reusable prompt in the client, fills in its arguments
+and gets messages for the model. Register a function or an `of object`
+method before serving.
 
 ## Registering a prompt
 
@@ -25,9 +19,8 @@ Server.RegisterPrompt('greet', 'Compose a friendly greeting',
   PromptArguments.Add('name', 'Who to greet'), GreetPromptHandler);
 ```
 
-`PromptArguments` declares the arguments fluently — each `Add` takes a
-name, an optional description, and an optional `ARequired` flag
-(`True` by default):
+`PromptArguments.Add` takes a name, an optional description and a
+required flag (default `True`). Clients can turn them into input fields.
 
 ```pascal
 PromptArguments
@@ -35,27 +28,15 @@ PromptArguments
   .Add('tone', 'Formal or casual', False)
 ```
 
-Clients render these as input fields before invoking the prompt. The
-no-arguments overloads exist too — `RegisterPrompt(Name, Description,
-Handler)` — for prompts that take nothing.
-
-The handler receives the filled arguments as a `TJSONObject` (prompt
-arguments are string-valued, per spec) and returns a `TJSONArray` of
-messages. Build them with the helpers:
-
-- `MCPUserMessage('...')` — a `user`-role text message.
-- `MCPAssistantMessage('...')` — an `assistant`-role text message.
-- `MCPPromptMessage(Role, Text)` — any role explicitly.
-- `MCPMessages([...])` — collects messages into the result array.
-
-As with tools, both plain-function and `of object` method handlers
-are supported, and registration must happen before serving starts.
+For a prompt without inputs use `RegisterPrompt(Name, Description, Handler)`.
+The handler receives string arguments in a `TJSONObject`. Return a
+`TJSONArray` with `MCPMessages([...])`. Use `MCPUserMessage`,
+`MCPAssistantMessage` or `MCPPromptMessage(Role, Text)` to set the role.
 
 ## A fuller prompt, end to end
 
-A prompt that turns a diff into a commit-message request — one
-required argument, one optional with a default, and a two-message
-result separating the instruction from the material:
+This prompt requires a diff and defaults the optional `style` in the
+handler. Separate messages keep the instruction apart from the material.
 
 ```pascal
 function CommitMessagePrompt(AArguments: TJSONObject;
@@ -77,9 +58,7 @@ Server.RegisterPrompt('commit-message', 'Draft a commit subject for a diff',
   CommitMessagePrompt);
 ```
 
-When the user invokes it, `prompts/get` answers with the messages the
-client feeds to its model — the library's actual response (formatted
-for reading; the wire is one line):
+When the user omits `style`, `prompts/get` returns these messages.
 
 ```json
 {
@@ -110,15 +89,10 @@ for reading; the wire is one line):
 }
 ```
 
-(The omitted optional `style` argument fell back to the handler's
-default — the server enforces only *required* arguments before the
-handler runs.)
-
 ## Suggesting argument values
 
-A client can ask for suggestions while the user types an argument
-(`completion/complete`). Register them after the prompt, as a static
-list or a handler:
+After registering the prompt, add a list or a handler for
+`completion/complete`.
 
 ```pascal
 Server.RegisterPrompt('greet', 'Compose a friendly greeting',
@@ -127,31 +101,23 @@ Server.RegisterPromptCompletion('greet', 'name',
   ['Ada', 'Alan', 'Grace', 'Niklaus']);
 ```
 
-A list completes by prefix, ignoring case for Latin, Greek and
-Cyrillic letters (Unicode simple case folding, whatever the locale). A handler receives the
-typed value and the arguments already filled in, so one argument's
-suggestions can depend on another's (see
-[Argument completion](../reference/server.md#argument-completion)).
+Lists match prefixes using Unicode simple case folding for Latin,
+Greek and Cyrillic letters. A [completion handler](../reference/server.md#argument-completion)
+also sees the arguments already filled in.
 
 ## Error behaviour
 
-Prompts have no in-band `isError` channel — that is a tools concept.
-Errors on `prompts/get` are protocol errors: an unknown prompt name
-answers the spec error code for the era, a **missing required
-argument is rejected with `-32602`** before your handler runs (the
-server checks the declared arguments), and a handler exception
-becomes a JSON-RPC internal error (its message subject to
-[error redaction](configuration.md#redacterrordetails)). To choose the
-code yourself, such as `-32602` for an argument your handler rejects,
-raise `EMCPProtocolError` (see
-[Answering with a JSON-RPC error](../reference/server.md#answering-with-a-json-rpc-error)).
+`prompts/get` reports JSON-RPC errors. A missing required argument
+returns `-32602` before the handler runs. An unknown name uses the
+negotiated revision's error code. Other exceptions become internal
+errors subject to [redaction](configuration.md#redacterrordetails).
+Raise [`EMCPProtocolError`](../reference/server.md#answering-with-a-json-rpc-error)
+to choose a code yourself.
 
 ## Prompts that need more input (MRTR)
 
-A prompt handler can pause for more input mid-call, exactly like a
-tool: register the **result-handler** variant, whose handler returns
-`TMCPPromptResult` instead of a bare message array, and answer
-`MCPPromptInputRequired(...)` on the first round:
+Return `TMCPPromptResult` and request the missing input with
+`MCPPromptInputRequired`.
 
 ```pascal
 function PickTargetPrompt(AArguments: TJSONObject;
@@ -169,11 +135,6 @@ begin
 end;
 ```
 
-The client fulfils the requests and retries `prompts/get`; your
-handler re-enters with the responses on `ACtx`. The entry builders and
-accessors are shared with tools — see
-[Client requests](../reference/client-requests.md).
-
-> Prompt behaviour (`prompts/list`, `prompts/get`, spec error codes,
-> MRTR on `prompts/get`) implements spec revision 2026-07-28 — see
-> [Spec grounding](../internals/architecture.md#spec-grounding).
+The client retries `prompts/get` with the answers. Read them from
+`ACtx` using the same [client request helpers](../reference/client-requests.md)
+as a tool.

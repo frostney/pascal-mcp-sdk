@@ -67,6 +67,7 @@ type
     procedure TestHighHighLowMatchesFPJSON;
     procedure TestBMPBeforeSurrogatePair;
     procedure TestLoneSurrogate;
+    procedure TestLowSurrogate;
     procedure TestASCII;
     procedure TestEscapedScalars;
     procedure TestEscapedMemberName;
@@ -536,32 +537,26 @@ begin
   ExpectParsedValue('\ud83d\ude00', UTF8_GRINNING_FACE);
 end;
 
-// A high surrogate with no low one, then a pair: the library leaves
-// surrogate escapes to fpjson, so it does what the fpjson it was built
-// with does. FPC 3.2.2's drops the whole run; FPC 3.2.4's rejects it,
-// and the message is then a parse error (verified 2026-12-16 with
-// 3.2.2 and 3.2.4).
-procedure TUnicodeEscapeInput.TestHighHighLowMatchesFPJSON;
-const
-  RUN = '\ud83d\ud83d\ude00';
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages
+// Follow fpjson when it returns valid UTF-8. Some versions drop an
+// unpaired surrogate, some reject it and others emit invalid UTF-8.
+procedure ExpectSurrogateHandling(const AEscaped: string);
 var
   Baseline: TJSONObject;
   Msg: TJSONRPCMessage;
   Value: TJSONData;
 begin
   try
-    Baseline := ParseObj('{"value":"' + RUN + '"}');
+    Baseline := ParseObj('{"value":"' + AEscaped + '"}');
   except
-    // 3.2.4 rejects this run with EScannerError; EParserError is also
-    // the base of 3.2.2's EJSONParser, which it raises for invalid
-    // JSON, though it accepts this run.
     on EParserError do
       Baseline := nil;
   end;
   Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1,"method":"x",' +
-    '"params":{"value":"' + RUN + '"}}');
+    '"params":{"value":"' + AEscaped + '"}}');
   try
-    if Baseline <> nil then
+    if (Baseline <> nil) and
+      (InvalidUTF8Offset(Baseline.Get('value', '')) = 0) then
     begin
       // A string member, so a parser that dropped it or nulled it
       // would not pass for fpjson's empty string.
@@ -582,6 +577,11 @@ begin
   end;
 end;
 
+procedure TUnicodeEscapeInput.TestHighHighLowMatchesFPJSON;
+begin
+  ExpectSurrogateHandling('\ud83d\ud83d\ude00');
+end;
+
 procedure TUnicodeEscapeInput.TestBMPBeforeSurrogatePair;
 begin
   ExpectParsedValue('\u4e16\ud83d\ude00', #$E4#$B8#$96 +
@@ -590,8 +590,25 @@ end;
 
 procedure TUnicodeEscapeInput.TestLoneSurrogate;
 begin
-  // Leave the lone high surrogate for fpjson, which drops it.
-  ExpectParsedValue('x\ud83dy', 'xy');
+  ExpectSurrogateHandling('x\ud83dy');
+end;
+
+procedure TUnicodeEscapeInput.TestLowSurrogate;
+var
+  Msg: TJSONRPCMessage;
+begin
+  ExpectSurrogateHandling('x\udc00y');
+  ExpectParsedValue('x\\udc00y', 'x\udc00y');
+  Msg := ParseJSONRPCMessage('{"jsonrpc":"2.0","id":1,"method":"x",' +
+    '"params":{"x\uDC00y":1}}');
+  try
+    if Msg.Kind = jrkRequest then
+      Expect<string>(Msg.Params.Names[0]).ToBe('xy')
+    else
+      Expect<Integer>(Msg.ErrorCode).ToBe(JSONRPC_PARSE_ERROR);
+  finally
+    FreeJSONRPCMessage(Msg);
+  end;
 end;
 
 procedure TUnicodeEscapeInput.TestASCII;
@@ -718,6 +735,8 @@ begin
   Test('non-surrogate BMP before surrogate pair stays correct',
     TestBMPBeforeSurrogatePair);
   Test('lone surrogate keeps fpjson behavior', TestLoneSurrogate);
+  Test('a low surrogate cannot produce invalid UTF-8 in a key or value',
+    TestLowSurrogate);
   Test('escaped quote is data', TestASCII);
   Test('all ASCII escapes before a surrogate pair', TestEscapedScalars);
   Test('escaped zero in member names and values', TestEscapedMemberName);

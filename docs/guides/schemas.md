@@ -1,19 +1,11 @@
 # Schemas
 
-## Executive Summary
-
-Tool schemas are written in Pascal, not JSON. The fluent builder
-(`ObjectSchema.AddString(...)`) covers scalars, enums, defaults,
-arrays and nested objects; **argument classes** (`TMCPArgs`
-descendants) go further — the class *is* the schema, expanded via
-RTTI, and your handler receives a populated, validated instance. Richer schemas use the raw
-JSON-string or definition-object overloads, validated at registration
-against the subset the server can enforce.
+Use `ObjectSchema` to describe JSON arguments, `TMCPArgs` for a typed
+Pascal handler or [raw JSON](#raw-schemas) for a schema you already have.
 
 ## The fluent builder
 
-`ObjectSchema` starts an object schema; each `Add*` call declares a
-property and returns the builder for chaining:
+Each `Add*` call adds a property and returns the builder.
 
 ```pascal
 Server.RegisterTool('search', 'Search the product catalog',
@@ -24,34 +16,20 @@ Server.RegisterTool('search', 'Search the product catalog',
   SearchHandler);
 ```
 
-- `AddString`, `AddNumber`, `AddInteger`, `AddBoolean` — one call per
-  property, each with an optional description.
-- `WithMinimum(1).WithMaximum(200)` includes both endpoints. The
-  last property you added must be an integer. Apply the bounds before
-  adding the next property. Either bound can stand alone. For values
-  above `High(Int64)` use
-  `WithUnsignedMinimum` or `WithUnsignedMaximum` with a `QWord`.
-  An incompatible default, duplicate bound or reversed range raises
-  `EMCPSchema` and leaves the builder unchanged.
-- `AddEnum('mode', ['fast', 'thorough'])` — a string limited to the
-  listed values.
-- `AddMultiSelect('tags', ['food', 'books'])` builds an array of strings
-  drawn from those choices. This also works in an
-  [elicitation form](../reference/client-requests.md#request-entry-builders).
-- `AddArray('tags', 'string')` — an array of a primitive type
-  (`string`, `number`, `integer`, `boolean`); `AddArray('points',
-  ObjectSchema.AddNumber('x').AddNumber('y'))` — an array of objects.
-- `AddObject('opts', ObjectSchema.AddBoolean('dry'))` — a nested
-  object, built from another builder.
-- `.WithDefault(...)` after a primitive property gives it a default
-  (string, integer, float or boolean) and makes it optional; the server
-  seeds the default into arguments that leave it out. A default that
-  does not fit its property (another type, a value outside the enum, a
-  second default, or an array or object property) raises `EMCPSchema`.
-- Properties are **required by default**; pass `False` as the
-  `ARequired` argument to make one optional: the third argument of
-  `AddString`, `AddNumber`, `AddInteger` and `AddBoolean`, the fourth of
-  `AddEnum`, `AddMultiSelect`, `AddArray` and `AddObject`, after their description.
+| Method | Property |
+| --- | --- |
+| `AddString`, `AddNumber`, `AddInteger`, `AddBoolean` | Scalar with an optional description |
+| `AddEnum('mode', ['fast', 'thorough'])` | One of the listed strings |
+| `AddMultiSelect('tags', ['food', 'books'])` | Array of choices. Also works in [elicitation forms](../reference/client-requests.md#request-entry-builders). |
+| `AddArray('tags', 'string')` | Array of `string`, `number`, `integer` or `boolean` |
+| `AddArray('points', ObjectSchema.AddNumber('x').AddNumber('y'))` | Array of objects |
+| `AddObject('opts', ObjectSchema.AddBoolean('dry'))` | Nested object |
+
+Properties are **required by default**. Pass `False` for `ARequired`
+after the description, in position three for scalars or four for the
+other methods. `.WithDefault(...)` makes a scalar optional and fills in
+an omitted argument. Invalid types, values outside an enum, duplicate
+defaults and defaults on arrays or objects raise `EMCPSchema`.
 
 ```pascal
 ObjectSchema
@@ -61,12 +39,13 @@ ObjectSchema
   .AddObject('page', ObjectSchema.AddInteger('size').WithDefault(20), '', False)
 ```
 
-The builder emits the JSON Schema 2020-12 subset the server enforces,
-so calls are validated against exactly what you declared.
+Apply `.WithMinimum(1).WithMaximum(200)` immediately after an integer
+property. Both endpoints count. Either bound can stand alone. Above
+`High(Int64)`, use `WithUnsignedMinimum` or `WithUnsignedMaximum` with
+a `QWord`. An incompatible default, duplicate bound or reversed range
+raises `EMCPSchema` and leaves the builder unchanged.
 
-An output schema can be passed alongside the input schema — the
-two-schema `RegisterTool` overloads — declaring the shape of your
-tool's `structuredContent`:
+To describe `structuredContent`, supply an output schema too.
 
 ```pascal
 Server.RegisterTool('add', 'Add two numbers',
@@ -77,10 +56,11 @@ Server.RegisterTool('add', 'Add two numbers',
 
 ## Typed argument classes
 
-Skip the schema entirely and let a class expand into it. A `TMCPArgs`
-descendant's **published properties are the schema**; the server
-validates the arguments against it and hands your handler a populated
-instance:
+Derive a class from `TMCPArgs`. The SDK reads its published properties
+through RTTI and passes a populated instance to your handler. FPC 3.2.2
+exposes the field names needed here on published class properties.
+Missing required or mistyped arguments produce `isError` before dispatch.
+Unknown keys are ignored.
 
 ```pascal
 type
@@ -103,16 +83,19 @@ end;
 Server.RegisterTool('add', 'Add two numbers', TAddArgs, Add);
 ```
 
-Missing or mistyped arguments are rejected as in-band `isError`
-results before the handler runs; unknown keys are ignored.
+| Published type | JSON Schema type |
+| --- | --- |
+| String types | `string` |
+| Floating point | `number` |
+| Integer types and subranges | `integer` with the declared range |
+| `Boolean` | `boolean` |
+| Enumeration | `string` with exact, case-sensitive enum names |
+| Dynamic array of `string`, `Integer`, `Int64`, `Double` or `Boolean` | `array` of the corresponding type |
+| Another `TMCPArgs` descendant | Nested `object` |
 
-**Type mapping.** Published properties map to JSON Schema types:
-string kinds → `string`, floats → `number`, integer kinds →
-`integer`, `Boolean` → `boolean`, and enums → `string` with the enum
-names as allowed values. A dynamic array of `string`, `Integer`,
-`Int64`, `Double` or `Boolean` (for example `TStringArray`) → an
-`array` of that type, and a property whose type is another `TMCPArgs`
-descendant → a nested `object`, bound recursively:
+Use `default 3` to make an ordinal property optional with a seeded
+default, or `stored False` for an optional property without one.
+All other properties are required.
 
 ```pascal
 type
@@ -135,47 +118,28 @@ type
   end;
 ```
 
-The instance owns its nested objects and frees them. Array and nested
-object properties must read and write the same field (`read FTags write
-FTags`), not a method or two different fields. Integer elements of a
-subrange type (`-100..100`) bind only inside it, as integer properties
-do. Binding replaces a nested object your
-constructor made, freeing it unless another property still holds it;
-an optional nested property the client left out keeps what your
-constructor put there, which is `nil` unless it made one. An explicit
-`null` is refused, as the schema says `object`. Integer properties and
-elements accept a number with no fractional part (`2.0`), as the
-schema subset does. `SchemaFrom`, binding and `MCPSerialize` all stop
-at 16 levels of nesting. Binding errors name the path, such as
-`Argument "page.size" must be an integer`.
+### Arrays and nested objects
 
-**Migrating typed arguments.** Send enum names exactly as listed by
-`tools/list`, including case. Unsigned properties enforce both ends of
-the declared range. Values that used to be silently shortened or
-normalized now fail before the handler runs.
+- Read and write the same field directly (`read FTags write FTags`).
+  Accessor methods and different fields are unsupported.
+- The parent owns nested objects. Binding frees a replaced object unless
+  another property still holds it. An omitted optional property keeps
+  its constructor value (normally `nil`). Explicit `null` fails validation.
+- `SchemaFrom`, binding and `MCPSerialize` stop at 16 levels. Binding
+  errors include the path, for example `page.size`.
 
-Use `string` for unbounded text. A `ShortString` holds 255 UTF-8 bytes,
-so 253 ASCII letters followed by `é` fit and 254 followed by `é` do
-not. A `string[N]` property accepts up to `N` UTF-8 bytes on both
-FPC 3.2.2 and 3.2.4, including macOS arm64. For example, `string[1]`
-can hold `x`. The two bytes of `é` exceed that limit, so the SDK rejects
-the argument before it calls the handler.
+### Migrating typed arguments
 
-**Optionality** uses the standard property directives:
+Use the exact names in `tools/list`. Unsigned integers and subrange
+elements must fit both bounds. Use `string` for unbounded text.
+`ShortString` holds 255 UTF-8 bytes. On FPC 3.2.2, 3.2.4 and 3.3.1,
+`string[N]` accepts at most `N` bytes. `string[1]` accepts `x` and
+rejects `é` because it needs two bytes.
 
-- `default 3` makes an ordinal property optional with that schema
-  default — seeded into the instance when the argument is omitted.
-- `stored False` makes any property optional without a default.
+### Typed output
 
-Everything else is required, matching the fluent builder's stance.
-
-**Why classes, not records?** FPC 3.2.2 RTTI only exposes field names
-for published class properties — records have no queryable field
-names, so the expansion would be impossible.
-
-**Typed output too.** The two-class overload takes an output class as
-well; the handler builds an instance and `MCPStructuredResult`
-serializes it:
+Pass an output class as the second class. Build an instance in the
+handler and let `MCPStructuredResult` serialize it.
 
 ```pascal
 type
@@ -202,10 +166,8 @@ Server.RegisterTool('add', 'Add two numbers', TAddArgs, TSumResult,
 
 ## Raw schemas
 
-For schemas beyond what the builder or RTTI can express — `$ref`,
-composition (`anyOf`, `oneOf`), formats, patterns, titles and other
-annotations — register the JSON directly, as a string or a
-`TJSONObject` definition:
+Pass a JSON string or a `TJSONObject` definition. `RegisterTool` rejects
+malformed JSON with `EMCPServer`.
 
 ```pascal
 Server.RegisterTool('greet_user',
@@ -214,31 +176,41 @@ Server.RegisterTool('greet_user',
   .RequiresClientCapability('elicitation');
 ```
 
-Raw schemas are parsed for well-formedness at registration
-(`EMCPServer` on error) — a malformed schema fails at startup, not at
-call time.
+At configuration freeze, the SDK checks raw input schemas against the
+subset below. An unsupported keyword or dialect fails startup with the
+offending path. For richer schemas such as `$ref`, `oneOf` or `pattern`,
+take responsibility for input validation explicitly.
+
+```pascal
+Server.RegisterTool('complex', 'Tool with a rich schema',
+  RichSchemaJson, ComplexHandler).ApplicationValidated;
+```
+
+`.ApplicationValidated` publishes the schema unchanged and skips SDK
+argument checks and default insertion. Validate in the handler and report
+violations with `MCPErrorResult`. Remove the flag to use built-in checks
+once your schema fits. [`MCPSchemaSubsetViolation` and `MCPValidateAgainstSchema`](../reference/server.md#schema-checks)
+let you reuse the checks for individual parts.
 
 ## The enforced subset
 
-The server enforces a deliberate subset of JSON Schema 2020-12. Every
-schema node has one `type` (`object`, `array`, `string`, `number`,
-`integer`, `boolean` or `null`) and may use:
+Each node has one `type`. The SDK follows
+[JSON Schema 2020-12](https://modelcontextprotocol.io/specification/2026-07-28/basic#json-schema-usage).
+Input roots must be objects. Output roots can use any supported type.
 
 | Node type | Keywords |
 | --- | --- |
 | `object` | `properties` (each a node), `required` |
 | `array` | `items` (a node) |
 | `integer` | `minimum`, `maximum` (inclusive integer bounds) |
-| primitives | `enum` (entries of another type never match), `default` (a primitive) |
-| any | `description`, `title`; `$schema` at the root, naming JSON Schema 2020-12 |
+| `string`, `number`, `integer`, `boolean`, `null` | `enum` and primitive `default` |
+| Any | `description` and `title`. Root `$schema` must name 2020-12. |
 
-Input schemas may also carry `x-mcp-header` on a property (see
-[Routing headers](tools.md#routing-headers-x-mcp-header)); it names an
-HTTP header and does not constrain the value.
+Input properties can also carry [`x-mcp-header`](tools.md#routing-headers-x-mcp-header).
+It routes HTTP requests without constraining the value.
 
-For example, the following raw property accepts steps 1 through 200.
-The server supplies 100 when the caller omits the optional property.
-Values 0 and 201 produce a tool error before the handler runs.
+This optional property defaults to 100. Values 1 through 200 pass.
+Values 0 and 201 return a tool error before the handler runs.
 
 ```json
 {
@@ -249,89 +221,35 @@ Values 0 and 201 produce a tool error before the handler runs.
 }
 ```
 
-The same checks apply to integer items inside arrays. Bounds must be
-integers and the minimum cannot exceed the maximum. A bounded property's
-default must satisfy its type, bounds and any enum. For typed arguments
-`SchemaFrom` publishes the range of each Pascal integer property and
-supported integer array element, including subranges. Integer nodes keep
-their full signed or unsigned value. Use decimal integer tokens for large
-values and a client that can represent them exactly.
+### Numbers and defaults
 
-**Migrating raw schemas.** A raw output schema whose only previously
-unsupported keywords were integer bounds now participates in structured
-output validation. Return a value in range. An out-of-range result
-becomes a tool error and loses its structured content. Richer output
-schemas remain the handler's responsibility. An existing input registration
-marked `.ApplicationValidated` keeps application validation and receives
-no seeded defaults. Remove the mark to use the SDK checks for a schema
-inside the subset.
+- Raw objects and arrays may nest. Bounds also apply to integer array
+  items. Use integer endpoints with `minimum` no greater than `maximum`.
+  Defaults must satisfy the property type, bounds and enum.
+- `SchemaFrom` publishes Pascal ranges for integer properties and
+  supported array elements. Use decimal integer tokens and a client
+  that preserves large signed and unsigned values exactly.
+- `integer` accepts integral floats such as `2.0` up to 2^53 in magnitude.
+  Larger doubles cannot distinguish neighboring integers. Numeric enums
+  compare integers exactly. An integral float matches the integer it
+  represents at any magnitude. Other floats compare at double precision.
+  Unrelated types never match.
+- The SDK rejects NaN and infinities anywhere in a checked value,
+  including unconstrained fields.
 
-Objects and arrays nest to any depth. `integer` means a number with no
-fractional part, so `2.0` counts, for floats up to 2^53 in magnitude
-(past that a double cannot tell neighbouring integers apart). Numeric
-`enum` values compare exactly: integers as integers, and an integral
-float equals the integer it holds at any magnitude; other floats
-compare at double precision. `number` excludes NaN and the infinities,
-which have no JSON form, and a checked value may not hold one anywhere,
-even where no keyword constrains it. A default is seeded only when it
-fits its own property schema. A schema whose `$schema` names another
-dialect is outside the subset, since the server could only check it by
-2020-12 rules
-([JSON Schema usage](https://modelcontextprotocol.io/specification/2026-07-28/basic#json-schema-usage),
-verified 2026-11-27).
+### Structured results
 
-Input schemas have an `object`
-root, as the specification requires; output schemas can have any root.
-Every raw input schema is checked against the subset at startup: a
-schema using a keyword outside it **fails at registration, naming the
-keyword and its path**, instead of being silently under-validated at
-call time.
+The SDK checks [structured output](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#output-schema)
+against supported schemas. Missing or invalid content produces `isError`
+with the first mismatch. A handler's own error may omit structured
+content. If it includes invalid content, the SDK drops it and preserves
+the error text.
 
-Output schemas inside the subset are enforced too: before a result
-leaves the server, its `structuredContent` is checked against the
-tool's `outputSchema`. The specification makes conforming output a
-server duty
-([Output Schema](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#output-schema),
-verified 2026-11-26), so a handler that returns the wrong shape, or no
-structured content at all, gets an `isError` result naming the first
-mismatch instead of sending it. A handler's own `isError` result may
-leave structured content out; if it carries some, that is checked too,
-and dropped (keeping your error text) when it does not conform. An
-output schema outside the subset is published unchanged and not
-checked: honouring it is the handler's job.
+When upgrading, check raw output schemas with integer bounds. The SDK
+now enforces them if the remaining keywords fit the subset. Return
+matching structured data or remove an unused output schema. Richer
+schemas are published unchanged and the handler must enforce them.
 
-> **Note.** Upgrading (breaking):
->
-> - A tool that declares an output schema inside the subset but returns
->   only text now gets an `isError` result. Return conforming structured
->   content, or drop the schema the tool does not use.
-> - A raw input schema whose `$schema` names a dialect other than
->   2020-12 is now outside the subset, so the server refuses it when the
->   configuration freezes (the first session). Move the schema to
->   2020-12, or mark the tool `.ApplicationValidated` and validate its
->   arguments in the handler.
-
-Clients on a classic-handshake revision (2025-11-25 and earlier) accept
-only an `object` output schema. A tool with another root stays in their
-`tools/list`, so they can still call it, but without the schema, and its
-non-object output reaches them as a text block of its JSON.
-
-For input, the escape hatch is `.ApplicationValidated` (output has
-none: an output schema outside the subset is simply not checked):
-
-```pascal
-Server.RegisterTool('complex', 'Tool with a rich schema',
-  RichSchemaJson, ComplexHandler).ApplicationValidated;
-```
-
-That publishes the full schema to clients unchanged, skips server-side
-argument validation, and hands the job to your handler — report
-violations as in-band `MCPErrorResult`s so the model can correct
-itself.
-
-The checks the server runs are public in `MCP.Schema`, so a handler can
-reuse them, for example on a part of its arguments that does fit the
-subset: `MCPSchemaSubsetViolation` classifies a schema and
-`MCPValidateAgainstSchema` checks a value against one inside the
-subset. Their signatures and contracts are in the
-[server reference](../reference/server.md#schema-checks).
+Classic clients accept only object output schemas. Other tools remain
+callable and listed without their output schema. The SDK sends non-object
+results as JSON text to these clients.

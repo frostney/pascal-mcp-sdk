@@ -1,19 +1,11 @@
 # Skills
 
-## Executive Summary
-
-Skills is the official extension for publishing
-[Agent Skills](https://agentskills.io/specification) through MCP
-(`io.modelcontextprotocol/skills`, at the Beta stage, defined by
-[SEP-2640](https://github.com/modelcontextprotocol/ext-skills/blob/ba23984ab9859c88663d1ce1d93fa81942cae5a2/specification/beta/skills.mdx)).
-A skill is a `SKILL.md` with YAML frontmatter, plus any supporting
-files. The server serves each file as a `skill://` resource and lists
-every skill with the SHA-256 digest and size of each file. A host
-that supports the extension discovers the skills from the listing,
-fetches a skill's `SKILL.md` when it loads the skill and each
-supporting file when it is read, and checks every file it fetches
-against the listed digest and size. `MCP.Skills` gives you
-the server side for skills you define in code.
+Use `MCP.Skills` to publish [Agent Skills](https://agentskills.io/specification)
+as `skill://` resources. Each skill contains a `SKILL.md` file and optional
+supporting files. Hosts can verify each file against its listed SHA-256
+digest and byte size. The SDK implements the
+[beta Skills extension](https://github.com/modelcontextprotocol/ext-skills/blob/ba23984ab9859c88663d1ce1d93fa81942cae5a2/specification/beta/skills.mdx)
+(`io.modelcontextprotocol/skills`).
 
 ## Register a skill
 
@@ -31,124 +23,81 @@ RegisterSkill(Server, 'git-workflow',
    MCPSkillFile('assets/flow.png', FlowPng)]);
 ```
 
-- The skill path, here `git-workflow`, locates the skill. Its last
-  segment must equal the frontmatter `name`. Earlier segments are your
-  own prefix: `acme/billing/refunds` names the skill `refunds`.
-- The frontmatter object is the skill's frontmatter. It needs `name`
-  (1 to 64 of `a-z`, `0-9` and single inner hyphens) and `description`
-  (1 to 1024 characters). The library checks `compatibility`,
-  `license`, `allowed-tools` and `metadata` against the Agent Skills
-  specification, and passes every other field through.
-- The body follows the frontmatter. The library writes `SKILL.md`
-  itself, so the frontmatter a host reads in the file is the one in
-  the listing. Strings are written double-quoted, which every YAML
-  parser reads back the same. A fractional number is refused: write
-  it as a string.
-- Each supporting file gives a path relative to the skill root and the
-  file's raw bytes, and optionally a media type. Without one, the
-  library picks the type from the extension, or `text/plain` for
-  other UTF-8 text and `application/octet-stream` otherwise. A file
-  that is valid UTF-8 is served as text, anything else as a base64
-  blob, and the digest always covers the raw bytes.
+- **Path.** Use letters, digits, `-`, `.`, `_` and `~` in slash-separated
+  segments. The last segment must equal the frontmatter `name`. For
+  `acme/billing/refunds` the name is `refunds`.
+- **Frontmatter.** Use 1–64 lowercase ASCII letters, digits or single
+  internal hyphens for `name` and 1–1024 characters for `description`.
+  The SDK checks `compatibility`, `license`, `allowed-tools` and `metadata`
+  and preserves other fields.
+- **Body.** Supply the text after the frontmatter. The SDK writes
+  `SKILL.md` from the same data it lists. Use strings for fractional numbers.
+- **Files.** Pass relative paths, raw bytes and optional media types.
+  The SDK infers a missing type from the extension, falling back to
+  `text/plain` for UTF-8 or `application/octet-stream` otherwise. It serves
+  UTF-8 as text and other bytes as base64. Digests cover the raw bytes.
 
-Paths use letters, digits, `-`, `.`, `_` and `~` in `/`-separated
-segments. These raise `EMCPServer` at registration and leave the
-server as it was:
-
-- a path or field the specifications refuse;
-- files that clash: the same URI twice, or one file under another;
-- a URI that is already served;
-- a skill over the limits hosts accept: 512 files or 16 MiB, counting
-  its `SKILL.md` and the files of skills nested in it.
-
-A resource you register yourself under `skill://` fails startup, since
-it would hide a skill file.
-
-## What the server serves
-
-The first `RegisterSkill` call declares the extension with
-`directoryRead`, unless you declared it first (see
-[Settings](#settings)), and the `resources` capability. It then serves:
-
-- `skills/list`: every skill's entry, its frontmatter and the
-  `uri`, `digest` and `size` of each of its files, paged with
-  `PageSize` and never splitting an entry.
-- `skills/get`: one entry by the URI of its `SKILL.md`. Any other URI
-  answers `-32602`.
-- `resources/read` for every `skill://` file. The files are not in
-  `resources/list`.
-- `resources/directory/read`: the direct children of a directory, with
-  subdirectories as `inode/directory`. A URI that is no directory
-  answers `-32602`.
-
-A skill can sit inside another, as `git-workflow/rebase` does inside
-`git-workflow`. It is listed as a skill of its own, and the enclosing
-skill's entry lists its files too, as the specification requires.
-Classic-handshake clients get the same answers without the 2026-07-28
-result fields.
-
-To point the model at a skill, name its URI in the server's
-instructions, for example `skill://git-workflow/SKILL.md`.
+Each skill can contain up to 512 files and 16 MiB, including `SKILL.md`
+and nested skills. Invalid fields or paths, duplicate or occupied URIs,
+a file under another file and exceeded limits raise `EMCPServer` without
+changing the registry. Registering a separate resource under `skill://`
+fails at startup.
 
 ## Load a skills directory
-
-Skills usually live on disk, one directory per skill.
-`RegisterSkillDirectory` serves a whole tree of them:
 
 ```pascal
 RegisterSkillDirectory(Server, 'skills', 'acme');
 ```
 
-Each directory below `skills` that holds a `SKILL.md` is a skill, at
-`skill://acme/<its path below skills>/SKILL.md`; without a prefix the
-path below the root is the whole skill path. Folders without a
-`SKILL.md`, such as `billing` in `skills/billing/refunds`, become part
-of the path. Every file in a skill's directory is served as its exact
-bytes on disk, except those of a skill nested in it, which is
-registered on its own, as above. Directories are listed by directory
-reads even when empty. Names starting with `.` are left out, as are
-files outside any skill. A symbolic link, the root included, is
-refused, since it could lead outside the tree, and so is anything but a
-directory or a regular file, or a directory that cannot be read. A
-skill over the limits, its nested skills' files counted, is refused
-from the sizes listed, before its files are read; a tree below a skill
-the server serves already counts against that skill's limits too. The tree is trusted
-and must not change while it is read: each entry is checked, then
-opened again by its name.
+Here `skills/billing/refunds/SKILL.md` becomes
+`skill://acme/billing/refunds/SKILL.md`. Omit `'acme'` to use the path
+relative to the root. Each directory below the root containing `SKILL.md`
+defines a skill. Files keep their original bytes. Empty directories
+appear in directory reads. Dot-prefixed names and files outside skills
+are omitted.
 
-The frontmatter is read with a YAML subset on which YAML 1.1 and 1.2
-parsers agree, since a host compares what it parses with the listing:
+**Load only a trusted, stable tree.** The SDK checks entries before
+reopening them by name. It rejects symlinks (including the root),
+unreadable directories and special files. It checks listed sizes before
+reading files, including limits on previously registered parent skills.
+A failure leaves the whole new tree unregistered.
 
-- mappings and lists in block style;
-- quoted strings on one line;
-- `|` and `>` block scalars, with `-` or `+`;
-- plain strings, also over several lines;
-- `true`, `false`, `null` and whole numbers.
+### Frontmatter on disk
 
-A plain value the two YAML versions read differently, such as `yes`,
-`on`, `1.0`, `012` or a date, must be quoted: `version: "1.0"`. So
-must any plain value starting with a digit, a sign or a dot, even one
-both read as text, such as `3d-printing`: telling numbers, dates and
-times apart is not worth the risk. So must
-a value with a colon followed by a space, or a space followed by `#`, in it. Flow collections like `[a, b]`,
-anchors and tags are not read, and neither are raw tabs, control
-characters, U+2028 or U+2029: write those as escapes (`\t`, `\u2028`)
-in a double-quoted string. Each of these raises `EMCPServer` naming the file
-and line; the checks `RegisterSkill` makes name the skill instead.
-Either way no skill of the tree is registered.
+Use the YAML subset that YAML 1.1 and 1.2 parsers read consistently.
+
+- Block mappings and lists, plain strings (including multiline),
+  single-line quoted strings and `|` or `>` blocks with optional `-` or `+`.
+- Lowercase `true`, `false`, `null` and whole numbers.
+- Quote ambiguous values such as `yes`, `on`, `1.0`, `012` and dates.
+  Also quote strings starting with a digit, sign or dot (even `"3d-printing"`),
+  or containing a colon followed by a space or a space followed by `#`.
+- Avoid flow collections (`[a, b]`), anchors and tags. Escape tabs,
+  control characters, U+2028 and U+2029 inside double quotes
+  (`\t`, `\u2028`, `\u2029`).
+
+Syntax errors raise `EMCPServer` with the file and line. Registration
+errors identify the skill.
+
+## What the server serves
+
+The first `RegisterSkill` advertises resources and the extension.
+
+| Method | Result |
+| --- | --- |
+| `skills/list` | Frontmatter and each file's `uri`, `digest` and `size`. `PageSize` never splits an entry. |
+| `skills/get` | One entry by `SKILL.md` URI. Other URIs return `-32602`. |
+| `resources/read` | One file. Skill files stay out of `resources/list`. |
+| `resources/directory/read` | Direct children, with `inode/directory` for folders. A non-directory URI returns `-32602`. |
+
+A nested skill gets its own entry. Its files also count in the parent
+listing. Classic clients receive the same answers without `2026-07-28`
+result fields. Point the model to a skill by putting its URI in
+`Server.Instructions`, for example `skill://git-workflow/SKILL.md`.
 
 ## Settings
 
-`RegisterSkill` keeps extension settings you declared first with
-`DeclareExtension(MCP_SKILLS_EXTENSION, Settings)`. The Skills
-extension has one setting, `directoryRead`, and the library serves
-directory reads either way.
-
-## Related pages
-
-- [Server API reference](../reference/server.md#extensions), for
-  `RegisterSkill`, `MCPSkillFile` and the extension hooks it builds on.
-- [Resources](resources.md), for the resources a skill's files sit
-  beside.
-- [Interactive UIs (MCP Apps)](mcp-apps.md), the other extension the
-  library serves.
+By default the SDK advertises `directoryRead`. Call
+`DeclareExtension(MCP_SKILLS_EXTENSION, Settings)` first to supply your
+own settings. Directory reads work either way. See the
+[server API](../reference/server.md#extensions) for the extension hooks.

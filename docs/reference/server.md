@@ -544,8 +544,12 @@ function MCPEventOccurrence(const AEventId, ATimestamp: string;
 procedure RegisterEvent(AServer: TMCPServer; const AName,
   ADescription: string; AInputSchema, APayloadSchema: TJSONObject;
   ACheck: TMCPEventCheck;
-  ANextPollMs: Integer = MCP_EVENT_DEFAULT_POLL_MS);   // and TMCPSchema forms
+  ANextPollMs: Integer = MCP_EVENT_DEFAULT_POLL_MS);
 ```
+
+The `TJSONObject` overloads take a `TMCPEventCheck` function or a
+`TMCPEventCheckMethod` bound method. The `TMCPSchema` overload takes
+only a function. Call `.Build` on each builder to use a bound method.
 
 | Member | Meaning |
 | --- | --- |
@@ -750,7 +754,7 @@ string. A fractional id now gives `-32600` on ordinary calls and
 `-32602` on stream openings. If a number overflows `Double`, the error
 response carries a null id. A malformed cancellation is ignored.
 The shared parser preserves escaped Unicode and embedded `\u0000` in
-keys, arguments, request ids and raw schemas on both supported compilers.
+keys, arguments, request ids and raw schemas on all supported compilers.
 A decimal such as `1.00000000000000001` stays distinct from the integer
 `1` even if both convert to the same `Double`. That distinction also
 applies to request state and event ids derived from event data.
@@ -758,9 +762,8 @@ Assigning a new value to the parsed number replaces its original
 spelling, even when the replacement has the same floating-point value.
 
 On FPC 3.2.2 keep object member names within 255 decoded UTF-8 bytes.
-Longer names cause a parse
-error on that compiler because its JSON library would silently truncate
-them. FPC 3.2.4 preserves longer names.
+The SDK rejects longer names because that compiler's JSON library would
+silently truncate them. FPC 3.2.4 and 3.3.1 preserve longer names.
 
 The session calls the poll on the handler's own thread whenever the
 handler asks `IsCancelled` and before each in-request notification,

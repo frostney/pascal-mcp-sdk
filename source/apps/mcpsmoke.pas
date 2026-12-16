@@ -1123,6 +1123,19 @@ begin
       'tools/call echo: escaped digit, emoji and NUL in id and text');
     Response.Free;
 
+    // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages
+    // fpjson drops the lone surrogate or produces invalid UTF-8. In the
+    // latter case the reply must be a parse error.
+    Response := RoundTripWithLine(Demo,
+      '{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{' +
+      '"name":"echo","arguments":{"message":"a\udc00b"},' +
+      META_MODERN + '}}', ResponseLine);
+    Check((Pos(#$ED#$B0#$80, ResponseLine) = 0) and
+      ((PathInt(Response, 'error.code') = -32700) or
+      (Pos('"text" : "ab"', ResponseLine) > 0)),
+      'tools/call echo: a lone low surrogate never reaches the wire as invalid UTF-8');
+    Response.Free;
+
     Response := RoundTrip(Demo,
       '{"jsonrpc":"2.0","id":2.5,"method":"tools/call","params":{' +
       '"name":"echo","arguments":{"message":"fraction"},' +

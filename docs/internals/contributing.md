@@ -29,13 +29,9 @@ flowchart LR
 
 ## Set up once
 
-- **FPC 3.2.2 or 3.2.4** — `apt install fpc` / `brew install fpc` / the
-  win32+win64 combo installer from
-  [freepascal.org](https://www.freepascal.org/download.html). The
-  library supports both releases in Delphi mode with flags in
-  `source/units/MCP.inc`. Check the full version with `fpc -iW`.
-  See the [CI matrix](tooling.md#ci) for the compiler distribution
-  and version on each platform.
+- **[FPC 3.2.2 or 3.2.4](https://www.freepascal.org/download.html)**,
+  or the [3.3.1 development build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+  Check the full build with `fpc -iW`. See the [CI matrix](tooling.md#ci).
 - **lwpt** — the canonical build/test/format entry point, at the
   release pinned in `.github/lwpt-version`. Run
   `bash .github/scripts/lwpt-version.sh` to print the CLI version.
@@ -111,7 +107,7 @@ Three ground rules bound every change (the full set lives in
 the ADRs under
 [docs/adr/](https://github.com/frostney/pascal-mcp-sdk/tree/main/docs/adr)):
 
-- **FreePascal only** — FPC 3.2.2 and 3.2.4, Delphi mode, flags centralised in
+- **FreePascal only** — FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), Delphi mode, flags centralised in
   `MCP.inc`; no second compiled language, no per-unit directives.
 - **Zero third-party runtime dependencies** — FPC-shipped packages
   only: RTL, fpjson, fcl-base (`base64`), and fcl-web confined to
@@ -188,7 +184,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), `bash .github/scripts/test-lwpt-version.sh` (independent CLI and library pins), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
+| `build-and-test (…)`, all four | Frozen install, build, tests and smoke checks. Linux also checks both stable releases in the C locale and via plain FPC. The required `linux-x64` job checks formatting, generated docs, pins, reference coverage, health and duplication. It also tests FPC 3.3.1 and runs the smoke checks in both build modes. See [CI](tooling.md#ci). |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients drive `mcpdemo` and the Tasks tools on `mcpconformance` over stdio and Streamable HTTP |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |

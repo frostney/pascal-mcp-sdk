@@ -1,0 +1,21 @@
+name: Test FPC 3.3.1
+description: Build and exercise the SDK with a pinned development compiler on Linux x64.
+runs:
+  using: composite
+  steps:
+    - uses: frostney/fpc-toolchain@710f83946e9392ed85dd3606b16b523730cf604a # 3.3.1-b17
+      with:
+        version: 3.3.1-b17
+    - name: Verify the compiler and run both build modes
+      shell: bash
+      run: |
+        # The preceding stable compiler exports its own configuration path.
+        unset PPC_CONFIG_PATH
+        actual=$(fpc @lwpt.cfg -iW)
+        echo "Free Pascal $actual"
+        test "$actual" = '3.3.1+17'
+        lwpt build --clean --no-cache
+        lwpt test --no-cache
+        ./build/mcpsmoke
+        lwpt build --mode release --clean --no-cache
+        ./build/mcpsmoke

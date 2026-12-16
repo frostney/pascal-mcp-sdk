@@ -1,25 +1,14 @@
 # Testing Your Server
 
-## Executive Summary
-
-The test client in `MCP.Testing`, `TMCPTestClient`, drives your
-`TMCPServer` in-process the way a client would: no transport, no child
-process, no JSON-RPC written by hand. It adds the per-request `_meta`
-envelope every request needs, returns each parsed response, records
-the progress and log notifications a call emits, and can answer
-input-required rounds from canned responses. Use it from `lwpt test`
-suites next to your units.
-
-It is a harness for testing your own server, not a client for other
-MCP servers: it calls the server's core directly.
+Use `TMCPTestClient` from `MCP.Testing` to call your server in process.
+It adds request metadata, parses replies, captures notifications and
+can answer input requests with data you supply.
 
 ## A first test
 
-Register your tools on a server, wrap it, and assert on the response.
-This program is the library's own
-[`MCP.Testing.Guide.Test.pas`](https://github.com/frostney/pascal-mcp-sdk/blob/main/source/units/MCP.Testing.Guide.Test.pas)
-(with the library's shared `{$I MCP.inc}` in place of the mode line),
-so `lwpt test` compiles and runs it:
+Register the tools before creating the client. The SDK runs
+[this test](../../source/units/MCP.Testing.Guide.Test.pas)
+with `lwpt test`, using `{$I MCP.inc}` for the compiler settings.
 
 ```pascal
 program MyServer.Test;
@@ -100,9 +89,9 @@ begin
 end.
 ```
 
-Each ordinary request returns a JSON-RPC response that you free, a
-`result` on success, an `error` for a protocol error such as an
-unknown tool. Malformed JSON you pass in raises `EMCPTesting`.
+Free each ordinary response. Check `result` on success and `error` for
+protocol errors such as an unknown tool. Malformed JSON in the test
+raises `EMCPTesting`.
 
 ## The helpers
 
@@ -114,13 +103,13 @@ unknown tool. Malformed JSON you pass in raises `EMCPTesting`.
 | `ReadResource(Uri)` | `resources/read` |
 | `GetPrompt(Name, ArgumentsJson)` | `prompts/get` |
 | `Complete(RefJson, Argument, Value)` | `completion/complete` |
-| `Request(Method, ParamsJson)` | anything else; `_meta` is added to your params |
+| `Request(Method, ParamsJson)` | Any other method with `_meta` added |
 
 ## Visiting every page
 
-Set `Server.PageSize` before creating the client to exercise pagination.
-A list helper returns only the first page. To collect tool names across
-the whole list, pass a procedure and your own list to `WalkPages`.
+Set `Server.PageSize` before creating the client. A list call returns
+one page. Pass a visitor and a `TStringList` from `Classes` to `WalkPages`
+to collect entries from every page.
 
 ```pascal
 procedure CollectTools(Page: TJSONObject; Data: Pointer);
@@ -134,19 +123,16 @@ begin
 end;
 ```
 
-With `Names` a `TStringList` from `Classes`, call
-`FClient.WalkPages('tools/list', CollectTools, Names)`. The client owns
-each response. A visitor can copy values out of it. The same pattern
-works for `resources/list`, `resources/templates/list` and `prompts/list`.
-The walker follows opaque cursors even after empty pages and reports
-a repeated cursor instead of looping.
+Call `FClient.WalkPages('tools/list', CollectTools, Names)`. Copy values
+you need because the client owns the responses. The walker follows
+cursors past empty pages and rejects repeated cursors. It also handles
+`resources/list`, `resources/templates/list` and `prompts/list`.
 
 ## Stepping through a stream
 
 Use `OpenStream` for `subscriptions/listen` or `events/stream`.
-For example, with [Tasks](tasks.md) enabled, a client that declares
-the extension can open a subscription with an empty filter. Declare
-`Stream` as `TMCPTestStream`.
+With [Tasks](tasks.md) enabled and the extension declared, open a
+subscription with an empty filter. Declare `Stream` as `TMCPTestStream`.
 
 ```pascal
 Stream := FClient.OpenStream('subscriptions/listen', '{"notifications":{}}');
@@ -162,16 +148,14 @@ finally
 end;
 ```
 
-The handle keeps raw lines separately from `FClient.Notifications`.
-Call `Cancel` to model a client disconnect. See the
-[test client reference](../reference/test-client.md#opening-a-stream)
-for the clock and ownership rules.
+The stream stores raw lines separately from `FClient.Notifications`.
+Call `Cancel` to simulate a disconnect. See
+[stream ownership and clock rules](../reference/test-client.md#opening-a-stream).
 
 ## Client capabilities and identity
 
-By default each request declares no client capabilities. Declare the
-ones a test needs, and set the client name a handler sees in
-`ACtx.ClientName`:
+Requests declare no capabilities by default. Set the ones you need and
+the name the handler sees as `ACtx.ClientName`.
 
 ```pascal
 FClient.SetClientCapabilities('{"elicitation":{},"sampling":{}}');
@@ -180,11 +164,9 @@ FClient.ClientName := 'my-suite';
 
 ## Notifications
 
-`Notifications` holds the lines the last call emitted, in order,
-across every input round it answered. Set `ProgressToken` or `LogLevel`
-to opt every request into progress or log messages. With the
-cookbook's [`echo`](cookbook.md#a-tool-with-progress-and-log-notifications)
-registered, which reports progress twice and logs once:
+Set `ProgressToken` or `LogLevel` to opt in on every request.
+[The demo's echo tool](cookbook.md#a-tool-with-progress-and-log-notifications)
+reports progress twice and logs once.
 
 ```pascal
 FClient.ProgressToken := 't1';
@@ -194,17 +176,14 @@ Response.Free;
 Expect<Integer>(FClient.Notifications.Count).ToBe(3);
 ```
 
-`LastResponseLine` is the raw response line of the last round, for
-asserting bytes on the wire.
+`Notifications` holds the last call's messages in order across all
+input rounds. `LastResponseLine` gives the final raw response.
 
 ## Input-required rounds
 
-A tool that asks for input returns `input_required`. Give the client
-canned answers, keyed like the tool's input requests, and `CallTool`
-or `GetPrompt` answers each round and retries with the echoed
-`requestState` until the result is complete, at most ten times. With
-the cookbook's [`greet_user`](cookbook.md#a-tool-that-asks-the-user-something-mrtr)
-registered:
+Match each canned answer to the request key. `CallTool` and `GetPrompt`
+retry with the echoed `requestState`. For example, test
+[`greet_user`](cookbook.md#a-tool-that-asks-the-user-something-mrtr).
 
 ```pascal
 FClient.SetClientCapabilities('{"elicitation":{}}');
@@ -218,16 +197,14 @@ finally
 end;
 ```
 
-Without an answer for a requested key, or after ten rounds, the latest
-`input_required` response comes back as it is, so you can assert on
-what the tool asked for. The full API is in the
-[test client reference](../reference/test-client.md).
+A missing answer or the ten-round limit returns the latest
+`input_required` response for your assertions.
 
 ## Tasks
 
-A tool that runs as a task (see [Tasks](tasks.md)) answers
-`tools/call` with a `taskId`. `AwaitTask` polls the task to its end,
-answering its input requests from the same canned answers:
+For [background tools](tasks.md), give the returned `taskId` to
+`AwaitTask`. It polls and supplies canned answers. Put `cthreads`
+first on Unix because the handler runs in a worker thread.
 
 ```pascal
 FClient.SetClientCapabilities('{"elicitation":{},' +
@@ -250,11 +227,8 @@ finally
 end;
 ```
 
-The handler runs on a thread of its own, so the program that runs the
-test lists `cthreads` first on Unix, as the server does.
-
 ## What it does not cover
 
-The client calls the core, so it tests your handlers, schemas and
-results, not a transport. The library's own `mcpsmoke` battery and the
-transport test suites cover stdio and HTTP framing.
+The [test client](../reference/test-client.md) exercises handlers,
+schemas and results. Check transport framing separately with the
+SDK's `mcpsmoke` and transport suites.

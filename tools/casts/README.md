@@ -1,11 +1,11 @@
 # Documentation terminal recordings
 
 The `.cast` files under `docs/casts/` are **real terminal sessions**:
-each demo script here runs the actual built binaries (`lwpt build`,
-`./build/mcpdemo`) and is recorded with
-[asciinema](https://asciinema.org) — nothing is staged or synthesized
-(see [CONTEXT.md](../../CONTEXT.md)). The website plays them with a
-self-hosted asciinema-player; GitHub links to the raw files.
+[asciinema](https://asciinema.org) records each script running a real
+server (see [CONTEXT.md](../../CONTEXT.md)). The homepage compiles
+the Quick Start program with the local SDK and sends the requests
+from Troubleshooting. The other sessions run `mcpdemo`. The website
+plays the recordings and GitHub links to the raw files.
 
 ## Re-recording
 
@@ -16,7 +16,7 @@ re-record and commit:
 bash tools/casts/record-all.sh
 ```
 
-Prerequisites: the repo-pinned `lwpt` on PATH, `asciinema` (>= 3),
+Prerequisites: FPC, the repo-pinned `lwpt` on PATH, `asciinema` (>= 3),
 and `jq` (used inside the sessions to make JSON readable — it is
 part of the recorded pipeline, not post-processing).
 
@@ -29,5 +29,5 @@ FPC, lwpt, or asciinema.
 - `lib.sh` — shared presentation helpers (prompt-style command
   echo, pacing) and the modern `_meta` envelope.
 - `demo-<name>.sh` — one session per cast; run from the repo root.
-- `record-all.sh` — builds, then records every demo at 80x24 with a
-  2s idle cap.
+- `record-all.sh` — builds, then records the homepage at 80x12 and
+  the longer sessions at 80x24 with a 2s idle cap.

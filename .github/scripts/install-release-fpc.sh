@@ -42,7 +42,7 @@ actual=$(fpc -iW)
 platform="$(fpc -iTP)-$(fpc -iTO)"
 echo "Free Pascal $actual ($platform)"
 if [[ "$actual" != "$version" || "$platform" != "$target" ]]; then
-  echo "Expected FPC $version final ($target)" >&2
+  echo "Expected FPC $version ($target)" >&2
   exit 1
 fi
 echo "$prefix/bin" >> "$GITHUB_PATH"

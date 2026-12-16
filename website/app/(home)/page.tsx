@@ -7,44 +7,29 @@ import { castSize, docsCast } from '@/lib/remark-casts.mjs';
 import { basePath, gitConfig, siteUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
-  title: { absolute: 'pascal-mcp-sdk — a FreePascal-native MCP server library' },
+  title: { absolute: 'pascal-mcp-sdk — Build an MCP server in Pascal' },
   description:
-    'Give AI agents tools written in Pascal: a FreePascal-native MCP (Model Context Protocol) server library with zero third-party dependencies, stdio and Streamable HTTP transports, and out-of-the-box Claude Code support.',
+    'Write a tool in Free Pascal and call it from Claude Code, Codex or Grok Bot. Start with lwpt or plain FPC.',
   alternates: { canonical: `${siteUrl}/` },
 };
 
-const QUICK_START = `Server := TMCPServer.Create('my-server', '1.0.0');
-try
-  Server.RegisterTool('greet', 'Greet someone by name',
-    ObjectSchema.AddString('name', 'Who to greet'),
-    Greet);
-  RunMCPStdioServer(Server);  // serves until the client closes stdin
-finally
-  Server.Free;
-end;`;
+const QUICK_START = `Server.RegisterTool('greet', 'Greet someone by name',
+  ObjectSchema.AddString('name', 'Who to greet'), Greet);
+RunMCPStdioServer(Server);`;
 
-// One source for the visible FAQ section and the FAQPage JSON-LD —
-// keep answers plain text (links live in the rendered extras below).
-const FAQ: { q: string; a: string; extra?: React.ReactNode }[] = [
+// The visible questions also supply the FAQPage structured data.
+const FAQ = [
   {
-    q: 'What is pascal-mcp-sdk?',
-    a: 'A FreePascal-native library for building MCP (Model Context Protocol) servers: expose tools, resources, and prompts from any Pascal program to AI agents. It has zero third-party runtime dependencies — only packages that ship with FPC — and runs on Linux, macOS, and Windows.',
+    q: 'What do I need to ship?',
+    a: 'A native executable for each target platform. The SDK uses only packages included with Free Pascal and runs on Linux, macOS and Windows.',
   },
   {
-    q: 'Does Claude Code work with a Pascal MCP server?',
-    a: 'Yes — and so does Codex. Servers are dual-era by default: registered over stdio, they answer the stateless 2026-07-28 revision Claude Code now opens with, and the classic initialize handshake Codex still opens with, each request in its own revision. Beyond registering the server with the client, there is nothing to configure.',
+    q: 'Which transport should I use?',
+    a: 'Start with stdio when a client can launch your program. Use Streamable HTTP when you host it yourself. Provide TLS and authentication at the proxy.',
   },
   {
-    q: 'How do I build an MCP server in Pascal?',
-    a: 'Install FPC 3.2.2 or 3.2.4, add the library (lwpt add frostney/pascal-mcp-sdk@^4.0, or vendor its source units), register your tools with a name, description, and JSON Schema, and call RunMCPStdioServer. The quick start walks through a complete server in a few minutes.',
-  },
-  {
-    q: 'Which parts of the MCP specification are implemented?',
-    a: 'The 2026-07-28 server surface: tools, resources and templates, prompts, completion, input requests, progress, caching hints, extension negotiation with MCP Apps, Skills, Events and Tasks (tool calls that run as tasks, polled with tasks/get, answered with tasks/update and cancelled with tasks/cancel, with status notifications over subscriptions/listen), over stdio and Streamable HTTP, plus the classic handshake on stdio. Not served include list-changed notifications and resource subscriptions, Events webhook delivery and authorization; the protocol coverage page has the full table.',
-  },
-  {
-    q: 'Is this the same as tina4stack/pascal-mcp (claude-pascal-mcp) or @pascal-app/mcp?',
-    a: 'No. pascal-mcp-sdk is a FreePascal library for writing MCP servers in Pascal. tina4stack/pascal-mcp, formerly claude-pascal-mcp, is a Python MCP server that compiles and runs Pascal programs, and @pascal-app/mcp is the MCP server of the Pascal 3D editor. Same word, different products.',
+    q: 'Which MCP versions work?',
+    a: 'Both transports support 2026-07-28. Stdio also accepts the classic initialize handshake for 2024-11-05, 2025-06-18 and 2025-11-25.',
   },
 ];
 
@@ -57,7 +42,7 @@ function jsonLd() {
         name: 'pascal-mcp-sdk',
         alternateName: 'FreePascal MCP server library',
         description:
-          'A FreePascal-native MCP (Model Context Protocol) server library with zero third-party dependencies.',
+          'A Model Context Protocol server library for Free Pascal.',
         // The URL the home page is served at (with the trailing slash).
         url: `${siteUrl}/`,
         applicationCategory: 'DeveloperApplication',
@@ -88,7 +73,7 @@ export default async function HomePage() {
     defaultColor: false,
   });
   return (
-    <main className="flex flex-col items-center px-4 py-16 gap-14">
+    <main className="flex flex-col items-center px-4 py-12 gap-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd()) }}
@@ -97,36 +82,17 @@ export default async function HomePage() {
         <div className="text-fd-primary">
           <LogoMark size={72} />
         </div>
-        <h1 className="text-4xl font-bold">FreePascal-native MCP server library</h1>
-        <p className="text-sm text-fd-muted-foreground">pascal-mcp-sdk</p>
-        <p className="text-lg text-fd-muted-foreground">
-          Give AI agents tools written in Pascal. pascal-mcp-sdk turns any{' '}
-          <a href="https://www.freepascal.org" className="underline">
-            FreePascal
-          </a>{' '}
-          program into an{' '}
-          <a href="https://modelcontextprotocol.io" className="underline">
-            MCP (Model Context Protocol)
-          </a>{' '}
-          server: register tools, resources, and prompts as ordinary
-          Pascal functions, and clients like{' '}
-          <a href="https://claude.com/product/claude-code" className="underline">
-            Claude Code
-          </a>{' '}
-          and{' '}
-          <a href="https://claude.com/download" className="underline">
-            Claude Desktop
-          </a>{' '}
-          connect out of the box. No second language runtime, no
-          framework, zero third-party dependencies — FPC&apos;s RTL and
-          fpjson, cross-platform on Linux, macOS, and Windows.
+        <h1 className="text-4xl font-bold text-balance">Build an MCP server in Pascal</h1>
+        <p className="text-lg text-fd-muted-foreground text-balance">
+          Write a tool in Free Pascal and call it from Claude Code, Codex
+          or Grok Bot.
         </p>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap justify-center gap-3">
           <Link
             href="/docs/guides/quick-start"
             className="rounded-full bg-fd-primary px-5 py-2.5 font-medium text-fd-primary-foreground"
           >
-            Get started
+            Build your first server
           </Link>
           <Link href="/docs" className="rounded-full border px-5 py-2.5 font-medium">
             Documentation
@@ -142,95 +108,47 @@ export default async function HomePage() {
 
       <section className="w-full max-w-2xl">
         <h2 className="text-xl font-semibold mb-3 text-center">
-          Register a tool, serve it
+          Give your client a greeting tool
         </h2>
         <div
           className="landing-code rounded-lg border text-left text-sm overflow-x-auto [&>pre]:p-4 [&>pre]:m-0 [&>pre]:bg-transparent"
           dangerouslySetInnerHTML={{ __html: quickStartHtml }}
         />
+        <p className="mt-3 text-sm text-fd-muted-foreground">
+          The SDK checks the required <code>name</code> argument before calling{' '}
+          <code>Greet</code>.{' '}
+          <Link href="/docs/guides/quick-start#write-your-own-server" className="underline">
+            See the complete program
+          </Link>
+        </p>
         <TerminalCast
           src={`${basePath}/docs-casts/hero.cast`}
           {...castSize(docsCast('hero.cast'))}
-          label="A real session: build the demo server, call a tool"
+          label="Compile the Quick Start server and call greet to get Hello, Ada!"
         />
-        <p className="mt-3 text-sm text-fd-muted-foreground text-center">
-          The library validates arguments against your{' '}
-          <a href="https://json-schema.org" className="underline">
-            JSON Schema
-          </a>{' '}
-          before the handler runs, turns exceptions into errors the model
-          can correct against, and speaks both the newest stateless
-          protocol revision and, over stdio, the classic handshake
-          clients such as Codex still use.{' '}
-          <Link href="/docs/guides/tools" className="underline">
-            How tools work →
-          </Link>
-        </p>
       </section>
 
       <section className="w-full max-w-2xl">
-        <h2 className="text-xl font-semibold mb-3 text-center">Install</h2>
+        <h2 className="text-xl font-semibold mb-3 text-center">Install the SDK</h2>
         <div className="rounded-lg border bg-fd-card p-4 text-sm flex flex-col gap-3">
           <p>
-            <strong>
-              As an{' '}
-              <a href="https://github.com/frostney/lwpt" className="underline">
-                lwpt
-              </a>{' '}
-              dependency:
-            </strong>{' '}
-            <code className="rounded bg-fd-muted px-1.5 py-0.5">
-              lwpt add {gitConfig.user}/{gitConfig.repo}@^4.0
-            </code>{' '}
-            — then <code className="rounded bg-fd-muted px-1.5 py-0.5">uses MCP.Server</code>{' '}
-            in your program.
+            SDK 4.0.0 supports FPC 3.2.2 and 3.2.4. The development branch also tests{' '}
+            <a
+              href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17"
+              className="underline"
+            >
+              FPC 3.3.1 from fpc-toolchain
+            </a>
+            .
           </p>
-          <p>
-            <strong>By vendoring:</strong> copy the library units
-            (everything but the test suites) and MCP.inc from{' '}
-            <code className="rounded bg-fd-muted px-1.5 py-0.5">
-              source/units/
-            </code>{' '}
-            into your unit path — FPC-shipped packages only, nothing to fetch.
-          </p>
-          <p>
-            <strong>Just trying it out?</strong> Clone the repo and build
-            the demo server with plain FPC —{' '}
-            <code className="rounded bg-fd-muted px-1.5 py-0.5">
-              mkdir -p build && fpc @lwpt.cfg -FEbuild source/apps/mcpdemo.pas
-            </code>{' '}
-            — then wire{' '}
-            <code className="rounded bg-fd-muted px-1.5 py-0.5">
-              build/mcpdemo
-            </code>{' '}
-            into your MCP client.
-          </p>
+          <p>Add the SDK to an existing lwpt project.</p>
+          <code className="rounded bg-fd-muted p-2 overflow-x-auto whitespace-nowrap">
+            lwpt add {gitConfig.user}/{gitConfig.repo}@^4.0
+          </code>
+          <Link href="/docs/guides/quick-start#get-the-library" className="underline">
+            Start from an empty folder with lwpt or plain FPC
+          </Link>
         </div>
-        <p className="mt-3 text-sm text-fd-muted-foreground text-center">
-          Tools, resources and prompts are interop-tested against both
-          official MCP TypeScript clients, each in its own protocol
-          revision;
-          see{' '}
-          <Link href="/docs/reference/protocol-coverage" className="underline">
-            protocol coverage
-          </Link>
-          . Extension negotiation and MCP Apps interactive UIs are checked
-          by the library&apos;s own unit and stdio tests of the wire data
-          and the served page, not by a rendering host:{' '}
-          <Link href="/docs/guides/mcp-apps" className="underline">
-            Interactive UIs →
-          </Link>{' '}
-          Skills are checked the same way, and the demo&apos;s SKILL.md is
-          read back over stdio against its listed digest:{' '}
-          <Link href="/docs/guides/skills" className="underline">
-            Skills →
-          </Link>{' '}
-          Events poll and push delivery are checked by unit, HTTP and stdio
-          tests:{' '}
-          <Link href="/docs/guides/events" className="underline">
-            Events →
-          </Link>
-        </p>
       </section>
 
       <section className="w-full max-w-2xl">
@@ -245,6 +163,11 @@ export default async function HomePage() {
             </details>
           ))}
         </div>
+        <p className="mt-4 text-sm text-center">
+          <Link href="/docs/reference/protocol-coverage" className="underline">Protocol coverage</Link>
+          {' · '}
+          <Link href="/docs/guides/deployment" className="underline">Deploy over HTTPS</Link>
+        </p>
       </section>
 
       <footer className="w-full max-w-2xl border-t pt-6 text-center text-xs text-fd-muted-foreground">

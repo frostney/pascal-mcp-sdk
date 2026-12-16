@@ -1,20 +1,16 @@
 # Cookbook
 
-Complete, runnable patterns. Every snippet here is lifted from — or
-directly runnable against — the demo server,
-[mcpdemo.pas](../../source/apps/mcpdemo.pas): the smallest complete
-pascal-mcp-sdk program, exercising every registration style. Clone the
-repo and `lwpt build` (or `mkdir -p build && fpc @lwpt.cfg -FEbuild
-source/apps/mcpdemo.pas` — no lwpt needed) to get `build/mcpdemo`.
+These recipes use the SDK's [demo server](../../source/apps/mcpdemo.pas).
+From the SDK checkout, run `lwpt build` or
+`mkdir -p build && fpc @lwpt.cfg -FEbuild source/apps/mcpdemo.pas`.
 
 ## One server, both transports
 
-The same registrations serve stdio by default and Streamable HTTP
-behind a flag — the transport is chosen at the end, not woven through
-the code:
+Register everything once, then choose the transport. Run
+`./build/mcpdemo` for stdio or `./build/mcpdemo --http 3000` for HTTP.
 
 ```pascal
-if UseHTTP then
+if HTTPPortFromArgs(HTTPPort) then
 begin
   Transport := TMCPHTTPServer.Create(Server);
   try
@@ -33,13 +29,11 @@ begin
 end;
 ```
 
-Try both against the demo: `./build/mcpdemo` (stdio) and
-`./build/mcpdemo --http 3000`.
-
 ## A tool with progress and log notifications
 
-`echo` reports progress and logs unconditionally — both calls no-op
-unless the client opted in, so the handler needs no conditionals:
+`echo` reports progress and logs only when the client opts in.
+[Protocol logging is deprecated](progress-and-logging.md#log-messages).
+Use stderr for new diagnostics.
 
 ```pascal
 function EchoHandler(AArguments: TJSONObject;
@@ -64,13 +58,13 @@ Server.RegisterTool('echo', 'Echo a message back to the caller',
   EchoHandler);
 ```
 
-(The manual argument checks are belt-and-braces here — the fluent
-schema already makes the server reject a missing or mistyped
-`message` before the handler runs.)
+The schema already rejects a missing or mistyped `message` before the
+handler runs.
 
 ## Typed input, typed output, annotations
 
-`add` declares both schemas as classes and chains behavior hints:
+`add` declares both schemas as classes. The registration also tells
+the client that repeated calls are safe.
 
 ```pascal
 type
@@ -104,14 +98,12 @@ Server.RegisterTool('add', 'Add two numbers and return the sum',
   .Title('Adder').ReadOnlyHint.IdempotentHint;
 ```
 
-A call answers both human-readable `content` and
-`structuredContent: {"sum": 42}` matching the output schema.
+Adding 19 and 23 returns text and `structuredContent` with `sum` set to 42.
 
 ## A tool that asks the user something (MRTR)
 
-`greet_user` runs in two rounds: the first answers `input_required`
-with an elicitation form; the client shows it, gathers the answer, and
-retries the same call, which re-enters the same handler:
+`greet_user` declares no arguments. It returns `input_required` with
+a form. The client collects the answer and retries the same call.
 
 ```pascal
 function GreetUserHandler(AArguments: TJSONObject;
@@ -135,12 +127,9 @@ Server.RegisterTool('greet_user',
   .RequiresClientCapability('elicitation');
 ```
 
-The raw `'{"type":"object"}'` schema means "no declared arguments" —
-this tool gets its input by asking, not from the caller.
-`RequiresClientCapability` refuses a client without elicitation before
-the handler runs, on every modern-era call (classic-handshake clients
-get no input requests and are not checked). When only some calls ask,
-or a particular elicitation mode matters, see
+`RequiresClientCapability` rejects stateless clients without elicitation
+before dispatch. Classic clients skip that check and receive no input
+requests. For conditional input or specific elicitation modes, see
 [Tools](tools.md#asking-the-client-for-more-input-mrtr).
 
 ## A prompt with arguments
@@ -176,34 +165,18 @@ Server.RegisterResourceTemplate('mcp://pascal-mcp-sdk/shout/{text}',
   'shout', 'text/plain', ShoutReader, 'Uppercase echo of {text}');
 ```
 
-Reading `mcp://pascal-mcp-sdk/shout/hello` answers `HELLO` — the
-`{text}` variable arrives in `AVars`.
+Reading `mcp://pascal-mcp-sdk/shout/hello` puts `hello` in `AVars`
+under `text`. The reader returns `HELLO`.
 
 ## Driving it all by hand
 
-Every request needs `_meta`; the heredoc closes stdin, which is the
-graceful shutdown:
+To use the [stdio check](troubleshooting.md#test-greeting-without-a-client)
+with this demo, run `./build/mcpdemo` and change the tool name to `add`
+and the arguments to `{"a":19,"b":23}`. Expect `The sum is 42`.
 
-```sh
-./build/mcpdemo <<'EOF'
-{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":19,"b":23},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
-{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"mcp://pascal-mcp-sdk/shout/hello","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
-EOF
-```
+For the [HTTP check](troubleshooting.md#test-greeting-over-http), start
+`./build/mcpdemo --http 8080` first. In a second terminal, use the
+same changes and set `Mcp-Name: add` to match the body.
 
-Over HTTP, the same bodies POST to the endpoint:
-
-```sh
-./build/mcpdemo --http 3000 &
-curl -s http://127.0.0.1:3000/mcp -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
-```
-
-## Where to go deeper
-
-The demo server is ~200 lines including comments —
-[read it whole](../../source/apps/mcpdemo.pas). The E2E battery
-[mcpsmoke.pas](../../source/apps/mcpsmoke.pas) drives every one of
-these registrations the way a real client does, error paths included,
-and doubles as a protocol-level reference in Pascal.
+See [mcpsmoke.pas](../../source/apps/mcpsmoke.pas) for working calls
+and error cases in Pascal.

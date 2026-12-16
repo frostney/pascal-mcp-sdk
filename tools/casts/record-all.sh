@@ -4,7 +4,7 @@
 # recordings). Maintainer-local by design — the Pages build serves
 # the committed .cast files and never records.
 #
-# Prerequisites: lwpt (repo-pinned version), asciinema >= 3, jq.
+# Prerequisites: FPC, lwpt (repo-pinned version), asciinema >= 3, jq.
 # Usage, from the repo root:
 #   bash tools/casts/record-all.sh
 set -euo pipefail
@@ -28,7 +28,7 @@ record() {
   if ! asciinema record \
     --headless \
     --return \
-    --window-size 80x24 \
+    --window-size "${2:-80x24}" \
     --idle-time-limit 2 \
     --command "bash tools/casts/demo-$name.sh" \
     --title "pascal-mcp-sdk: $name" \
@@ -41,7 +41,7 @@ record() {
   echo "recorded docs/casts/$name.cast"
 }
 
-record hero
+record hero 80x12
 record quick-start
 record images
 record progress

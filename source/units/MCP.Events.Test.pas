@@ -46,6 +46,8 @@ type
     FClient: TMCPTestClient;
     function Send(const ALine: string): string;
     function Poll(const AParams: string): TJSONObject;
+    function CheckMethod(const AQuery: TMCPEventQuery;
+      const ACtx: TMCPRequestContext): TMCPEventPoll;
     procedure RegisterFixture;
   protected
     procedure BeforeEach; override;
@@ -63,6 +65,7 @@ type
     procedure TestCheckMistakes;
     procedure TestClassicEra;
     procedure TestGuards;
+    procedure TestMethodCheck;
     procedure TestListPaging;
     procedure TestUtf8Occurrence;
     procedure TestRouteCopy;
@@ -703,6 +706,36 @@ begin
   end;
 end;
 
+function TEventsSuite.CheckMethod(const AQuery: TMCPEventQuery;
+  const ACtx: TMCPRequestContext): TMCPEventPoll;
+begin
+  Result := MCPEventPoll(FServer.Name);
+end;
+
+procedure TEventsSuite.TestMethodCheck;
+var
+  Raised: Boolean;
+  Response: TJSONObject;
+begin
+  Raised := False;
+  try
+    RegisterEvent(FServer, 'tick', 'Tick', ObjectSchema.Build,
+      ObjectSchema.Build, TMCPEventCheckMethod(nil));
+  except
+    on E: EMCPServer do
+      Raised := True;
+  end;
+  Expect<Boolean>(Raised).ToBe(True);
+  RegisterEvent(FServer, 'tick', 'Tick', ObjectSchema.Build,
+    ObjectSchema.Build, CheckMethod);
+  Response := Poll('"name":"tick"');
+  try
+    Expect<string>(Str(Response, 'result.cursor')).ToBe('"events"');
+  finally
+    Response.Free;
+  end;
+end;
+
 procedure TEventsSuite.SetupTests;
 begin
   Test('the extension is declared with {}', TestDeclaration);
@@ -719,6 +752,8 @@ begin
   Test('a classic client gets -32601', TestClassicEra);
   Test('names, schemas, checks and late registrations are guarded',
     TestGuards);
+  Test('a nil method leaves the name free for a bound event check',
+    TestMethodCheck);
   Test('events/list pages to its last page', TestListPaging);
   Test('a non-ASCII occurrence goes out byte-exact', TestUtf8Occurrence);
   Test('a route''s header parameters are a copy', TestRouteCopy);

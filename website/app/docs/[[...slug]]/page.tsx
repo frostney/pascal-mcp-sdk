@@ -14,10 +14,31 @@ import {
   ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
 import { notFound } from 'next/navigation';
+import { CodeBlock } from 'fumadocs-ui/components/codeblock';
 import { getMDXComponents } from '@/components/mdx';
+import { isValidElement, type ComponentProps } from 'react';
 import type { Metadata } from 'next';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { basePath, gitConfig, siteUrl } from '@/lib/shared';
+
+// Keep the comparison tables readable on GitHub and give each command
+// the same copy button as a fenced code block on the site.
+function CommandCell({ children, ...props }: ComponentProps<'td'>) {
+  const command = isValidElement<ComponentProps<'code'>>(children) && children.props.children;
+  if (typeof command !== 'string') return <td {...props}>{children}</td>;
+
+  // Keep "--" and flags such as "-FE../build" together at line breaks.
+  const parts = command.split(/(\s+)/).map((word, index) =>
+    word.startsWith('-') ? <span key={index} className="whitespace-nowrap">{word}</span> : word,
+  );
+  return (
+    <td {...props}>
+      <CodeBlock className="my-0 rounded-md">
+        <pre className="ps-2 pe-9 text-xs leading-5"><code>{parts}</code></pre>
+      </CodeBlock>
+    </td>
+  );
+}
 
 export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   const params = await props.params;
@@ -25,6 +46,7 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   if (!page) notFound();
 
   const MDX = page.data.body;
+  const quickStart = page.path === 'guides/quick-start.md';
   // fumadocs-ui adds the basePath to this URL only under Vite, so it
   // carries the basePath itself (issue #76).
   const markdownUrl = `${basePath}${getPageMarkdownUrl(page).url}`;
@@ -61,11 +83,12 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
           githubUrl={`https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/docs/${page.path}`}
         />
       </div>
-      <DocsBody>
+      <DocsBody className={quickStart ? 'quick-start' : undefined}>
         <MDX
           components={getMDXComponents({
             // this allows you to link to other pages with relative file paths
             a: createRelativeLink(source, page),
+            ...(quickStart ? { td: CommandCell } : {}),
           })}
         />
       </DocsBody>

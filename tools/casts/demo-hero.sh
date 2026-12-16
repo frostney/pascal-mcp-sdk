@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
-# Homepage hero session: build the demo server, call a tool the way
-# an MCP client does. Recorded by record-all.sh; run from repo root.
+# Build the Quick Start with the local SDK and run Troubleshooting's requests.
 set -euo pipefail
 source tools/casts/lib.sh
 
-say 'a real MCP server, compiled from Pascal'
-run 'lwpt build'
-say 'speak the protocol to it — one JSON-RPC line in, one out'
-run 'printf '\''{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"message":"hello from Pascal"},'"$META"'}}\n'\'' | ./build/mcpdemo | jq .result.content'
-expect 'last | .result.isError == false and (.result.content[0].text | test("hello from Pascal"))'
+project=$(mktemp -d)
+trap 'rm -rf "$project"' EXIT
+mkdir "$project"/{build,sdk,source}
+cp lwpt.cfg "$project/sdk/"
+ln -s "$PWD/source" "$project/sdk/source"
+
+awk '/^```pascal$/ { code = 1; next } code && /^```$/ { exit } code' \
+  docs/guides/quick-start.md > "$project/source/greeting.pas"
+awk '/^\.\/build\/greeting <</ { input = 1; next } input && /^EOF$/ { exit } input' \
+  docs/guides/troubleshooting.md > "$project/requests.jsonl"
+cd "$project"
+
+say 'Build the Quick Start server with Free Pascal'
+run '(cd sdk && fpc @lwpt.cfg -FU../build -FE../build ../source/greeting.pas) 2>&1 | grep -E "^Linking|Error:|Fatal:"'
+say 'Discover the server and call greet with name Ada'
+run "./build/greeting < requests.jsonl | jq -r '.result.content[]?.text'"
+expect 'length == 2 and .[0].result.serverInfo.name == "greeting" and
+  .[1].result.isError == false and .[1].result.content[0].text == "Hello, Ada!"'
 sleep 1

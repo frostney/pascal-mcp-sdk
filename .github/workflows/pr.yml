@@ -12,7 +12,7 @@ name: PR
 #            build-and-test jobs: one per OS and a second Linux one on
 #            FPC 3.2.4. The linux-x64 leg alone adds
 #            format --check, agents --check, the reference-docs check,
-#            health and duplication.
+#            health, duplication and FPC 3.3.1 coverage.
 #   ci.yml — push to main and manual dispatch: the wider per-arch
 #            matrix as the post-merge confirmation signal.
 #
@@ -68,7 +68,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install and verify FPC ${{ matrix.fpc-version }} final
+      - name: Install and verify FPC ${{ matrix.fpc-version }}
         if: matrix.fpc-install == 'release'
         run: .github/scripts/install-release-fpc.sh "${{ matrix.fpc-version }}"
 
@@ -147,7 +147,7 @@ jobs:
           lwpt test
           ./build/mcpsmoke
 
-      # The zero-install path the README promises: a plain fpc build
+      # The plain FPC path in the Quick Start builds
       # from the committed lwpt.cfg, no lwpt binary involved.
       - name: no-lwpt path (fpc @lwpt.cfg)
         if: matrix.fpc-install == 'release'
@@ -155,6 +155,11 @@ jobs:
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas
           test -x build-nolwpt/mcpdemo
+
+      # The ruleset requires linux-x64. Run last because this changes PATH.
+      - name: Test FPC 3.3.1 in development and release modes
+        if: matrix.name == 'linux-x64'
+        uses: ./.github/actions/test-fpc-331
 
   # Official TS clients (stable v2 + v1 SDK) drive both fixtures over
   # stdio and HTTP. A required PR gate since the post-final-spec
