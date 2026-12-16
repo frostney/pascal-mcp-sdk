@@ -586,8 +586,9 @@ procedure MCPSetMaxListeners(AServer: TMCPServer; AValue: Integer);
 A request needs a `notifications` object whose core fields have their
 schema types (booleans, and an array of strings for
 `resourceSubscriptions`) and a string or integer id (`-32602`
-otherwise), and a transport that can stream (`-32603`, as over
-the in-process test client); a classic-handshake client gets `-32601`.
+otherwise), and a transport that can stream (`-32603` without one).
+In process, use [`OpenStream`](test-client.md#opening-a-stream) to
+install a host for one call. A classic-handshake client gets `-32601`.
 During `Agree` and `Open`, log and progress calls do nothing. A source
 can refuse the request without opening a stream. A feed can use
 `QueueUntil` to transfer its params with a deadline in `MCPNowMs` units.

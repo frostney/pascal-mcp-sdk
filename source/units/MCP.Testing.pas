@@ -32,10 +32,32 @@ uses
   SysUtils,
 
   fpjson,
-  MCP.Server;
+  MCP.Server,
+  MCP.Streams;
 
 type
   EMCPTesting = class(Exception);
+
+  // The whole successful JSON-RPC response, borrowed for this call.
+  TMCPPageVisitor = procedure(AResponse: TJSONObject; AUserData: Pointer);
+
+  // The driver owns the stream until it finishes. Frames remain available
+  // until the caller frees this handle. The server outlives the handle.
+  TMCPTestStream = class
+  private
+    FStream: TMCPStream;
+    FFrames: TStringList;
+    function GetFinished: Boolean;
+  public
+    constructor Create(AStream: TMCPStream); // consumes AStream
+    destructor Destroy; override;
+    // Write due frames and return the next deadline on the stream's clock.
+    function Step: Int64;
+    procedure Cancel; // no final frame
+    procedure Close;  // server shutdown, including any final frame
+    property Finished: Boolean read GetFinished;
+    property Frames: TStringList read FFrames;
+  end;
 
   TMCPTestClient = class
   private
@@ -51,11 +73,13 @@ type
     FProgressToken: string;
     FLogLevel: string;
     function Envelope(const AParamsJson: string): TJSONObject;
+    // Consumes AParams. Saves the wire response in LastResponseLine.
+    function Dispatch(const AMethod: string; AParams: TJSONObject): Boolean;
     // One round: sends AMethod with AParams (consumed) and returns the
     // parsed response. Notifications accumulate across a call's rounds.
     function Send(const AMethod: string; AParams: TJSONObject): TJSONObject;
     // Every public call starts here, before it checks its arguments, so
-    // a call that raises leaves no earlier notifications behind.
+    // a call that raises leaves no earlier notifications or response.
     procedure StartCall;
     function AnswersFor(ARequests: TJSONObject): TJSONObject;
     function SendAnsweringInput(const AMethod: string;
@@ -90,7 +114,13 @@ type
     // Forgets every canned answer.
     procedure ClearInputAnswers;
 
-    // Every helper below returns the whole parsed JSON-RPC response, a
+    // Drive a long-lived request separately from ordinary calls. Returns
+    // a new handle the caller frees. AClock, if supplied, drives Step
+    // after opening. Raises EMCPTesting if the request opens no stream.
+    function OpenStream(const AMethod: string;
+      const AParamsJson: string = '{}'; AClock: TMCPClock = nil): TMCPTestStream;
+
+    // The one-page and ordinary helpers return the parsed JSON-RPC response, a
     // result or an error, as a new object the caller frees; each raises
     // EMCPTesting when the server sends no response or a JSON argument
     // is malformed. JSON text is parsed as the server parses it
@@ -106,6 +136,11 @@ type
     function CallTool(const AName: string;
       const AArgumentsJson: string = '{}'): TJSONObject;
     function ListResources: TJSONObject;
+    function ListResourceTemplates: TJSONObject;
+    // Visit every page of a list in order, including empty pages. Raises
+    // EMCPTesting on a protocol error or a malformed or repeated cursor.
+    procedure WalkPages(const AMethod: string; AVisit: TMCPPageVisitor;
+      AUserData: Pointer = nil);
     function ReadResource(const AUri: string): TJSONObject;
     function ListPrompts: TJSONObject;
     function GetPrompt(const AName: string;
@@ -141,8 +176,7 @@ implementation
 
 uses
   MCP.JSONRPC,
-  MCP.Protocol,
-  MCP.Streams;
+  MCP.Protocol;
 
 const
   MAX_INPUT_ROUNDS = 10;
@@ -172,6 +206,63 @@ end;
 procedure CollectNotification(const ALine: string; AUserData: Pointer);
 begin
   TStringList(AUserData).Add(ALine);
+end;
+
+constructor TMCPTestStream.Create(AStream: TMCPStream);
+begin
+  inherited Create;
+  FStream := AStream;
+  if FStream = nil then
+    raise EMCPTesting.Create('TMCPTestStream needs a stream');
+  FFrames := TStringList.Create;
+end;
+
+destructor TMCPTestStream.Destroy;
+begin
+  Cancel;
+  FFrames.Free;
+  inherited Destroy;
+end;
+
+function TMCPTestStream.GetFinished: Boolean;
+begin
+  Result := FStream = nil;
+end;
+
+function TMCPTestStream.Step: Int64;
+begin
+  if Finished then
+    Exit(High(Int64));
+  try
+    Result := FStream.Step(CollectNotification, FFrames);
+    if FStream.Finished then
+      FreeAndNil(FStream);
+  except
+    Cancel;
+    raise;
+  end;
+end;
+
+procedure TMCPTestStream.Cancel;
+begin
+  if Finished then
+    Exit;
+  try
+    FStream.Cancel;
+  finally
+    FreeAndNil(FStream);
+  end;
+end;
+
+procedure TMCPTestStream.Close;
+begin
+  if Finished then
+    Exit;
+  try
+    FStream.Close(CollectNotification, FFrames);
+  finally
+    FreeAndNil(FStream);
+  end;
 end;
 
 constructor TMCPTestClient.Create(AServer: TMCPServer);
@@ -254,14 +345,15 @@ end;
 
 procedure TMCPTestClient.StartCall;
 begin
+  FLastResponseLine := '';
   FNotifications.Clear;
 end;
 
-function TMCPTestClient.Send(const AMethod: string;
-  AParams: TJSONObject): TJSONObject;
+function TMCPTestClient.Dispatch(const AMethod: string;
+  AParams: TJSONObject): Boolean;
 var
   Message: TJSONObject;
-  Line, Response: string;
+  Line: string;
 begin
   Inc(FNextId);
   Message := TJSONObject.Create;
@@ -280,14 +372,49 @@ begin
   finally
     Message.Free;
   end;
-  // Recorded before anything raises: a round with no response, such as
-  // a cancelled one, leaves LastResponseLine empty (#97 review).
+  // A later round of the same call can be cancelled too (#97 review).
   FLastResponseLine := '';
-  if not FServer.HandleMessage(FSession, Line, CollectNotification,
-    FNotifications, Response) then
+  Result := FServer.HandleMessage(FSession, Line, CollectNotification,
+    FNotifications, FLastResponseLine);
+end;
+
+function TMCPTestClient.Send(const AMethod: string;
+  AParams: TJSONObject): TJSONObject;
+begin
+  if not Dispatch(AMethod, AParams) then
     raise EMCPTesting.CreateFmt('%s produced no response', [AMethod]);
-  FLastResponseLine := Response;
-  Result := ParseObject(Response, 'the response');
+  Result := ParseObject(FLastResponseLine, 'the response');
+end;
+
+function TMCPTestClient.OpenStream(const AMethod: string;
+  const AParamsJson: string; AClock: TMCPClock): TMCPTestStream;
+var
+  Host: TMCPStreamHost;
+  Previous: TObject;
+  Produced: Boolean;
+  Stream: TMCPStream;
+begin
+  StartCall;
+  Previous := FSession.StreamHost;
+  Host := TMCPStreamHost.Create;
+  try
+    FSession.StreamHost := Host;
+    Produced := Dispatch(AMethod, Envelope(AParamsJson));
+    Stream := MCPTakeStream(Host, Produced, FLastResponseLine);
+  finally
+    FSession.StreamHost := Previous;
+    Host.Free;
+  end;
+  if not Produced then
+    raise EMCPTesting.CreateFmt('%s produced no response', [AMethod]);
+  if Stream = nil then
+    raise EMCPTesting.CreateFmt('%s opened no stream: %s',
+      [AMethod, FLastResponseLine]);
+  // A parked stream replaces the core's placeholder result, as on stdio.
+  FLastResponseLine := '';
+  if Assigned(AClock) then
+    Stream.Clock := AClock;
+  Result := TMCPTestStream.Create(Stream);
 end;
 
 // The canned answers for every key of ARequests, or nil when one has
@@ -481,6 +608,63 @@ end;
 function TMCPTestClient.ListResources: TJSONObject;
 begin
   Result := Request('resources/list');
+end;
+
+function TMCPTestClient.ListResourceTemplates: TJSONObject;
+begin
+  Result := Request('resources/templates/list');
+end;
+
+// Keep even an empty string opaque. The cursor alone, never the number
+// of entries, determines whether another page follows. Verified 2026-12-16:
+// https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination
+procedure TMCPTestClient.WalkPages(const AMethod: string;
+  AVisit: TMCPPageVisitor; AUserData: Pointer);
+var
+  Seen: TStringList;
+  Params, Response: TJSONObject;
+  Next, Problem: TJSONData;
+  Cursor: string;
+  More: Boolean;
+begin
+  StartCall;
+  if not Assigned(AVisit) then
+    raise EMCPTesting.CreateFmt('%s needs a page visitor', [AMethod]);
+  Seen := TStringList.Create;
+  try
+    Seen.CaseSensitive := True;
+    Seen.UseLocale := False;
+    Seen.Sorted := True;
+    More := False;
+    repeat
+      Params := Envelope('{}');
+      if More then
+        Params.Add('cursor', Cursor);
+      Response := Send(AMethod, Params);
+      try
+        Problem := Response.Find('error');
+        if Problem <> nil then
+          raise EMCPTesting.CreateFmt('%s failed: %s', [AMethod, Problem.AsJSON]);
+        Next := Response.FindPath('result.nextCursor');
+        More := (Next <> nil) and (Next.JSONType <> jtNull);
+        if More then
+        begin
+          if Next.JSONType <> jtString then
+            raise EMCPTesting.CreateFmt('%s nextCursor must be a string',
+              [AMethod]);
+          Cursor := Next.AsString;
+          if Seen.IndexOf(Cursor) >= 0 then
+            raise EMCPTesting.CreateFmt('%s repeated nextCursor', [AMethod]);
+          Seen.Add(Cursor);
+        end;
+        AVisit(Response, AUserData);
+      finally
+        Response.Free;
+      end;
+    until not More;
+  finally
+    Seen.Free;
+  end;
 end;
 
 function TMCPTestClient.ReadResource(const AUri: string): TJSONObject;

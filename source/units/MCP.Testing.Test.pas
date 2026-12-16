@@ -49,6 +49,26 @@ type
     procedure TestCancelledRoundLeavesNoLine;
   end;
 
+  TPageSuite = class(TTestSuite)
+  private
+    FServer: TMCPServer;
+    FClient: TMCPTestClient;
+    FCalls: Integer;
+    FMode: string;
+    function Pages(AParams: TJSONObject; const ACtx: TMCPRequestContext;
+      ALegacy: Boolean): TJSONObject;
+    procedure ExpectFailure(const AMethod, AText: string);
+  protected
+    procedure BeforeEach; override;
+    procedure AfterEach; override;
+  public
+    procedure SetupTests; override;
+    procedure TestFourLists;
+    procedure TestOpaqueCursors;
+    procedure TestVisitorErrors;
+    procedure TestFailures;
+  end;
+
 function EchoHandler(AArguments: TJSONObject;
   const ACtx: TMCPRequestContext): TMCPToolResult;
 begin
@@ -495,7 +515,220 @@ begin
     TestCancelledRoundLeavesNoLine);
 end;
 
+function ReadPageItem(const AUri: string; AVars: TJSONObject;
+  const ACtx: TMCPRequestContext): TJSONArray;
 begin
+  Result := MCPTextContents(AUri, 'text/plain', AVars.Get('value', ''));
+end;
+
+procedure TPageSuite.BeforeEach;
+var
+  I: Integer;
+  Name: string;
+begin
+  FServer := TMCPServer.Create('pages', '1');
+  FServer.PageSize := 2;
+  for I := 1 to 5 do
+  begin
+    Name := 'entry' + IntToStr(I);
+    FServer.RegisterTool(Name, 'Echo', '{"type":"object"}', EchoHandler);
+    FServer.RegisterPrompt(Name, 'Greet', GreetPrompt);
+    FServer.RegisterTextResource('mem://' + Name, Name, 'text/plain', Name);
+    FServer.RegisterResourceTemplate('mem://' + Name + '/{value}', Name,
+      'text/plain', ReadPageItem);
+  end;
+  FCalls := 0;
+  FMode := '';
+  FServer.RegisterMethod('example/pages', Pages);
+  FClient := TMCPTestClient.Create(FServer);
+end;
+
+procedure TPageSuite.AfterEach;
+begin
+  FreeAndNil(FClient);
+  FreeAndNil(FServer);
+end;
+
+type
+  TPageRecord = record
+    Key, Counts, Names: string;
+  end;
+  PPageRecord = ^TPageRecord;
+
+procedure RecordPage(AResponse: TJSONObject; AUserData: Pointer);
+var
+  Seen: PPageRecord;
+  Entries: TJSONArray;
+  I: Integer;
+begin
+  Seen := PPageRecord(AUserData);
+  Entries := TJSONArray(AResponse.FindPath('result.' + Seen^.Key));
+  Seen^.Counts := Seen^.Counts + IntToStr(Entries.Count);
+  for I := 0 to Entries.Count - 1 do
+    Seen^.Names := Seen^.Names + TJSONObject(Entries.Items[I]).Get('name', '') + ',';
+end;
+
+procedure TPageSuite.TestFourLists;
+  procedure Check(AFirst: TJSONObject; const AMethod, AKey: string);
+  var
+    Seen: TPageRecord;
+  begin
+    try
+      Expect<Integer>(AFirst.FindPath('result.' + AKey).Count).ToBe(2);
+      Expect<Boolean>(AFirst.FindPath('result.nextCursor') <> nil).ToBe(True);
+    finally
+      AFirst.Free;
+    end;
+    Seen := Default(TPageRecord);
+    Seen.Key := AKey;
+    FClient.WalkPages(AMethod, RecordPage, @Seen);
+    Expect<string>(Seen.Counts).ToBe('221');
+    Expect<string>(Seen.Names).ToBe('entry1,entry2,entry3,entry4,entry5,');
+    Expect<Boolean>(Pos('nextCursor', FClient.LastResponseLine) = 0).ToBe(True);
+  end;
+
+begin
+  Check(FClient.ListTools, 'tools/list', 'tools');
+  Check(FClient.ListPrompts, 'prompts/list', 'prompts');
+  Check(FClient.ListResources, 'resources/list', 'resources');
+  Check(FClient.ListResourceTemplates, 'resources/templates/list',
+    'resourceTemplates');
+end;
+
+// No list format or cursor encoding is visible to WalkPages. The fixture
+// checks the exact cursor and envelope received on every round.
+function TPageSuite.Pages(AParams: TJSONObject; const ACtx: TMCPRequestContext;
+  ALegacy: Boolean): TJSONObject;
+
+  function Token(AIndex: Integer): string;
+  begin
+    case AIndex of
+      1: Result := '';
+      2: Result := 'X';
+      3: Result := 'x';
+      4: Result := StringOfChar('p', 256) + #0 + UTF8_NAME;
+      else
+        Result := StringOfChar('p', 256) + #0 + UTF8_NAME + '"\';
+    end;
+  end;
+
+var
+  Items: TJSONArray;
+begin
+  Inc(FCalls);
+  if (ACtx.ClientName <> 'mcp-test-client') or (FCalls > 6) or
+    ((FCalls = 1) and (AParams.Find('cursor') <> nil)) or
+    ((FCalls > 1) and (AParams.Get('cursor', 'missing') <> Token(FCalls - 1))) then
+    raise Exception.Create('bad page request');
+  Result := TJSONObject.Create;
+  Items := TJSONArray.Create;
+  Result.Add('entries', Items);
+  if FMode = 'invalid' then
+    Result.Add('nextCursor', 5)
+  else if (FMode = 'cycle') and (FCalls = 3) then
+    Result.Add('nextCursor', Token(1))
+  else if FCalls < 6 then
+    Result.Add('nextCursor', Token(FCalls))
+  else
+  begin
+    Items.Add(TJSONObject.Create(['name', UTF8_NAME]));
+    if FMode = 'null' then
+      Result.Add('nextCursor', TJSONNull.Create);
+  end;
+end;
+
+procedure TPageSuite.TestOpaqueCursors;
+var
+  Seen: TPageRecord;
+begin
+  Seen := Default(TPageRecord);
+  Seen.Key := 'entries';
+  FClient.WalkPages('example/pages', RecordPage, @Seen);
+  Expect<string>(Seen.Counts).ToBe('000001');
+  Expect<string>(Seen.Names).ToBe(UTF8_NAME + ',');
+  Expect<Boolean>(Pos(UTF8_NAME, FClient.LastResponseLine) > 0).ToBe(True);
+  FCalls := 0;
+  FMode := 'null';
+  FClient.WalkPages('example/pages', RecordPage, @Seen);
+  Expect<Integer>(FCalls).ToBe(6);
+end;
+
+procedure TPageSuite.ExpectFailure(const AMethod, AText: string);
+var
+  MessageText: string;
+  Seen: TPageRecord;
+begin
+  Seen := Default(TPageRecord);
+  Seen.Key := 'entries';
+  MessageText := '';
+  try
+    FClient.WalkPages(AMethod, RecordPage, @Seen);
+  except
+    on E: EMCPTesting do
+      MessageText := E.Message;
+  end;
+  Expect<Boolean>(Pos(AText, MessageText) > 0).ToBe(True);
+end;
+
+procedure TPageSuite.TestFailures;
+begin
+  FMode := 'cycle';
+  ExpectFailure('example/pages', 'repeated nextCursor');
+  Expect<Integer>(FCalls).ToBe(3);
+  FCalls := 0;
+  FMode := 'invalid';
+  ExpectFailure('example/pages', 'nextCursor must be a string');
+  Expect<Integer>(FCalls).ToBe(1);
+  ExpectFailure('example/unknown', '-32601');
+  Expect<Boolean>(Pos('-32601', FClient.LastResponseLine) > 0).ToBe(True);
+end;
+
+procedure StopAfterOne(AResponse: TJSONObject; AUserData: Pointer);
+begin
+  raise EAbort.Create('page received');
+end;
+
+procedure TPageSuite.TestVisitorErrors;
+var
+  Problem: string;
+begin
+  FClient.Discover.Free;
+  Expect<Boolean>(FClient.LastResponseLine <> '').ToBe(True);
+  Problem := '';
+  try
+    FClient.WalkPages('example/pages', nil);
+  except
+    on E: EMCPTesting do
+      Problem := E.Message;
+  end;
+  Expect<Boolean>(Pos('visitor', Problem) > 0).ToBe(True);
+  Expect<Integer>(FCalls).ToBe(0);
+  Expect<string>(FClient.LastResponseLine).ToBe('');
+  Problem := '';
+  try
+    FClient.WalkPages('example/pages', StopAfterOne);
+  except
+    on E: EAbort do
+      Problem := E.Message;
+  end;
+  Expect<string>(Problem).ToBe('page received');
+  Expect<Integer>(FCalls).ToBe(1);
+  Expect<Boolean>(Pos('nextCursor', FClient.LastResponseLine) > 0).ToBe(True);
+  FClient.Discover.Free;
+  Expect<Boolean>(Pos('nextCursor', FClient.LastResponseLine) = 0).ToBe(True);
+end;
+
+procedure TPageSuite.SetupTests;
+begin
+  Test('four one-page lists and the same lists walked in order', TestFourLists);
+  Test('empty pages and opaque cursors, including the empty string',
+    TestOpaqueCursors);
+  Test('cursor cycles, malformed cursors and protocol errors', TestFailures);
+  Test('a missing or throwing visitor stops the walk', TestVisitorErrors);
+end;
+
+begin
+  TestRunnerProgram.AddSuite(TPageSuite.Create('Testing: pagination'));
   TestRunnerProgram.AddSuite(TTestClientSuite.Create('Testing: test client'));
   TestRunnerProgram.Run;
 end.

@@ -175,6 +175,7 @@ type
     procedure TestDeclaration;
     procedure TestSynchronousCalls;
     procedure TestCreateTaskResult;
+    procedure TestClientStreamExpiry;
     procedure TestCompletion;
     procedure TestToolErrors;
     procedure TestProtocolErrors;
@@ -1836,8 +1837,66 @@ begin
   end;
 end;
 
+// Open twice on the same completed task. Only the delivery clock
+// advances, so the store still hands over the snapshot both times.
+procedure TTasksSuite.TestClientStreamExpiry;
+var
+  Id: string;
+
+  procedure CheckDelivery(AExpectedFrames: Integer);
+  var
+    Driver: TMCPTestStream;
+    Frame: TJSONObject;
+    Subscription: Integer;
+  begin
+    Driver := Client.OpenStream('subscriptions/listen',
+      '{"notifications":{"taskIds":["' + Id + '"]}}', @DeliveryClock);
+    try
+      Driver.Step;
+      Expect<Integer>(Driver.Frames.Count).ToBe(AExpectedFrames);
+      Frame := TJSONObject(MCPParseJSON(Driver.Frames[0]));
+      try
+        Expect<string>(Frame.Get('method', '')).ToBe(
+          'notifications/subscriptions/acknowledged');
+        Expect<string>(Frame.FindPath('params.notifications.taskIds[0]')
+          .AsString).ToBe(Id);
+        Subscription := TJSONObject(Frame.FindPath('params._meta'))
+          .Get(MCP_SUBSCRIPTION_ID_KEY, 0);
+        Expect<Boolean>(Subscription > 0).ToBe(True);
+      finally
+        Frame.Free;
+      end;
+      if AExpectedFrames = 1 then
+        Exit;
+      Frame := TJSONObject(MCPParseJSON(Driver.Frames[1]));
+      try
+        Expect<string>(Frame.Get('method', '')).ToBe('notifications/tasks');
+        Expect<string>(Frame.FindPath('params.taskId').AsString).ToBe(Id);
+        Expect<string>(Frame.FindPath('params.status').AsString).ToBe('completed');
+        Expect<Integer>(TJSONObject(Frame.FindPath('params._meta'))
+          .Get(MCP_SUBSCRIPTION_ID_KEY, 0)).ToBe(Subscription);
+      finally
+        Frame.Free;
+      end;
+    finally
+      Driver.Free;
+    end;
+  end;
+
+begin
+  RegisterFixture;
+  FTasks.TtlMs := 60000;
+  Id := StartTask('wait', '{"ms":0}');
+  WaitFor(Id, 'completed').Free;
+  DeliveryTime := MCPNowMs;
+  CheckDelivery(2);
+  Inc(DeliveryTime, 120000);
+  CheckDelivery(1);
+end;
+
 procedure TTasksSuite.SetupTests;
 begin
+  Test('test stream omits task frames past the deadline', TestClientStreamExpiry);
   Test('the extension is declared with {}', TestDeclaration);
   Test('a sync tool, and an optional one without the extension, run as ' +
     'usual', TestSynchronousCalls);

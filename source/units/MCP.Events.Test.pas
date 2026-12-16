@@ -742,8 +742,41 @@ var
   ProbeCancelled: Boolean; // what the test's cancel probe reports
   SawCancel: Boolean;    // a waiting check saw IsCancelled turn true
 
+  LiveEventArrays: Integer;
+
+type
+  TTrackedEvents = class(TJSONArray)
+    constructor Create;
+    function Clone: TJSONData; override;
+    destructor Destroy; override;
+  end;
+
+constructor TTrackedEvents.Create;
+begin
+  inherited Create;
+  Inc(LiveEventArrays);
+end;
+
+// The catalog rebuilds each page from a clone. Track the copy as
+// well as the provider's original empty array.
+function TTrackedEvents.Clone: TJSONData;
+begin
+  Result := TTrackedEvents.Create;
+end;
+
+destructor TTrackedEvents.Destroy;
+begin
+  Dec(LiveEventArrays);
+  inherited Destroy;
+end;
+
 function TestClock: Int64;
 begin
+  if PushFault = 'armed' then
+  begin
+    PushFault := '';
+    raise Exception.Create('clock after check');
+  end;
   Result := FakeNow;
 end;
 
@@ -805,6 +838,12 @@ var
 begin
   AgeLog := AgeLog + IntToStr(AQuery.MaxAgeMs) + ',';
   PushRaise(ACtx);
+  if PushFault = 'clock' then
+  begin
+    // Let the check succeed, then fail only its completion timestamp.
+    PushFault := 'armed';
+    Exit(MCPEventPoll(AQuery.Cursor, TTrackedEvents.Create));
+  end;
   Result := MCPEventPoll(IntToStr(UpstreamHead), TJSONArray.Create);
   Result.NextPollMs := 1000;
   if PushFault = 'interval5' then
@@ -932,6 +971,9 @@ type
   public
     procedure SetupTests; override;
     procedure TestOpenWithBacklog;
+    procedure TestClientReplay;
+    procedure TestOpeningClockFailure;
+    procedure TestReplayClockFailure;
     procedure TestHeartbeatThenEvent;
     procedure TestHeartbeatGrant;
     procedure TestGapMidStream;
@@ -1016,6 +1058,95 @@ end;
 
 const
   SUB = '"_meta" : { "io.modelcontextprotocol/subscriptionId" : 7 }';
+
+procedure TPushSuite.TestOpeningClockFailure;
+var
+  Line: string;
+begin
+  LiveEventArrays := 0;
+  PushFault := 'clock';
+  Line := Open('"name":"tick","cursor":"1",');
+  Expect<Boolean>(Pos('-32603', Line) > 0).ToBe(True);
+  Expect<Boolean>(FStream = nil).ToBe(True);
+  Expect<Integer>(LiveEventArrays).ToBe(0);
+end;
+
+procedure TPushSuite.TestReplayClockFailure;
+var
+  Client: TMCPTestClient;
+  Driver: TMCPTestStream;
+  Failure: string;
+begin
+  Client := TMCPTestClient.Create(FServer);
+  try
+    Driver := Client.OpenStream('events/stream',
+      '{"name":"tick","cursor":"1"}', @TestClock);
+    try
+      LiveEventArrays := 0;
+      PushFault := 'clock';
+      Failure := '';
+      try
+        Driver.Step;
+      except
+        on E: Exception do
+          Failure := E.Message;
+      end;
+      Expect<string>(Failure).ToBe('clock after check');
+      Expect<Integer>(LiveEventArrays).ToBe(0);
+      Expect<Boolean>(Driver.Finished).ToBe(True);
+      Expect<Integer>(Driver.Frames.Count).ToBe(2);
+      Expect<Boolean>(Pos('"eventId" : "e2"', Driver.Frames[1]) > 0).ToBe(True);
+    finally
+      Driver.Free;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TPushSuite.TestClientReplay;
+var
+  Client: TMCPTestClient;
+  Driver: TMCPTestStream;
+  Reply: TJSONObject;
+begin
+  Client := TMCPTestClient.Create(FServer);
+  try
+    PushFault := 'stall';
+    Driver := Client.OpenStream('events/stream', '{"name":"tick","cursor":"1"}');
+    try
+      Driver.Step;
+      Expect<Integer>(Driver.Frames.Count).ToBe(1);
+      Expect<Boolean>(Pos('notifications/events/active', Driver.Frames[0]) > 0)
+        .ToBe(True);
+      Reply := Client.ListTools;
+      try
+        Expect<Boolean>(Reply.FindPath('result.tools') <> nil).ToBe(True);
+      finally
+        Reply.Free;
+      end;
+      PushFault := '';
+      Driver.Step;
+      Expect<Integer>(Driver.Frames.Count).ToBe(3);
+      Expect<Boolean>(Pos('"eventId" : "e2"', Driver.Frames[1]) > 0).ToBe(True);
+      Expect<Boolean>(Pos('"eventId" : "e3"', Driver.Frames[2]) > 0).ToBe(True);
+      Expect<Integer>(Client.Notifications.Count).ToBe(0);
+      Expect<Boolean>(Pos('"tools"', Client.LastResponseLine) > 0).ToBe(True);
+      PushFault := 'forbid';
+      FakeNow := 1000;
+      Driver.Step;
+      Expect<Boolean>(Driver.Finished).ToBe(True);
+      Driver.Close;
+      Expect<Integer>(Driver.Frames.Count).ToBe(5);
+      Expect<Boolean>(Pos('terminated', Driver.Frames[3]) > 0).ToBe(True);
+      Expect<Boolean>(Pos('"id" : 1, "result"', Driver.Frames[4]) > 0).ToBe(True);
+    finally
+      Driver.Free;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
 
 // The first frame is active with the client's own cursor; each backlog
 // occurrence follows with the exact cursor after it (one per check
@@ -1531,6 +1662,10 @@ end;
 
 procedure TPushSuite.SetupTests;
 begin
+  Test('a normal request can run between test stream steps', TestClientReplay);
+  Test('a clock failure releases the opening page', TestOpeningClockFailure);
+  Test('a clock failure during replay is not a provider error',
+    TestReplayClockFailure);
   Test('a stream opens with active, then the backlog one cursor each',
     TestOpenWithBacklog);
   Test('a heartbeat carries the checked position, then a new event',

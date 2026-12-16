@@ -185,10 +185,13 @@ other requests, and other streams, carry on. A `notifications/cancelled`
 for the stream's id ends it, and nothing more is sent for it. The end
 of input ends every stream at once, a check that waits included, and
 the requests already queued are still served. A request that runs long
-delays the streams until it returns. A loop over a Text with its own driver, or a Windows
-console, cannot wait with a time limit, and `events/stream` then
-answers `-32026` (Unsupported, `data.feature` `"deliveryMode"`), as it
-does over the in-process test client.
+delays the streams until it returns. A loop over a Text with its own
+driver, or a Windows console, cannot wait with a time limit. In that
+case `events/stream` answers `-32026` (Unsupported, `data.feature`
+`"deliveryMode"`). The in-process test client's ordinary `Request`
+without a stream host gets the same error. Use
+[`OpenStream`](../reference/test-client.md#opening-a-stream) to test
+replay and step through the frames.
 
 ## Not served
 
