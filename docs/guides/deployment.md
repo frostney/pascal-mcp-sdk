@@ -171,8 +171,12 @@ pass handles in tool arguments.
 
 ## Deploying to Vercel
 
-Use the [Container runtime](https://vercel.com/docs/functions/runtimes/container)
-in a **new, disposable project**. Replace `your-team-slug` with your team.
+Use [Container Runtime](https://vercel.com/docs/functions/runtimes/container)
+(Beta) in a **new, disposable project**. A root `Dockerfile` works here.
+If Vercel detects another framework, name the file `Dockerfile.vercel`
+to select the Container preset.
+
+Replace `your-team-slug` with your team.
 From `greeting-http`, link only the staged files. Set the project's `PORT`
 to match the non-root process. Vercel otherwise routes to port 80.
 

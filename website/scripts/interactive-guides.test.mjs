@@ -323,6 +323,40 @@ describe('exported site interactive UI (Playwright)', () => {
     await browser?.close();
   });
 
+  test('Copy Markdown and Open use the deployed project path exactly once', async () => {
+    const context = await browser.newContext();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    try {
+      for (const slug of ['guides/quick-start', 'guides/deployment', 'internals/architecture']) {
+        const url = `${siteUrl}/docs/${slug}/`;
+        const markdown = `${siteUrl}/llms.mdx/docs/${slug}/content.md`;
+        const expected = fs.readFileSync(served(new URL(markdown).pathname), 'utf8');
+        await page.goto(url, { waitUntil: 'networkidle' });
+        const request = page.waitForRequest((req) => req.url().endsWith('/content.md'));
+        await page.getByRole('button', { name: 'Copy Markdown' }).click();
+        assert.equal((await request).url(), markdown);
+        await page.waitForFunction(
+          async (text) => (await navigator.clipboard.readText()) === text, expected,
+          { timeout: 5000 },
+        );
+
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        const view = page.getByRole('link', { name: 'View as Markdown' });
+        assert.equal(await view.evaluate((a) => a.href), markdown);
+        for (const client of ['ChatGPT', 'Claude', 'Cursor', 'Scira AI']) {
+          const link = page.getByRole('link', { name: `Open in ${client}` });
+          const target = new URL(await link.getAttribute('href'));
+          assert.ok([...target.searchParams.values()].some((q) => q.includes(url)), client);
+        }
+        assert.doesNotMatch(expected, /\*&#x2A;|&#x2A;\*/i);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   test('Quick Start tabs: sync, independence, URL hash updates, reload from prior hash, back/forward, TOC, search, keyboard, copy, zoom, themes', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });

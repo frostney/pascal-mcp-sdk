@@ -11,8 +11,8 @@ import {
   DocsBody,
   DocsPage,
   MarkdownCopyButton,
-  ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
+import { PageViewOptions } from '@/components/page-view-options';
 import { notFound } from 'next/navigation';
 import { getMDXComponents } from '@/components/mdx';
 import type { Metadata } from 'next';
@@ -25,9 +25,8 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   if (!page) notFound();
 
   const MDX = page.data.body;
-  // fumadocs-ui adds the basePath to this URL only under Vite, so it
-  // carries the basePath itself (issue #76).
-  const markdownUrl = `${basePath}${getPageMarkdownUrl(page).url}`;
+  // Fumadocs prefixes Markdown actions with Turbopack's BASE_URL.
+  const markdownUrl = getPageMarkdownUrl(page).url;
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'TechArticle',
@@ -56,7 +55,8 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
       <link rel="describedby" type="text/plain" href={absoluteUrl('/llms.txt')} />
       <div className="flex flex-row gap-2 items-center border-b pb-6">
         <MarkdownCopyButton markdownUrl={markdownUrl} />
-        <ViewOptionsPopover
+        <PageViewOptions
+          pageUrl={canonicalUrl(page)}
           markdownUrl={markdownUrl}
           githubUrl={`https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/docs/${page.path}`}
         />

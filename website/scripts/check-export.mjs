@@ -351,12 +351,12 @@ for (const page of pages) {
     fail(`${where}: describedby ${describedBy.join(', ') || '(none)'}, expected ${siteUrl}/llms.txt`);
   }
 
-  // 4. Both page actions, Copy Markdown and View Options, name this
-  // page's own Markdown copy, under the basePath: fumadocs-ui adds it
-  // only under Vite.
+  // 4. Fumadocs adds the project prefix to both action URLs. The browser
+  // tests also check the actual outgoing request and the menu links.
   const actionUrls = [...html.matchAll(/\\?"markdownUrl\\?":\\?"([^"\\]+)\\?"/g)].map((m) => m[1]);
-  if (actionUrls.length !== 2 || actionUrls.some((url) => url !== page.copyPath)) {
-    fail(`${where}: page actions name ${actionUrls.join(', ') || 'no Markdown copy'}, expected ${page.copyPath} on both`);
+  const actionPath = page.copyPath.slice(basePath.length);
+  if (actionUrls.length !== 2 || actionUrls.some((url) => url !== actionPath)) {
+    fail(`${where}: page actions name ${actionUrls.join(', ') || 'no Markdown copy'}, expected ${actionPath} on both`);
   }
 
   // 5. The JSON-LD names the page by the URL it is served at.

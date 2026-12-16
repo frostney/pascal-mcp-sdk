@@ -163,9 +163,8 @@ to `mcpServers`.
 Start `agy` in this folder and use `/mcp` to inspect tools. The command
 `agy mcp add` registers servers globally.
 
-In the **app**, open **Customizations → Installed → MCP Servers**.
-In the **IDE**, open **… → MCP Servers → Manage MCP Servers** in the
-agent panel.
+- In the app, open **Customizations → Installed → MCP Servers**.
+- In the IDE's agent panel, open **… → MCP Servers → Manage MCP Servers**.
 
 ### T3 Code
 
