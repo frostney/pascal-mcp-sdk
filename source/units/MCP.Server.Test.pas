@@ -172,6 +172,7 @@ type
     procedure TestTemplatesList;
     procedure TestEmptyMimeTypeOmitted;
     procedure TestReadViaTemplate;
+    procedure TestLongCaptureWire;
     procedure TestExactResourceWins;
     procedure TestStillNotFound;
     procedure TestLegacyDialect;
@@ -2862,6 +2863,20 @@ begin
   Response.Free;
 end;
 
+// Match the encoded text field, distinct from the URI that also
+// carries the long raw capture. Do not round-trip through a decoder.
+procedure TResourceTemplates.TestLongCaptureWire;
+var
+  Capture, Line: string;
+begin
+  Capture := StringOfChar('x', 2048) + '%2F' + #$C3#$A9 + #$F0#$9F#$98#$80;
+  Expect<Boolean>(Dispatch('{"jsonrpc":"2.0","id":2,' +
+    '"method":"resources/read","params":{"uri":"mem://pair/left/' +
+    Capture + '",' + META_MODERN + '}}', Line)).ToBe(True);
+  Expect<Boolean>(Pos('"text" : "left|' + Capture + '"', Line) > 0)
+    .ToBe(True);
+end;
+
 procedure TResourceTemplates.TestExactResourceWins;
 var
   Response: TJSONObject;
@@ -2920,6 +2935,7 @@ begin
     TestEmptyMimeTypeOmitted);
   Test('resources/read: template match with variables',
     TestReadViaTemplate);
+  Test('raw template text preserves a long UTF-8 capture', TestLongCaptureWire);
   Test('resources/read: exact resource beats template',
     TestExactResourceWins);
   Test('resources/read: no match stays -32602', TestStillNotFound);
