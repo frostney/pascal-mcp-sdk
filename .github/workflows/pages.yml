@@ -64,6 +64,10 @@ jobs:
         working-directory: website
         run: npm run build
 
+      - name: Test the interactive guides
+        working-directory: website
+        run: npm test
+
       - name: Configure Pages
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5

@@ -8,6 +8,8 @@ import { remarkRepoLinks, stringifyAbsoluteLinks } from './remark-repo-links.mjs
 import { remarkTermLinks } from './remark-term-links.mjs';
 import { remarkCasts } from './remark-casts.mjs';
 import { rehypeMermaidDual } from './rehype-mermaid-dual.mjs';
+import { rehypeJsonCapture, rehypeJsonWrap } from './rehype-json-viewer.mjs';
+import { rehypeQuickStartTabs } from './rehype-quick-start-tabs.mjs';
 import type { PluggableList } from 'unified';
 
 const docs = defineDocs({
@@ -48,8 +50,17 @@ const docs = defineDocs({
       remarkPlugins: [remarkCasts, remarkRepoLinks, remarkTermLinks],
       // Mermaid fences become themed inline SVGs (light + dark) at
       // build time, ahead of the preset's rehypeCode so Shiki never
-      // sees them; the preset's rehypeToc still runs last.
-      rehypePlugins: (preset) => [...(rehypeMermaidDual as PluggableList), ...preset],
+      // sees them. Valid JSON fences are captured before rehypeCode and
+      // wrapped in <JsonViewer> afterward (preserving Shiki's <pre> for
+      // Raw JSON and no-JS fallback). Quick Start choice sections are
+      // grouped into <ChoiceTabs> after heading ids and TOC extraction.
+      rehypePlugins: (preset) => [
+        ...(rehypeMermaidDual as PluggableList),
+        rehypeJsonCapture,
+        ...preset,
+        rehypeJsonWrap,
+        rehypeQuickStartTabs,
+      ],
       // remarkRepoLinks maps images to the site's copy of docs/images/.
       remarkImageOptions: false,
       // app/api/search/route.ts builds the search structure from the

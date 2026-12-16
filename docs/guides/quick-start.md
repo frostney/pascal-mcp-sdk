@@ -5,8 +5,8 @@ Build a Pascal server, register it with an MCP client and get
 
 ## Choose where to build
 
-Use a shell on the computer that will run the server. For Claude Code or
-Codex, that's usually your own machine. For **Grok Bot**, open the
+Build on the computer where your client will start the server. For
+**Grok Bot**, open the
 [Bot's cloud computer](https://docs.grok.com/grok-bot/computer-and-apps)
 and build there. A path on your laptop won't work there.
 
@@ -29,9 +29,19 @@ Choose [lwpt](https://github.com/frostney/lwpt/releases)
 (`brew install frostney/tap/lwpt` on macOS) or plain FPC with Git.
 Use the same option in the build step.
 
-| lwpt | Plain FPC |
-| --- | --- |
-| `lwpt init --yes && lwpt add frostney/pascal-mcp-sdk@^4.0` | `mkdir -p source build && git clone --depth 1 https://github.com/frostney/pascal-mcp-sdk.git sdk` |
+### Install with lwpt
+
+```sh
+lwpt init --yes
+lwpt add frostney/pascal-mcp-sdk@^4.0
+```
+
+### Install with plain FPC
+
+```sh
+mkdir -p source build
+git clone --depth 1 --branch 4.0.1 https://github.com/frostney/pascal-mcp-sdk.git sdk
+```
 
 ## Write your own server
 
@@ -71,36 +81,113 @@ Keep stdout free for the protocol. Use `MCPLogToStderr` for diagnostics.
 
 ## Build
 
-| lwpt | Plain FPC |
-| --- | --- |
-| `lwpt build` | `(cd sdk && fpc @lwpt.cfg -FU../build -FE../build ../source/greeting.pas)` |
-
 Both paths produce `build/greeting`. The client starts it for you.
 If you launch it yourself, it waits for input.
 
+### Build with lwpt
+
+```sh
+lwpt build
+```
+
+### Build with plain FPC
+
+```sh
+(cd sdk && fpc @lwpt.cfg -FU../build -FE../build ../source/greeting.pas)
+```
+
 ## Register the server with an MCP client
 
-Run the command for your client from the `greeting` directory.
+Run the step for your client from the `greeting` directory.
 
-| Claude Code | Codex | Grok Bot |
-| --- | --- | --- |
-| `claude mcp add greeting -- "$PWD/build/greeting"` | `codex mcp add greeting -- "$PWD/build/greeting"` | `printf '%s\n' "$PWD/build/greeting"` |
+### Claude Code
 
-- **[Claude Code](https://code.claude.com/docs/en/mcp)** registers the
-  server for this project. Check for `Connected` with `claude mcp get greeting`.
-- **[Codex](https://developers.openai.com/codex/mcp/)** saves the server
-  in your user configuration. Check the path with `codex mcp get greeting`
-  and open `/mcp` in a new session to see the tools.
-- **[Grok Bot](https://docs.grok.com/grok-bot/computer-and-apps)** needs the
-  absolute path printed on its computer. In the desktop app, open **Connect
-  apps → Add a custom connector**. Name it `greeting`, choose **Command**,
-  paste the path into **Command**, leave **Arguments** empty and choose
-  **Add plugin**. This shares the connector across your Bots. For a hosted
-  server, see [Remote HTTPS and its compatibility check](deployment.md#registering-the-deployed-server).
+```sh
+claude mcp add greeting -- "$PWD/build/greeting"
+```
+
+[Claude Code](https://code.claude.com/docs/en/mcp) registers the server
+for this project. Check for `Connected` with `claude mcp get greeting`.
+
+### Codex
+
+```sh
+codex mcp add greeting -- "$PWD/build/greeting"
+```
+
+[Codex](https://developers.openai.com/codex/mcp/) saves the server in
+your user configuration. Check the path with `codex mcp get greeting`
+and open `/mcp` in a new session to see the tools.
+
+### Grok Bot
+
+On the Bot's cloud computer, print the server path.
+
+```sh
+printf '%s\n' "$PWD/build/greeting"
+```
+
+In the [Grok Bot desktop app](https://docs.grok.com/grok-bot/computer-and-apps),
+open **Connect apps →
+Add a custom connector**. Name it `greeting`, choose **Command**, paste
+the path into **Command**, leave **Arguments** empty and choose **Add
+plugin**. This shares the connector across your Bots.
+
+For a hosted server instead of the Bot's cloud computer, see
+[Remote HTTPS and its compatibility check](deployment.md#registering-the-deployed-server).
+
+### Antigravity
+
+Open the `greeting` folder in [Antigravity](https://antigravity.google/docs/mcp/).
+Trust the workspace to enable local servers. In a shell there, run
+
+```sh
+mkdir -p .agents
+printf '%s\n' "$PWD/build/greeting"
+```
+
+Save the following in `.agents/mcp_config.json`, replacing the example path
+with the one you printed. If the file exists, add just the `greeting` entry
+to `mcpServers`.
+
+```json
+{
+  "mcpServers": {
+    "greeting": {
+      "command": "/path/to/greeting/build/greeting"
+    }
+  }
+}
+```
+
+Start `agy` in this folder and use `/mcp` to inspect tools. The command
+`agy mcp add` registers servers globally.
+
+In the **app**, open **Customizations → Installed → MCP Servers**.
+In the **IDE**, open **… → MCP Servers → Manage MCP Servers** in the
+agent panel.
+
+### T3 Code
+
+Open `greeting` as a [T3 Code](https://t3.codes/docs/tools) project.
+In the project terminal, print the server path.
+
+```sh
+printf '%s\n' "$PWD/build/greeting"
+```
+
+Ask the agent to register the server, substituting the path you printed.
+
+> Add an MCP server named greeting for this project only. Run
+> /path/to/greeting/build/greeting over stdio with no arguments.
+
+Select the project in **Settings → Tools** to check or remove the server.
+Adding it at the environment level shares it across projects. Start a
+new thread in the project to load the tool.
 
 ## Call the tool
 
-In a new chat with the server enabled, ask the client to use the tool.
+Ask your client to call the tool in a new chat.
 
 > Call the greeting server's greet tool with name Ada. Show me the tool result.
 

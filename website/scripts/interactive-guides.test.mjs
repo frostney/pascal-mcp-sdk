@@ -1,0 +1,716 @@
+// Automated unit and Playwright browser regression tests for the Quick
+// Start choice tabs and the interactive JSON viewer.
+//
+// Run after `npm run build` via:
+//   npm test
+// (or `node --test scripts/interactive-guides.test.mjs`)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import {
+  collectJsonPaths,
+  describeJsonMessage,
+  parseJsonDocument,
+} from '../lib/json-tree.mjs';
+import { rehypeJsonCapture, rehypeJsonWrap } from '../lib/rehype-json-viewer.mjs';
+import { rehypeQuickStartTabs } from '../lib/rehype-quick-start-tabs.mjs';
+import { isRepoOnlyDoc } from '../lib/remark-repo-links.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const websiteDir = path.resolve(here, '..');
+const outDir = process.env.WEBSITE_OUT_DIR
+  ? path.resolve(process.env.WEBSITE_OUT_DIR)
+  : path.join(websiteDir, 'out');
+const docsDir = path.resolve(websiteDir, '../docs');
+
+const basePath = '/pascal-mcp-sdk';
+const siteOrigin = 'https://frostney.github.io';
+const siteUrl = `${siteOrigin}${basePath}`;
+
+function served(sitePath) {
+  if (sitePath !== basePath && !sitePath.startsWith(`${basePath}/`)) return undefined;
+  const route = decodeURIComponent(sitePath.slice(basePath.length));
+  const file = path.join(outDir, route.endsWith('/') || route === '' ? `${route}/index.html` : route);
+  return fs.existsSync(file) && fs.statSync(file).isFile() ? file : undefined;
+}
+
+async function wireRoutes(context) {
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === siteOrigin ? served(url.pathname) : undefined;
+    await (file ? route.fulfill({ path: file }) : route.abort());
+  });
+}
+
+function walkDocs(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walkDocs(full) : [full];
+  });
+}
+
+function readJsonFences(relDocPath) {
+  const txt = fs.readFileSync(path.join(docsDir, relDocPath), 'utf8');
+  return [...txt.matchAll(/^```json\r?\n([\s\S]*?)^```/gm)].map((m) =>
+    m[1].endsWith('\n') ? m[1].slice(0, -1) : m[1],
+  );
+}
+
+function discoverDocsWithJsonFences() {
+  const entries = [];
+  for (const file of walkDocs(docsDir).sort()) {
+    if (!file.endsWith('.md')) continue;
+    const rel = path.relative(docsDir, file).split(path.sep).join('/');
+    if (isRepoOnlyDoc(rel)) continue;
+    const fences = readJsonFences(rel);
+    if (fences.length > 0) {
+      entries.push({
+        rel,
+        slug: rel.replace(/\.md$/, '').replace(/(^|\/)index$/, ''),
+        fences,
+      });
+    }
+  }
+  return entries;
+}
+
+async function assertNoJsonTreeOverflow(page, label) {
+  const pageOverflow = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    inner: window.innerWidth,
+  }));
+  assert.ok(
+    pageOverflow.scroll <= pageOverflow.inner + 1,
+    `${label}: document overflow ${JSON.stringify(pageOverflow)}`,
+  );
+
+  const violations = await page.evaluate(() => {
+    const found = [];
+    for (const [viewerIndex, viewer] of [...document.querySelectorAll('[data-json-viewer="ready"]')].entries()) {
+      if (!viewer.checkVisibility()) continue;
+      const toolbar = viewer.querySelector('.json-viewer-toolbar');
+      if (toolbar && toolbar.checkVisibility() && toolbar.scrollWidth > toolbar.clientWidth + 2) {
+        found.push({
+          viewerIndex,
+          where: 'toolbar',
+          clientWidth: toolbar.clientWidth,
+          scrollWidth: toolbar.scrollWidth,
+        });
+      }
+      const tree = viewer.querySelector('.json-viewer-tree');
+      if (!tree || !tree.checkVisibility()) continue;
+      const treeRect = tree.getBoundingClientRect();
+      if (tree.scrollWidth > tree.clientWidth + 2) {
+        found.push({
+          viewerIndex,
+          where: 'tree',
+          clientWidth: tree.clientWidth,
+          scrollWidth: tree.scrollWidth,
+        });
+      }
+      for (const el of tree.querySelectorAll('*')) {
+        if (!el.checkVisibility()) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2) {
+          found.push({
+            viewerIndex,
+            where: `inner-scroll:${el.tagName}.${el.className?.toString().slice(0, 40)}`,
+            clientWidth: el.clientWidth,
+            scrollWidth: el.scrollWidth,
+            text: el.textContent?.slice(0, 48),
+          });
+        } else if (rect.right > treeRect.right + 2) {
+          found.push({
+            viewerIndex,
+            where: `inner-bounds:${el.tagName}.${el.className?.toString().slice(0, 40)}`,
+            right: Math.round(rect.right),
+            treeRight: Math.round(treeRect.right),
+            text: el.textContent?.slice(0, 48),
+          });
+        }
+      }
+    }
+    return found;
+  });
+  assert.deepEqual(violations, [], `${label}: JSON viewer overflow ${JSON.stringify(violations)}`);
+}
+
+async function assertAllTabsVisible(page, label) {
+  const problems = await page.evaluate(() => {
+    const issues = [];
+    for (const list of document.querySelectorAll('[data-choice-tabs] [role="tablist"]')) {
+      const listRect = list.getBoundingClientRect();
+      if (list.scrollWidth > list.clientWidth + 2) {
+        issues.push({
+          where: 'tablist-scroll',
+          group: list.closest('[data-choice-tabs]')?.getAttribute('data-choice-tabs'),
+          clientWidth: list.clientWidth,
+          scrollWidth: list.scrollWidth,
+        });
+      }
+      for (const tab of list.querySelectorAll('[role="tab"]')) {
+        const rect = tab.getBoundingClientRect();
+        const text = tab.textContent?.trim();
+        if (
+          !tab.checkVisibility() ||
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          rect.left < listRect.left - 1 ||
+          rect.right > listRect.right + 1 ||
+          rect.right > window.innerWidth + 1
+        ) {
+          issues.push({
+            where: 'tab-clipped',
+            text,
+            rect: { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) },
+            listRight: Math.round(listRect.right),
+            innerWidth: window.innerWidth,
+          });
+        }
+      }
+    }
+    return issues;
+  });
+  assert.deepEqual(problems, [], `${label}: tabs visibility issues ${JSON.stringify(problems)}`);
+}
+
+describe('json-tree parser', () => {
+  test('parses every fenced JSON example across published docs without loss', () => {
+    const docsWithJson = discoverDocsWithJsonFences();
+    assert.ok(docsWithJson.length > 0, 'expected docs with JSON fences');
+    let total = 0;
+    for (const { rel, fences } of docsWithJson) {
+      for (const raw of fences) {
+        const parsed = parseJsonDocument(raw);
+        assert.equal(parsed.ok, true, `${rel} failed to parse`);
+        total += 1;
+      }
+    }
+    assert.ok(total > 0);
+  });
+
+  test('parses progress-and-logging line-delimited messages cleanly', () => {
+    const [raw] = readJsonFences('guides/progress-and-logging.md');
+    const parsed = parseJsonDocument(raw);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.mode, 'stream');
+    assert.ok(parsed.messages.length >= 2);
+    assert.equal(describeJsonMessage(parsed.messages[0], 0), '#1 · notifications/message');
+    assert.equal(describeJsonMessage(parsed.messages[1], 1), '#2 · notifications/progress');
+    assert.equal(
+      describeJsonMessage(parsed.messages.at(-1), parsed.messages.length - 1),
+      `#${parsed.messages.length} · response (id 5)`,
+    );
+  });
+
+  test('preserves exact numbers, duplicate keys, Unicode, and long tokens without alteration', () => {
+    const longToken = 'x'.repeat(240);
+    const input = `{"big":9007199254740993,"negZero":-0,"dec":1.00,"sci":1e+25,"dup":1,"dup":2,"uni":"Grüße 🚀 … \\"quoted\\"\\nline2","tok":"${longToken}"}`;
+    const parsed = parseJsonDocument(input);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.mode, 'single');
+    assert.equal(parsed.value.type, 'object');
+    const entries = parsed.value.entries;
+    assert.equal(entries[0].value.raw, '9007199254740993');
+    assert.equal(entries[1].value.raw, '-0');
+    assert.equal(entries[2].value.raw, '1.00');
+    assert.equal(entries[3].value.raw, '1e+25');
+    assert.equal(entries.filter((e) => e.key === 'dup').length, 2);
+    assert.equal(entries[6].value.value, 'Grüße 🚀 … "quoted"\nline2');
+    assert.equal(entries[7].value.value, longToken);
+    assert.ok(collectJsonPaths(parsed).all.includes('root'));
+  });
+
+  test('rejects malformed, nonstandard ellipsis, and overly deep inputs for raw fallback', () => {
+    const deep = '['.repeat(70) + ']'.repeat(70);
+    const invalidInputs = [
+      '',
+      '   \n  ',
+      '{unquoted: 1}',
+      '{"trailing": 1,}',
+      '{"leadingZero": 01}',
+      '{"badNum": NaN}',
+      '{"badNum": Infinity}',
+      '{"a": 1} trailing',
+      '[1, 2,]',
+      '{"unterminated": "abc',
+      '{"ctrl": "a\nb"}',
+      '/* comment */ {"a": 1}',
+      '{"id":5,"result":{"isError":false, ...}}',
+      '{"a": ...}',
+      '{..., "a": 1}',
+      '{"ok": 1}\n{not valid}',
+      deep,
+    ];
+    for (const sample of invalidInputs) {
+      assert.equal(parseJsonDocument(sample).ok, false, `must reject: ${sample.slice(0, 40)}`);
+    }
+  });
+});
+
+describe('rehype build plugins', () => {
+  test('rehypeJsonCapture + rehypeJsonWrap enhance valid JSON and leave malformed or non-JSON fences untouched', () => {
+    const makePre = (lang, text) => ({
+      type: 'element',
+      tagName: 'pre',
+      properties: {},
+      children: [
+        {
+          type: 'element',
+          tagName: 'code',
+          properties: { className: [`language-${lang}`] },
+          children: [{ type: 'text', value: `${text}\n` }],
+        },
+      ],
+    });
+
+    const tree = {
+      type: 'root',
+      children: [
+        makePre('json', '{"a": 1}'),
+        makePre('json', '{broken: json'),
+        makePre('pascal', 'program hi; begin end.'),
+      ],
+    };
+
+    rehypeJsonCapture()(tree);
+    assert.equal(tree.children[0].tagName, 'div');
+    assert.equal(tree.children[0].properties.dataJsonViewerRaw, '{"a": 1}');
+    assert.equal(tree.children[1].tagName, 'pre', 'malformed JSON must stay a plain <pre>');
+    assert.equal(tree.children[2].tagName, 'pre', 'Pascal block must stay untouched');
+
+    // Simulate rehypeCode replacing the inner <pre> with a hast root fragment.
+    const innerPre = tree.children[0].children[0];
+    tree.children[0].children = [{ type: 'root', children: [innerPre] }];
+
+    rehypeJsonWrap()(tree);
+    assert.equal(tree.children[0].type, 'mdxJsxFlowElement');
+    assert.equal(tree.children[0].name, 'JsonViewer');
+    assert.equal(tree.children[0].attributes[0].value, '{"a": 1}');
+    assert.equal(tree.children[0].children[0].properties.dataJsonRawPre, 'true');
+    assert.equal(tree.children[1].tagName, 'pre');
+    assert.equal(tree.children[2].tagName, 'pre');
+  });
+
+  test('rehypeQuickStartTabs throws if a required section or choice heading is missing', () => {
+    const badTree = {
+      type: 'root',
+      children: [
+        { type: 'element', tagName: 'h2', properties: { id: 'get-the-library' }, children: [] },
+        { type: 'element', tagName: 'h3', properties: { id: 'wrong-heading' }, children: [] },
+      ],
+    };
+    assert.throws(
+      () => rehypeQuickStartTabs()(badTree, { path: '/repo/docs/guides/quick-start.md' }),
+      /expected H3 headings/,
+    );
+  });
+});
+
+describe('exported site interactive UI (Playwright)', () => {
+  let browser;
+
+  before(async () => {
+    assert.ok(fs.existsSync(path.join(outDir, 'index.html')), 'run `npm run build` before `npm test`');
+    browser = await chromium.launch();
+  });
+
+  after(async () => {
+    await browser?.close();
+  });
+
+  test('Quick Start tabs: sync, independence, URL hash updates, reload from prior hash, back/forward, TOC, search, keyboard, copy, zoom, themes', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    await page.goto(`${siteUrl}/docs/guides/quick-start/`, { waitUntil: 'networkidle' });
+
+    const installTabs = page.locator('[data-choice-tabs="build-tool"]').nth(0);
+    const buildTabs = page.locator('[data-choice-tabs="build-tool"]').nth(1);
+    const clientTabs = page.locator('[data-choice-tabs="client"]');
+
+    // Visible labels + distinct icons on every tab, and zero clipped tabs.
+    const triggerInfo = await page.locator('[data-choice-tabs] [role="tab"]').evaluateAll((els) =>
+      els.map((el) => ({
+        group: el.closest('[data-choice-tabs]')?.getAttribute('data-choice-tabs'),
+        label: el.textContent?.trim(),
+        svgMarkup: el.querySelector('svg[aria-hidden="true"]')?.outerHTML ?? '',
+      })),
+    );
+    assert.ok(triggerInfo.length > 0);
+    for (const t of triggerInfo) {
+      assert.ok(t.label && t.label.length > 0, 'tab must have a visible label');
+      assert.ok(t.svgMarkup.includes('<svg'), `tab "${t.label}" must have an icon`);
+    }
+    const clientTriggers = triggerInfo.filter((t) => t.group === 'client');
+    const clientSvgs = new Set(clientTriggers.map((t) => t.svgMarkup));
+    assert.equal(clientSvgs.size, clientTriggers.length, 'all client tabs must have distinct icons');
+    await assertAllTabsVisible(page, 'quick-start 1280 light');
+
+    // Sync Install <-> Build while Register stays independent.
+    assert.equal(await installTabs.locator('[data-choice-trigger="lwpt"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="lwpt"]').getAttribute('data-state'), 'active');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="claude-code"]').getAttribute('data-state'), 'active');
+
+    await installTabs.locator('[data-choice-trigger="plain-fpc"]').click();
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="claude-code"]').getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#install-with-plain-fpc');
+
+    await clientTabs.locator('[data-choice-trigger="antigravity"]').click();
+    assert.equal(await clientTabs.locator('[data-choice-trigger="antigravity"]').getAttribute('data-state'), 'active');
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#antigravity');
+
+    // Reload keeps page-local history.state choice and writes nothing to Web Storage.
+    const storageCounts = await page.evaluate(() => ({
+      local: Object.keys(localStorage).filter((k) => k.includes('build') || k.includes('client') || k.includes('choice')).length,
+      session: Object.keys(sessionStorage).length,
+    }));
+    assert.deepEqual(storageCounts, { local: 0, session: 0 });
+
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="antigravity"]').getAttribute('data-state'), 'active');
+
+    // Open a direct plain-FPC link -> link wins and switches BOTH Install & Build.
+    await buildTabs.locator('[data-choice-trigger="lwpt"]').click();
+    assert.equal(new URL(page.url()).hash, '#build-with-lwpt');
+    await page.goto(`${siteUrl}/docs/guides/quick-start/#build-with-plain-fpc`, { waitUntil: 'networkidle' });
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await page.locator('#build-with-plain-fpc').isVisible(), true);
+
+    // Reload from a deep-linked hash keeps plain-fpc, THEN switching tabs updates the URL hash
+    // so reloading afterward keeps the newly chosen tab instead of reverting to the prior hash.
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+
+    await buildTabs.locator('[data-choice-trigger="lwpt"]').click();
+    assert.equal(new URL(page.url()).hash, '#build-with-lwpt');
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.equal(await installTabs.locator('[data-choice-trigger="lwpt"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="lwpt"]').getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#build-with-lwpt');
+
+    // TOC click into inactive panel + back/forward across TOC hash jumps.
+    await page.locator('#nd-toc a[href="#build-with-plain-fpc"]').click();
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+
+    await page.locator('#nd-toc a[href="#t3-code"]').click();
+    assert.equal(await clientTabs.locator('[data-choice-trigger="t3-code"]').getAttribute('data-state'), 'active');
+    assert.equal(await page.locator('#t3-code').isVisible(), true);
+    await page.goBack();
+    assert.equal(new URL(page.url()).hash, '#build-with-plain-fpc');
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    await page.goForward();
+    assert.equal(new URL(page.url()).hash, '#t3-code');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="t3-code"]').getAttribute('data-state'), 'active');
+
+    // Search dialog jump into an inactive synced panel from Quick Start itself.
+    await installTabs.locator('[data-choice-trigger="lwpt"]').click();
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.locator('[role="dialog"] input').fill('Build with plain FPC');
+    const searchMatch = page
+      .locator('[role="dialog"] button, [role="dialog"] a')
+      .filter({ hasText: /Build with plain FPC/i })
+      .first();
+    await searchMatch.waitFor({ state: 'visible', timeout: 5000 });
+    await searchMatch.click();
+    await page.waitForTimeout(150);
+    assert.equal(await installTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+    assert.equal(await buildTabs.locator('[data-choice-trigger="plain-fpc"]').getAttribute('data-state'), 'active');
+
+    // Navigating away and returning via sidebar link starts clean (synchronization stays page-local).
+    await page.locator(`#nd-sidebar a[href="${basePath}/docs/guides/tools/"]`).click();
+    await page.locator('article#nd-page h1', { hasText: 'Tools' }).waitFor({ state: 'visible' });
+    await page.locator(`#nd-sidebar a[href="${basePath}/docs/guides/quick-start/"]`).click();
+    await page.locator('article#nd-page h1', { hasText: 'Quick Start' }).waitFor({ state: 'visible' });
+    assert.equal(await installTabs.locator('[data-choice-trigger="lwpt"]').getAttribute('data-state'), 'active');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="claude-code"]').getAttribute('data-state'), 'active');
+
+    // Cross-page search dialog jump from Tools into an inactive Quick Start panel (#t3-code).
+    await page.locator(`#nd-sidebar a[href="${basePath}/docs/guides/tools/"]`).click();
+    await page.locator('article#nd-page h1', { hasText: 'Tools' }).waitFor({ state: 'visible' });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.locator('[role="dialog"] input').fill('T3 Code');
+    const crossPageMatch = page
+      .locator('[role="dialog"] button, [role="dialog"] a')
+      .filter({ hasText: /T3 Code/i })
+      .first();
+    await crossPageMatch.waitFor({ state: 'visible', timeout: 5000 });
+    await crossPageMatch.click();
+    await page.locator('article#nd-page h1', { hasText: 'Quick Start' }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(150);
+    assert.equal(await clientTabs.locator('[data-choice-trigger="t3-code"]').getAttribute('data-state'), 'active');
+    assert.equal(await page.locator('#t3-code').isVisible(), true);
+
+    // Keyboard roving focus & activation in Register tabs updates URL hash too.
+    const claudeTrigger = clientTabs.locator('[data-choice-trigger="claude-code"]');
+    await claudeTrigger.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="codex"]').getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#codex');
+    await page.keyboard.press('End');
+    assert.equal(await clientTabs.locator('[data-choice-trigger="t3-code"]').getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#t3-code');
+    await page.keyboard.press('Home');
+    assert.equal(await claudeTrigger.getAttribute('data-state'), 'active');
+    assert.equal(new URL(page.url()).hash, '#claude-code');
+
+    // Copy command & copy direct panel anchor link.
+    await installTabs.locator('[data-choice-trigger="plain-fpc"]').click();
+    const expectedCmd = (
+      await page.locator('[data-choice-anchor="install-with-plain-fpc"] pre code').first().innerText()
+    ).trim();
+    await page.locator('[data-choice-anchor="install-with-plain-fpc"] button[aria-label="Copy Text"]').click();
+    const copiedCmd = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(copiedCmd.trim(), expectedCmd);
+    await page.locator('#install-with-plain-fpc button[aria-label="Copy Anchor Link"]').click();
+    const copiedAnchor = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copiedAnchor.endsWith('#install-with-plain-fpc'), `unexpected anchor URL: ${copiedAnchor}`);
+
+    // Real theme toggle (dark mode) & true 200% browser zoom (640 CSS px at 2x DPR).
+    await page.locator('button[aria-label="Toggle Theme"]').click();
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true);
+    await page.setViewportSize({ width: 640, height: 450 });
+    const zoomOverflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      inner: window.innerWidth,
+    }));
+    assert.ok(zoomOverflow.scroll <= zoomOverflow.inner + 2, `zoom overflow: ${JSON.stringify(zoomOverflow)}`);
+    await assertAllTabsVisible(page, 'quick-start 640 dark (200% zoom of 1280)');
+
+    assert.deepEqual(errors, [], `unexpected runtime errors: ${errors.join('; ')}`);
+    await context.close();
+  });
+
+  test('Interactive JSON viewer: default tree, expand/collapse, independence, stable toolbar, Raw JSON toggle, exact copy, JSONL, Unicode', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    // 1. first-conversation.md: independent JSON blocks + stable toggle/Copy positions.
+    const fcSources = readJsonFences('guides/first-conversation.md');
+    await page.goto(`${siteUrl}/docs/guides/first-conversation/`, { waitUntil: 'networkidle' });
+    const fcViewers = page.locator('[data-json-viewer="ready"]');
+    assert.equal(await fcViewers.count(), fcSources.length);
+
+    const v0 = fcViewers.nth(0);
+    const v1 = fcViewers.nth(1);
+    assert.equal(await v0.getAttribute('data-json-mode'), 'interactive');
+    assert.equal(await v1.getAttribute('data-json-mode'), 'interactive');
+
+    const beforeRawRect = await v0.getByRole('button', { name: 'Raw JSON', exact: true }).boundingBox();
+    const beforeCopyRect = await v0.getByRole('button', { name: 'Copy raw JSON', exact: true }).boundingBox();
+
+    await v0.getByRole('button', { name: 'Raw JSON', exact: true }).click();
+    assert.equal(await v0.getAttribute('data-json-mode'), 'raw');
+    assert.equal(await v1.getAttribute('data-json-mode'), 'interactive');
+    assert.equal(await v0.locator('.json-viewer-raw').isVisible(), true);
+    assert.equal(await v0.locator('.json-viewer-tree').isVisible(), false);
+
+    const afterRawRect = await v0.getByRole('button', { name: 'Raw JSON', exact: true }).boundingBox();
+    const afterCopyRect = await v0.getByRole('button', { name: 'Copy raw JSON', exact: true }).boundingBox();
+    assert.ok(Math.abs(beforeRawRect.x - afterRawRect.x) <= 1, 'Raw JSON button shifted horizontally');
+    assert.ok(Math.abs(beforeCopyRect.x - afterCopyRect.x) <= 1, 'Copy button shifted horizontally');
+
+    // Copy in Raw JSON mode matches exact original Markdown fence verbatim.
+    await v0.getByRole('button', { name: 'Copy raw JSON', exact: true }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fcSources[0]);
+
+    // Collapse/Expand in block 1 works independently and Copy in Interactive mode matches verbatim.
+    await v1.getByRole('button', { name: 'Expand all', exact: true }).click();
+    assert.equal(await v1.getByRole('button', { name: 'Collapse all', exact: true }).isVisible(), true);
+    await v1.getByRole('button', { name: 'Collapse all', exact: true }).click();
+    assert.ok((await v1.locator('.json-viewer-tree').textContent()).includes('{ 3 keys }'));
+    await v1.getByRole('button', { name: 'Copy raw JSON', exact: true }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fcSources[1]);
+
+    // 2. progress-and-logging.md: line-delimited messages + expand + exact copy.
+    const [plSource] = readJsonFences('guides/progress-and-logging.md');
+    await page.goto(`${siteUrl}/docs/guides/progress-and-logging/`, { waitUntil: 'networkidle' });
+    const plViewer = page.locator('[data-json-viewer="ready"]').first();
+    assert.ok((await plViewer.textContent()).includes('JSON · 6 messages'));
+    assert.ok((await plViewer.textContent()).includes('#6 · response (id 5)'));
+    assert.ok((await plViewer.locator('.json-viewer-tree').textContent()).includes('synced users.csv'));
+    await plViewer.getByRole('button', { name: 'Expand all', exact: true }).click();
+    assert.ok((await plViewer.locator('.json-viewer-tree').textContent()).includes('3 files synced'));
+    await plViewer.getByRole('button', { name: 'Copy raw JSON', exact: true }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), plSource);
+
+    // 3. tools.md: Unicode, extreme integers, and ordinary Pascal code blocks preserved.
+    const toolSources = readJsonFences('guides/tools.md');
+    await page.goto(`${siteUrl}/docs/guides/tools/`, { waitUntil: 'networkidle' });
+    const toolViewers = page.locator('[data-json-viewer="ready"]');
+    assert.equal(await toolViewers.count(), toolSources.length);
+    await toolViewers.nth(0).getByRole('button', { name: 'Expand all', exact: true }).click();
+    assert.ok((await toolViewers.nth(0).locator('.json-viewer-tree').textContent()).includes('-2147483648'));
+    assert.ok((await toolViewers.nth(1).locator('.json-viewer-tree').textContent()).includes('Grüße from Pascal MCP'));
+    await toolViewers.nth(1).getByRole('button', { name: 'Copy raw JSON', exact: true }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), toolSources[1]);
+    const normalCopyButtons = await page.locator('figure.shiki button[aria-label="Copy Text"]').count();
+    assert.ok(normalCopyButtons >= 1, 'expected Pascal code blocks preserved');
+
+    // A browser can deny clipboard access even on HTTPS. Keep the full text available.
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    const blocked = toolViewers.first();
+    await blocked.getByRole('button', { name: 'Copy raw JSON', exact: true }).click();
+    await blocked.getByRole('status').waitFor({ timeout: 2500 });
+    assert.equal(await blocked.getAttribute('data-json-mode'), 'raw');
+    assert.equal(await blocked.locator('pre').isVisible(), true);
+    assert.equal((await blocked.locator('pre').textContent()).trimEnd(), toolSources[0].trimEnd());
+
+    assert.deepEqual(errors, [], `unexpected runtime errors: ${errors.join('; ')}`);
+    await context.close();
+  });
+
+  test('Responsive layout: zero inner JSON overflow (default & expanded) and all tabs visible at 320px, 390px, and 200% zoom', async () => {
+    const docsWithJson = discoverDocsWithJsonFences();
+    const cases = [
+      { width: 320, height: 844, deviceScaleFactor: 1, colorScheme: 'light', label: '320 light' },
+      { width: 390, height: 844, deviceScaleFactor: 1, colorScheme: 'dark', label: '390 dark' },
+      { width: 640, height: 450, deviceScaleFactor: 2, colorScheme: 'light', label: '640 light (200% zoom)' },
+      { width: 1280, height: 900, deviceScaleFactor: 1, colorScheme: 'dark', label: '1280 dark' },
+    ];
+
+    for (const c of cases) {
+      const context = await browser.newContext({
+        viewport: { width: c.width, height: c.height },
+        deviceScaleFactor: c.deviceScaleFactor,
+        colorScheme: c.colorScheme,
+      });
+      await wireRoutes(context);
+      const page = await context.newPage();
+
+      for (const { slug } of docsWithJson) {
+        const hash = slug === 'guides/quick-start' ? '#antigravity' : '';
+        await page.goto(`${siteUrl}/docs/${slug}/${hash}`, { waitUntil: 'networkidle' });
+        if (c.colorScheme === 'dark') {
+          await page.evaluate(() => document.documentElement.classList.add('dark'));
+        }
+
+        if (slug === 'guides/quick-start') {
+          await assertAllTabsVisible(page, `${slug} (${c.label})`);
+        }
+
+        await assertNoJsonTreeOverflow(page, `${slug} default (${c.label})`);
+
+        // Expand every interactive JSON block on the page and verify zero inner overflow.
+        const expandButtons = page.locator('[data-json-viewer="ready"] button[aria-label="Expand all"]');
+        const count = await expandButtons.count();
+        for (let i = 0; i < count; i += 1) {
+          const btn = expandButtons.nth(i);
+          if (await btn.isVisible()) await btn.click();
+        }
+        await assertNoJsonTreeOverflow(page, `${slug} expanded (${c.label})`);
+      }
+
+      await context.close();
+    }
+  });
+
+  test('No-JS static fallback exposes all Quick Start panels and raw JSON to assistive tech without aria-hidden', async () => {
+    const noJsCtx = await browser.newContext({
+      javaScriptEnabled: false,
+      viewport: { width: 390, height: 844 },
+    });
+    await wireRoutes(noJsCtx);
+    const page = await noJsCtx.newPage();
+
+    // Quick Start: all panels visible and accessible in the ARIA tree.
+    await page.goto(`${siteUrl}/docs/guides/quick-start/`, { waitUntil: 'load' });
+    const qsCheck = await page.evaluate(() => {
+      const panels = [...document.querySelectorAll('.choice-tabs-panel')];
+      return {
+        total: panels.length,
+        visible: panels.filter(
+          (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0,
+        ).length,
+        ariaHidden: panels.filter((el) => el.closest('[aria-hidden="true"]') !== null).length,
+      };
+    });
+    assert.ok(qsCheck.total > 0);
+    assert.equal(qsCheck.visible, qsCheck.total, 'all Quick Start panels must be visible without JS');
+    assert.equal(qsCheck.ariaHidden, 0, 'no visible Quick Start panel may be aria-hidden');
+
+    const qsAria = await page.locator('article#nd-page').ariaSnapshot();
+    for (const expected of [
+      'Install with lwpt',
+      'Install with plain FPC',
+      'Build with lwpt',
+      'Build with plain FPC',
+      'Claude Code',
+      'Codex',
+      'Grok Bot',
+      'Antigravity',
+      'T3 Code',
+      'mcpServers',
+    ]) {
+      assert.ok(
+        qsAria.includes(expected),
+        `no-JS Quick Start ARIA snapshot missing "${expected}"`,
+      );
+    }
+
+    // First Conversation & Progress and Logging: raw JSON visible and exposed in ARIA tree.
+    for (const [slug, needle] of [
+      ['guides/first-conversation', 'server/discover'],
+      ['guides/progress-and-logging', 'synced users.csv'],
+    ]) {
+      await page.goto(`${siteUrl}/docs/${slug}/`, { waitUntil: 'load' });
+      const jsonCheck = await page.evaluate(() => {
+        const viewers = [...document.querySelectorAll('[data-json-viewer="ready"]')];
+        return viewers.map((v) => {
+          const toolbar = v.querySelector('.json-viewer-toolbar');
+          const tree = v.querySelector('.json-viewer-tree');
+          const raw = v.querySelector('.json-viewer-raw');
+          return {
+            toolbarHidden: toolbar ? getComputedStyle(toolbar).display === 'none' : false,
+            treeHidden: tree ? getComputedStyle(tree).display === 'none' : false,
+            rawVisible:
+              raw !== null &&
+              getComputedStyle(raw).display !== 'none' &&
+              raw.getBoundingClientRect().height > 0,
+            rawAriaHidden: raw !== null && raw.closest('[aria-hidden="true"]') !== null,
+          };
+        });
+      });
+      assert.ok(jsonCheck.length > 0);
+      for (const row of jsonCheck) {
+        assert.deepEqual(row, {
+          toolbarHidden: true,
+          treeHidden: true,
+          rawVisible: true,
+          rawAriaHidden: false,
+        });
+      }
+      const aria = await page.locator('article#nd-page').ariaSnapshot();
+      assert.ok(aria.includes(needle), `no-JS ${slug} ARIA snapshot missing "${needle}"`);
+    }
+
+    await noJsCtx.close();
+  });
+});

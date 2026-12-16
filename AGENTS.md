@@ -96,7 +96,6 @@ sans-I/O discipline. See
   `.lwpt/sessions/`, `.lwpt/install.lock`. The committed trees under
   `.lwpt/modules/` and `.lwpt/archives/` are deliberate (zero-install)
   — do not gitignore them.
-- Do not push or open PRs without explicit maintainer go-ahead.
 - Edit shared instructions in `AGENTS.md`; `CLAUDE.md` contains only `@AGENTS.md`.
 
 <!-- The block below is written by `lwpt agents` and quotes default URLs

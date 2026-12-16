@@ -1,7 +1,7 @@
 # Documentation
 
 [Build your first server](guides/quick-start.md) and call `greet` from
-Claude Code, Codex or Grok Bot. New to MCP? The
+one of five MCP clients. New to MCP? The
 [introduction](guides/introduction.md) explains how a client uses your Pascal code.
 
 ## Guides

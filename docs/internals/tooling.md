@@ -322,7 +322,7 @@ record: landing page + docs site in one deployment, `basePath`
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading
-  ids and the table of contents are lost — plus four site plugins:
+  ids and the table of contents are lost. Site plugins extend this preset.
   - `remark-casts` turns links to `.cast` files into the terminal
     player. It runs before `remark-repo-links`, which would otherwise
     route a `.cast` path as a page.
@@ -338,6 +338,13 @@ record: landing page + docs site in one deployment, `basePath`
     site theme; headless Chromium via playwright). No mermaid JS
     ships to the client, and the same fences render natively on
     GitHub.
+  - The Quick Start groups the Markdown subsections for Install, Build
+    and client registration into tabs. Keep their heading IDs stable so
+    direct links select the right panel. Install and Build share a choice.
+  - JSON fences keep their highlighted source and gain a collapsible
+    view. Use one JSON value or one message per line. Markdown exports
+    keep the fences, and readers without JavaScript see the source and
+    all the Quick Start options.
 - **Terminal recordings**: `.cast` files under `docs/casts/` play
   through a self-hosted asciinema-player wrapper (no CDN); the
   recordings are real captures of the built binaries — see
@@ -359,6 +366,9 @@ record: landing page + docs site in one deployment, `basePath`
   `llms.txt` entry and Markdown copy name its own URL, with only
   absolute URLs in `llms.txt`, `llms-full.txt` and the copies. No ADR
   reaches the export.
+- **Interaction tests** run after the static export. From `website/`,
+  run `npm run build` and then `npm test` to check keyboard navigation,
+  direct links, search, JSON copying and phone layouts in Chromium.
 - **Deployment** is `.github/workflows/pages.yml` (official
   `configure-pages` / `upload-pages-artifact` / `deploy-pages`
   actions): pushes to `main` touching `website/**` or `docs/**`

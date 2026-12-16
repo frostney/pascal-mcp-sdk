@@ -23,33 +23,95 @@ html {
   overflow-wrap: anywhere;
 }
 
-/* The Quick Start compares commands in single-row Markdown tables.
-   Pair each command with its own header when the article is narrow. */
-.quick-start {
-  container-type: inline-size;
+/* Quick Start choice panels: keep each panel's H3 heading compact and
+   accent-linked to its active tab so every option keeps its own direct
+   anchor link and clear visual relation without excess vertical space. */
+.choice-tabs-panel > h3[data-choice-tab-heading] {
+  margin-top: 0;
+  margin-bottom: 0.75rem;
+  padding-left: 0.625rem;
+  border-left: 2px solid #4f46e5;
+  font-size: 0.9375rem;
+  line-height: 1.4;
 }
-.quick-start table {
-  width: 100%;
-  table-layout: fixed;
+.dark .choice-tabs-panel > h3[data-choice-tab-heading] {
+  border-left-color: #818cf8;
 }
-.quick-start td code {
-  display: block;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  text-wrap: balance;
-  user-select: all;
+.choice-tabs-panel > h3[data-choice-tab-heading] button {
+  opacity: 0.55;
 }
-@container (width < 42rem) {
-  .quick-start table {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+.choice-tabs-panel > h3[data-choice-tab-heading]:hover button,
+.choice-tabs-panel > h3[data-choice-tab-heading]:focus-within button {
+  opacity: 1;
+}
+
+/* Interactive JSON viewer token palette (WCAG AA contrast in both light
+   and dark themes, aligned with the site's indigo accent and neutral grays). */
+.json-viewer {
+  --json-key: #3730a3;
+  --json-string: #047857;
+  --json-number: #b45309;
+  --json-boolean: #7e22ce;
+  --json-null: #be123c;
+}
+.dark .json-viewer {
+  --json-key: #a5b4fc;
+  --json-string: #6ee7b7;
+  --json-number: #fcd34d;
+  --json-boolean: #d8b4fe;
+  --json-null: #fda4af;
+}
+.json-key {
+  color: var(--json-key);
+}
+.json-value-string {
+  color: var(--json-string);
+}
+.json-value-number {
+  color: var(--json-number);
+}
+.json-value-boolean {
+  color: var(--json-boolean);
+}
+.json-value-null {
+  color: var(--json-null);
+}
+.json-viewer-raw .shiki,
+.json-viewer-raw .shiki span {
+  color: var(--shiki-light);
+  background-color: transparent;
+}
+.dark .json-viewer-raw .shiki,
+.dark .json-viewer-raw .shiki span {
+  color: var(--shiki-dark);
+}
+
+.choice-tabs-panel[data-hidden='true'],
+.json-viewer-tree[data-hidden='true'],
+.json-viewer-raw[data-hidden='true'] {
+  display: none;
+}
+
+/* Static / no-JS fallback: hide interactive-only controls and reveal
+   every choice panel and raw Shiki JSON block so nothing is lost when
+   scripting is disabled. */
+@media (scripting: none) {
+  .choice-tabs-list {
+    display: none;
   }
-  .quick-start :is(thead, tbody, tr) {
-    display: contents;
+  .choice-tabs-panel[data-hidden='true'] {
+    display: block;
   }
-  .quick-start :is(th, td):nth-child(1) { order: 1; }
-  .quick-start :is(th, td):nth-child(2) { order: 2; }
-  .quick-start :is(th, td):nth-child(3) { order: 3; }
+  .choice-tabs-panel + .choice-tabs-panel {
+    border-top: 1px solid var(--color-fd-border);
+  }
+  .json-viewer-toolbar,
+  .json-viewer-tree {
+    display: none;
+  }
+  .json-viewer-raw[data-hidden='true'] {
+    display: block;
+  }
 }
 
 /* Build-time Mermaid diagrams are rendered twice (light/dark inline

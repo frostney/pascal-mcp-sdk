@@ -78,4 +78,3 @@ recorded reason.
 - PR descriptions put each closing keyword on its own line
   (`Closes #N`); comma-separated keywords on one line do not
   auto-close (#25).
-- No push and no PR without explicit maintainer go-ahead.
