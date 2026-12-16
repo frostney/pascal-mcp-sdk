@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from html import escape
 from html.parser import HTMLParser
@@ -101,6 +102,12 @@ RENAME_SIMILARITY = 0.6
 # GitHub looks for pull request templates in these directories, and for
 # several issue templates in `.github/ISSUE_TEMPLATE/`.
 TEMPLATE_DIRS = ("", "docs", ".github")
+
+# Homebrew unlinks a formula's old version before it links the new one, so
+# while `brew upgrade` replaces gh, gh is missing from PATH for a few seconds.
+# A program still missing after MISSING_GRACE seconds is taken to be absent.
+MISSING_GRACE = 60
+MISSING_POLL = 1
 
 
 class CheckError(Exception):
@@ -1337,14 +1344,42 @@ def select(
     return best, problems
 
 
+def run_present(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    """subprocess.run(COMMAND), waiting up to MISSING_GRACE seconds while its program is missing from PATH.
+
+    Raises FileNotFoundError once that time has passed, or when a second
+    start in a row fails with the program on PATH: something else is
+    missing, such as the working directory or a script's interpreter.
+    """
+    give_up = time.monotonic() + MISSING_GRACE
+    found = False
+    while True:
+        try:
+            return subprocess.run(command, **options)
+        except FileNotFoundError:
+            if shutil.which(command[0]) is not None:
+                # It may have been linked just after the failed start.
+                if found:
+                    raise
+                found = True
+                continue
+            found = False
+            left = give_up - time.monotonic()
+            if left <= 0:
+                raise
+            time.sleep(min(MISSING_POLL, left))
+
+
 def gh_runner(args: list[str]) -> str | None:
     """Run gh and return its output, or None for a resource GitHub reports missing."""
     try:
-        completed = subprocess.run(
+        completed = run_present(
             ["gh", *args], text=True, encoding="utf-8", capture_output=True, timeout=60, check=False,
         )
     except FileNotFoundError as error:
-        raise CheckError("gh is not installed or not on PATH") from error
+        if shutil.which("gh") is not None:
+            raise CheckError(f"gh could not run: {error}") from error
+        raise CheckError(f"gh is not installed or not on PATH: still missing after {MISSING_GRACE}s") from error
     except subprocess.TimeoutExpired as error:
         raise CheckError("gh timed out after 60s") from error
     if completed.returncode != 0:

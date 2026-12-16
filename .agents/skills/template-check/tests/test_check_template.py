@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 sys.dont_write_bytecode = True  # Loading the script below must not cache it in the skill tree.
@@ -1712,6 +1713,47 @@ class CommandTests(unittest.TestCase):
             [(problem["kind"], problem["expected"]) for problem in result["problems"]],
             [("missing", "## Testing")],
         )
+
+
+class MissingGhTests(unittest.TestCase):
+    """While `brew upgrade` relinks gh, gh is missing from PATH for a few seconds."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.bin = Path(directory.name)
+        path = mock.patch.dict(os.environ, {"PATH": str(self.bin)})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def link_gh(self, _seconds):
+        gh = self.bin / "gh"
+        gh.write_text("#!/bin/sh\necho '{\"ok\": true}'\n")
+        gh.chmod(0o755)
+
+    def link_broken_gh(self):
+        # On PATH, but its interpreter is missing: a failure no wait mends.
+        gh = self.bin / "gh"
+        gh.write_text("#!/nonexistent/sh\n")
+        gh.chmod(0o755)
+
+    def test_gh_relinked_during_the_call_is_used(self):
+        with mock.patch.object(CHECK_TEMPLATE.time, "sleep", side_effect=self.link_gh) as sleep:
+            self.assertEqual(CHECK_TEMPLATE.gh_runner(["pr", "view", "7"]).strip(), '{"ok": true}')
+        sleep.assert_called_once_with(CHECK_TEMPLATE.MISSING_POLL)
+
+    def test_absent_gh_fails_after_the_grace(self):
+        with mock.patch.multiple(CHECK_TEMPLATE, MISSING_GRACE=0.3, MISSING_POLL=0.05):
+            started = time.monotonic()
+            with self.assertRaisesRegex(CHECK_TEMPLATE.CheckError, r"gh is not installed or not on PATH: still missing after 0.3s"):
+                CHECK_TEMPLATE.gh_runner(["pr", "view", "7"])
+        self.assertTrue(0.3 <= time.monotonic() - started < 5)
+
+    def test_gh_on_path_that_cannot_start_fails_at_once(self):
+        self.link_broken_gh()
+        with mock.patch.object(CHECK_TEMPLATE.time, "sleep", side_effect=AssertionError("no wait expected")):
+            with self.assertRaisesRegex(CHECK_TEMPLATE.CheckError, "gh could not run"):
+                CHECK_TEMPLATE.gh_runner(["pr", "view", "7"])
 
 
 if __name__ == "__main__":
