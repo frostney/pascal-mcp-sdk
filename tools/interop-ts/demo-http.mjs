@@ -1,12 +1,12 @@
-// Launches mcpdemo's Streamable HTTP binding (`--http <port>`) on a free
+// Launches a fixture's Streamable HTTP binding (`--http <port>`) on a free
 // localhost port and resolves once the listener accepts connections.
-// Shared by http-interop.mjs and tools/conformance/run.mjs; Node
+// Shared by the HTTP and Tasks interop tests and tools/conformance/run.mjs. Node
 // built-ins only, so callers need no npm install.
 
 import { spawn } from 'node:child_process';
 import { createServer, connect } from 'node:net';
 
-// Ask the kernel for a free port, release it, hand it to mcpdemo.
+// Ask the kernel for a free port, release it, hand it to the fixture.
 export function freePort() {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -39,7 +39,7 @@ async function waitUntilListening(port, timeoutMs = 5000, intervalMs = 50) {
   for (;;) {
     if (await canConnect(port)) return;
     if (Date.now() >= deadline)
-      throw new Error(`mcpdemo never listened on 127.0.0.1:${port}`);
+      throw new Error(`HTTP fixture never listened on 127.0.0.1:${port}`);
     await new Promise((resume) => setTimeout(resume, intervalMs));
   }
 }
@@ -64,7 +64,7 @@ export function stopChild(child, graceMs = 2000) {
 // Resolves with the running child once it listens. On any startup
 // failure (timeout, early exit, never listening) the child is stopped,
 // and has exited, before the promise rejects, so a failed start never
-// leaves mcpdemo running.
+// leaves the fixture running.
 // onSpawn receives the child as soon as it exists, before it is
 // ready, so a caller interrupted during startup can stop it too.
 export function startDemo(demo, port, timeoutMs = 10000, onSpawn = () => {}) {
@@ -80,7 +80,7 @@ export function startDemo(demo, port, timeoutMs = 10000, onSpawn = () => {}) {
       clearTimeout(timer);
       stopChild(child).then(() => reject(error));
     };
-    const timer = setTimeout(() => fail(new Error('mcpdemo startup timed out')), timeoutMs);
+    const timer = setTimeout(() => fail(new Error('HTTP fixture startup timed out')), timeoutMs);
     let banner = '';
     const onData = (chunk) => {
       banner += chunk.toString();
@@ -94,7 +94,7 @@ export function startDemo(demo, port, timeoutMs = 10000, onSpawn = () => {}) {
       }, fail);
     };
     child.stderr.on('data', onData);
-    child.on('error', (error) => fail(new Error(`mcpdemo failed to start: ${error.message}`)));
-    child.on('exit', (code) => fail(new Error(`mcpdemo exited early (code ${code})`)));
+    child.on('error', (error) => fail(new Error(`HTTP fixture failed to start: ${error.message}`)));
+    child.on('exit', (code) => fail(new Error(`HTTP fixture exited early (code ${code})`)));
   });
 }

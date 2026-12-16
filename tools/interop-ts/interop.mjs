@@ -1,5 +1,5 @@
 // Cross-implementation interop: the OFFICIAL stable MCP TypeScript
-// client (@modelcontextprotocol/client 2.0.0, the 2026-07-28 client)
+// client (@modelcontextprotocol/client 2.5.0, the 2026-07-28 client)
 // against pascal-mcp-sdk's mcpdemo over real stdio.
 //
 // Runs the shared modern battery (battery.mjs) twice:

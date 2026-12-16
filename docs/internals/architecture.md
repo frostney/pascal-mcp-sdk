@@ -283,8 +283,8 @@ server-initiated requests:
   carried deliberately — each kind is one builder plus one accessor,
   so a later sunset is cheap.
 
-Proven against the official client's auto-fulfilment driver in all
-three interop batteries and by `mcpsmoke`.
+The modern stdio and HTTP batteries exercise the official client's
+auto-fulfilment driver. The `mcpsmoke` battery covers the same flow.
 
 ### Per-call schema enforcement
 
