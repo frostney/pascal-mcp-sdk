@@ -35,6 +35,9 @@ Server.RegisterTool('search', 'Search the product catalog',
   `EMCPSchema` and leaves the builder unchanged.
 - `AddEnum('mode', ['fast', 'thorough'])` — a string limited to the
   listed values.
+- `AddMultiSelect('tags', ['food', 'books'])` builds an array of strings
+  drawn from those choices. This also works in an
+  [elicitation form](../reference/client-requests.md#request-entry-builders).
 - `AddArray('tags', 'string')` — an array of a primitive type
   (`string`, `number`, `integer`, `boolean`); `AddArray('points',
   ObjectSchema.AddNumber('x').AddNumber('y'))` — an array of objects.
@@ -48,7 +51,7 @@ Server.RegisterTool('search', 'Search the product catalog',
 - Properties are **required by default**; pass `False` as the
   `ARequired` argument to make one optional: the third argument of
   `AddString`, `AddNumber`, `AddInteger` and `AddBoolean`, the fourth of
-  `AddEnum`, `AddArray` and `AddObject`, after their description.
+  `AddEnum`, `AddMultiSelect`, `AddArray` and `AddObject`, after their description.
 
 ```pascal
 ObjectSchema

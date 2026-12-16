@@ -50,7 +50,7 @@ flowchart TB
     SCHEMA["MCP.Schema<br/>fluent builder +<br/>RTTI argument classes"]
     CONTENT["MCP.Content<br/>content blocks for<br/>results and messages"]
     SEAL["MCP.RequestState + MCP.Crypto<br/>requestState sealing,<br/>in-tree SHA-256 / HMAC"]
-    HELPERS["MCP.Completion + MCP.UriTemplate<br/>+ MCP.Metadata + MCP.Pagination<br/>completion requests, resource<br/>templates, icons/_meta, cursors"]
+    HELPERS["MCP.Forms + MCP.Completion + MCP.UriTemplate<br/>+ MCP.Metadata + MCP.Pagination<br/>completion requests, resource<br/>templates, icons/_meta, cursors"]
     SERVER["MCP.Server<br/>frozen registries + sessions<br/>HandleMessage(session, line) → line"]
     PROTOCOL["MCP.Protocol<br/>_meta validation, version<br/>negotiation, result stamping"]
     JSONRPC["MCP.JSONRPC<br/>JSON-RPC 2.0 parse/build<br/>MCP profile + error codes"]
@@ -68,7 +68,7 @@ flowchart TB
 
 The strict bottom-up request chain is `MCP.JSONRPC` → `MCP.Protocol` →
 `MCP.Server` → transport. `MCP.Schema`, `MCP.Content`,
-`MCP.Completion`, `MCP.UriTemplate`, `MCP.Metadata` and `MCP.Pagination`
+`MCP.Forms`, `MCP.Completion`, `MCP.UriTemplate`, `MCP.Metadata` and `MCP.Pagination`
 sit to the side of that chain: helpers `MCP.Server` consumes to build
 and enforce tool schemas, build content blocks, read completion
 requests, match resource templates, build definition metadata and make
@@ -78,6 +78,7 @@ Rules live in the layer that owns them and nowhere else:
 
 | Unit | Owns | Knows nothing about |
 | --- | --- | --- |
+| `MCP.JSONMembers` | Exact object key lookup, including present nulls, without changing the host's locale | Wire encoding, schemas |
 | `MCP.Numbers` | Exact numeric equality, integral and finite checks, and decimal identity for request ids, schemas, canonical arguments and derived event ids | Request dispatch |
 | `MCP.JSONRPC` | Message classification (request / notification / invalid), MCP's tightened id rules (string or integer, never null), batch rejection, params-must-be-object, id preservation into error replies, single-line serialization, and request-id matching (strings by value, numbers by value) | MCP methods |
 | `MCP.Protocol` | The reserved `_meta` keys, the two required per-request fields (`protocolVersion`, `clientCapabilities`), `-32602` for their absence, `-32022` (+ `supported` list) for version mismatch, the `-32021` data payload and its shape check, response-side stamping (`resultType: "complete"`, `serverInfo`), the well-formed `notifications/cancelled` and its `requestId`, capability gating (the capability an input request needs, the ones a request lacks, the automatic `-32021`), and extension identifiers | Tools and resources |
@@ -86,6 +87,7 @@ Rules live in the layer that owns them and nowhere else:
 | `MCP.Content` | The five content block shapes tool results and prompt messages carry (text, image, audio, resource link, embedded resource) and the base64 encoding of raw-bytes payloads | Dispatch, registries, bytes and streams |
 | `MCP.RequestState` | Sealing and verifying the MRTR `requestState` envelope (expiry, method, target, argument digest, audience) | Dispatch, transports |
 | `MCP.Completion` | The `completion/complete` request parameters, the target check, the static-list matcher and the capped `CompleteResult` | Registries, dispatch |
+| `MCP.Forms` | The flat field shapes shared by elicitation builders, input rounds and tasks | Tool schema policy, dispatch |
 | `MCP.UriTemplate` | RFC 6570 level-1 template validation and URI matching | Registries, readers |
 | `MCP.Metadata` | The icon, `_meta` and resource-annotation objects the registration options add to definitions, and their checks | Registries, dispatch |
 | `MCP.Pagination` | The opaque list cursor and the check of one a client sends back | Registries, dispatch |

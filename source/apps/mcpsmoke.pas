@@ -1187,6 +1187,11 @@ begin
       'MRTR round 1: resultType input_required');
     Check(PathString(Response, 'result.inputRequests.who.method') =
       'elicitation/create', 'MRTR round 1: elicitation request present');
+    // Requested schema, verified 2026-12-16 against
+    // https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#requested-schema
+    Check(PathString(Response, 'result.inputRequests.who.params.' +
+      'requestedSchema.properties.name.type') = 'string',
+      'MRTR round 1: a flat form field');
     // The handler's state leaves sealed (#89), never as plain text: the
     // MRTR page makes requestState attacker-controlled input whose
     // integrity a server MUST protect (verified 2026-11-26,

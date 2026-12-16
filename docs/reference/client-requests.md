@@ -54,10 +54,49 @@ function MCPSamplingTextRequest(const APrompt: string;
 function MCPRootsRequest: TJSONObject;
 ```
 
-The form-request schema uses the same builders as tool schemas
-(`ObjectSchema...` or a raw `TJSONObject`). `MCPSamplingTextRequest`
-is the one-prompt convenience over `MCPSamplingRequest`'s full
-params object.
+A form takes `ObjectSchema` or a raw `TJSONObject` with `type: "object"`
+and a `properties` object. Keep the fields flat. A field can be a
+string, number, integer, boolean, single choice or multiple choice.
+
+```pascal
+Request := MCPElicitFormRequest('Choose your preferences',
+  ObjectSchema.AddString('city')
+    .AddEnum('size', ['small', 'large'])
+    .AddMultiSelect('tags', ['food', 'books']));
+```
+
+Replace nested fields such as `address.city` with a top-level `city`.
+Replace unrestricted arrays with `AddMultiSelect` for enumerated
+strings. It emits `items.type = "string"` and `items.enum`. Raw forms
+also support titled choices through `oneOf` for a string or `items.anyOf`
+for an array, with a string `const` and `title` per choice.
+
+Both overloads consume the schema and raise `EMCPProtocolError` with
+`-32603` on an invalid form. The same check protects hand-built tool
+and prompt rounds and fails an invalid task before it waits for input.
+Ordinary tool schemas still accept nested objects and arrays.
+
+`MCP.Forms.MCPCheckFormSchema(Schema)` borrows the schema for the same
+check. `MCPCheckFormRequest(Params)` also requires a message and the
+schema in `requestedSchema`. Use it after identifying a form request.
+These procedures raise `EMCPProtocolError` with `-32603` on failure.
+The SDK requires an integral default on integer fields. It checks
+optional members for the chosen field shape. Extra members, such as
+a length limit on an enum, do not change that shape. All numbers
+must be finite, including numbers in examples.
+
+`MCP.Protocol.MissingInputCapability` accepts an optional fifth argument
+of type `TMCPFormCheck = procedure(AParams: TJSONData)`. The callback
+borrows the form parameters. It receives `nil` if they are missing.
+
+- An ordinary input round passes `MCPCheckFormRequest` to check each
+  form before checking that entry's capability.
+- A task first checks every request kind and mode, then checks the
+  parameters in order before waiting for input. Polls check client
+  capabilities without traversing the schemas again.
+
+`MCPSamplingTextRequest` is the one-prompt convenience over
+`MCPSamplingRequest`'s full params object.
 
 Each kind is gated on the per-request client capabilities: requesting
 a kind the client did not declare answers `-32021` instead of

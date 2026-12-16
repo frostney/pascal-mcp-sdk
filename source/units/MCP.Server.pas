@@ -1162,6 +1162,7 @@ uses
 
   MCP.Content,
   MCP.Crypto,
+  MCP.Forms,
   MCP.RequestState;
 
 // Raises EMCPServer with AProblem, after APrefix, unless AProblem is ''.
@@ -1653,6 +1654,7 @@ var
 begin
   Params := TJSONObject.Create;
   try
+    MCPCheckFormSchema(ARequestedSchema);
     Params.Add('mode', 'form');
     Params.Add('message', AMessage);
     Params.Add('requestedSchema', ARequestedSchema);
@@ -4114,7 +4116,7 @@ begin
   // Both trees are ours from here until the interim result takes them.
   try
     MissingCapability := MissingInputCapability(AInputRequests, ACtx,
-      UnknownKind, MissingMember);
+      UnknownKind, MissingMember, MCPCheckFormRequest);
   except
     AInputRequests.Free;
     AMeta.Free;

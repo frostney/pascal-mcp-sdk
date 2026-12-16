@@ -144,6 +144,9 @@ type
     // A string limited to AValues (#95).
     function AddEnum(const AName: string; const AValues: array of string;
       const ADescription: string = ''; ARequired: Boolean = True): TMCPSchema;
+    // An array of enumerated strings, including form multi-selects.
+    function AddMultiSelect(const AName: string; const AValues: array of string;
+      const ADescription: string = ''; ARequired: Boolean = True): TMCPSchema;
     // An array of AItemType ('string', 'number', 'integer' or 'boolean').
     function AddArray(const AName, AItemType: string;
       const ADescription: string = ''; ARequired: Boolean = True): TMCPSchema; overload;
@@ -298,6 +301,7 @@ implementation
 uses
   Math,
 
+  MCP.JSONMembers,
   MCP.Numbers;
 
 constructor TMCPArgs.Create;
@@ -1258,10 +1262,8 @@ begin
   Result := Self;
 end;
 
-function TMCPSchema.AddEnum(const AName: string; const AValues: array of string;
-  const ADescription: string; ARequired: Boolean): TMCPSchema;
+function EnumItems(const AName: string; const AValues: array of string): TJSONObject;
 var
-  Prop: TJSONObject;
   Values: TJSONArray;
   I: Integer;
 begin
@@ -1270,9 +1272,24 @@ begin
   Values := TJSONArray.Create;
   for I := 0 to High(AValues) do
     Values.Add(AValues[I]);
-  Prop := TJSONObject.Create;
-  Prop.Add('type', 'string');
-  Prop.Add('enum', Values);
+  Result := TJSONObject.Create(['type', 'string', 'enum', Values]);
+end;
+
+function TMCPSchema.AddEnum(const AName: string; const AValues: array of string;
+  const ADescription: string; ARequired: Boolean): TMCPSchema;
+begin
+  Result := AddPropertySchema(AName, EnumItems(AName, AValues), ADescription,
+    ARequired);
+end;
+
+function TMCPSchema.AddMultiSelect(const AName: string;
+  const AValues: array of string; const ADescription: string;
+  ARequired: Boolean): TMCPSchema;
+var
+  Prop: TJSONObject;
+begin
+  Prop := TJSONObject.Create(['type', 'array', 'items', EnumItems(AName,
+    AValues)]);
   Result := AddPropertySchema(AName, Prop, ADescription, ARequired);
 end;
 
@@ -1472,8 +1489,6 @@ end;
 function BindObject(AClass: TMCPArgsClass; AArguments: TJSONObject;
   const APrefix: string; ADepth: Integer; out AInstance: TMCPArgs;
   out AError: string): Boolean; forward;
-function MemberIndex(AObject: TJSONObject; const AName: string): Integer;
-  forward;
 
 function JoinPath(const APath, AName: string): string; forward;
 function MatchesType(AValue: TJSONData; const AType: string): Boolean;
@@ -1783,8 +1798,8 @@ begin
     begin
       // A present null is a value, not an omission: for a nested object
       // it fails the type check like any other non-object (#95 review).
-      // MemberIndex also sees a member stored as nil, a built null.
-      Index := MemberIndex(AArguments, Props^[I]^.Name);
+      // MCPMemberIndex also sees a member stored as nil, a built null.
+      Index := MCPMemberIndex(AArguments, Props^[I]^.Name);
       if Index < 0 then
       begin
         // The `default` directive is streaming metadata, not field
@@ -2111,19 +2126,6 @@ function ValidateNode(ANode: TJSONObject; AValue: TJSONData;
   const AKind, APath: string; ASeedDefaults: Boolean;
   out AError: string): Boolean; forward;
 
-// The index of member AName, -1 when absent. fpjson's IndexOfName
-// misses a member stored as nil (FPC 3.2.2), which is a present null.
-function MemberIndex(AObject: TJSONObject; const AName: string): Integer;
-begin
-  Result := AObject.IndexOfName(AName);
-  if Result >= 0 then
-    Exit;
-  for Result := 0 to AObject.Count - 1 do
-    if AObject.Names[Result] = AName then
-      Exit;
-  Result := -1;
-end;
-
 function ValidateMembers(ANode, AValue: TJSONObject;
   const AKind, APath: string; ASeedDefaults: Boolean;
   out AError: string): Boolean;
@@ -2138,7 +2140,7 @@ begin
   if (Data <> nil) and (Data.JSONType = jtArray) then
     for I := 0 to Data.Count - 1 do
       if (Data.Items[I].JSONType = jtString) and
-        (MemberIndex(AValue, Data.Items[I].AsString) < 0) then
+        (MCPMemberIndex(AValue, Data.Items[I].AsString) < 0) then
       begin
         AError := Format('Missing required %s "%s"',
           [AKind, JoinPath(APath, Data.Items[I].AsString)]);
@@ -2151,7 +2153,7 @@ begin
     for I := 0 to Properties.Count - 1 do
     begin
       // Present (a nil member is a present null) versus absent.
-      Index := MemberIndex(AValue, Properties.Names[I]);
+      Index := MCPMemberIndex(AValue, Properties.Names[I]);
       if Index < 0 then
       begin
         // Only a default that conforms is seeded, so the handler sees
