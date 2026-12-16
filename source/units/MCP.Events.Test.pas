@@ -17,6 +17,7 @@ program MCP.Events.Test;
 {$I MCP.inc}
 
 uses
+  Math,
   SysUtils,
 
   fpjson,
@@ -730,11 +731,14 @@ end;
 
 type
   TTestProbe = class
+  public
+    ElapsedMs: Integer;
     function Cancelled: Boolean;
   end;
 
 function TTestProbe.Cancelled: Boolean;
 begin
+  Inc(FakeNow, ElapsedMs);
   Result := ProbeCancelled;
 end;
 
@@ -797,6 +801,24 @@ begin
   begin
     Result.HasMore := True;
     Result.Cursor := AQuery.Cursor;
+    Exit;
+  end;
+  if (PushFault = 'finite') or (PushFault = 'infinite') then
+  begin
+    Result.Events.Add(MCPEventOccurrence('meta', '2026-11-27T10:00:00Z',
+      TJSONObject.Create(['n', 0]), TJSONObject.Create(['samples',
+      TJSONArray.Create([3.25])])));
+    if PushFault = 'infinite' then
+      TJSONArray(Result.Events.Items[0].FindPath('_meta.samples')).Add(
+        TJSONFloatNumber.Create(Infinity));
+    Exit;
+  end;
+  if PushFault = 'scan' then
+  begin
+    Inc(FakeNow, 5);
+    From := StrToInt(AQuery.Cursor) + 1;
+    Result.Cursor := IntToStr(From);
+    Result.HasMore := From < UpstreamHead;
     Exit;
   end;
   if PushFault = 'gap' then
@@ -915,6 +937,8 @@ type
     procedure TestCutoffFromTheOpening;
     procedure TestOpeningAndRetrySchedule;
     procedure TestHugeMaxAgeSaturates;
+    procedure TestFiniteOccurrence;
+    procedure TestReplayBudget;
     procedure TestHeartbeatsDuringAScan;
     procedure TestFractionalIdRefused;
   end;
@@ -1381,25 +1405,91 @@ begin
   Expect<Integer>(Pos('-9', AgeLog)).ToBe(0);
 end;
 
-// A long backlog scan keeps the granted heartbeat between pages (#126
-// review): fifty 100 ms pages on a 1 s grant send four or more.
+procedure TPushSuite.TestFiniteOccurrence;
+begin
+  PushFault := 'infinite';
+  Expect<Boolean>(Pos('-32603', Open('"name":"tick","cursor":"0",')) > 0)
+    .ToBe(True);
+  Expect<Boolean>(FStream = nil).ToBe(True);
+  Expect<string>(Captured).ToBe('');
+  PushFault := 'finite';
+  Open('"name":"tick","cursor":"0",');
+  Step(0);
+  Expect<Boolean>(Pos('"samples"', Captured) > 0).ToBe(True);
+  PushFault := 'infinite';
+  Step(1000);
+  Expect<Boolean>(Pos('notifications/events/terminated', Captured) > 0)
+    .ToBe(True);
+  Expect<Boolean>(Pos('-32603', Captured) > 0).ToBe(True);
+  Expect<Integer>(Pos('Inf', Captured)).ToBe(0);
+  Expect<Boolean>(FStream.Finished).ToBe(True);
+end;
+
+// Two 5 ms checks exhaust the 8 ms allowance. The due cursor survives
+// across steps, with a chance for other requests to run between them.
+procedure TPushSuite.TestReplayBudget;
+var
+  Reply: string;
+  Probe: TTestProbe;
+begin
+  PushFault := 'scan';
+  UpstreamHead := 6;
+  Open('"name":"tick","cursor":"0",');
+  Expect<Int64>(Step(5)).ToBe(15);
+  Expect<string>(AgeLog).ToBe('-1,-1,-1,');
+  FServer.HandleMessage(FSession,
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{' + META +
+    '}}', Reply);
+  Expect<Boolean>(Pos('"tools"', Reply) > 0).ToBe(True);
+  Expect<Int64>(Step(15)).ToBe(25);
+  Expect<Int64>(Step(25)).ToBe(1030);
+  Expect<string>(AgeLog).ToBe('-1,-1,-1,-1,-1,-1,');
+  // The page limit still bounds a check that takes no clock time.
+  PushFault := 'stall';
+  AgeLog := '';
+  Expect<Int64>(Step(1030)).ToBe(1030);
+  Expect<Integer>(Length(AgeLog)).ToBe(50 * Length('-1,'));
+  // Even the three polls leading up to a check can use up the slice.
+  // Every step with overdue work must still advance one page.
+  Probe := TTestProbe.Create;
+  try
+    Probe.ElapsedMs := 3;
+    FStream.CancelProbe := Probe.Cancelled;
+    AgeLog := '';
+    Step(1030);
+    Expect<string>(AgeLog).ToBe('-1,');
+    Step(FakeNow);
+    Expect<string>(AgeLog).ToBe('-1,-1,');
+  finally
+    FStream.CancelProbe := nil;
+    Probe.Free;
+  end;
+  FStream.Cancel;
+  AgeLog := '';
+  Step(1030);
+  Expect<string>(AgeLog).ToBe('');
+end;
+
+// Fifty 100 ms pages on a 1 s grant must still send five heartbeats
+// across the yields, each as soon as its page returns.
 procedure TPushSuite.TestHeartbeatsDuringAScan;
 var
-  Count, At: Integer;
+  I, Count: Integer;
 begin
   PushFault := 'stallslow';
   Open('"name":"tick","cursor":"0","heartbeatMs":1000,');
-  // The opening check took the clock to 100 ms.
-  Step(100);
   Count := 0;
-  At := Pos('notifications/events/heartbeat', Captured);
-  while At > 0 do
+  for I := 1 to 50 do
   begin
-    Inc(Count);
-    At := Pos('notifications/events/heartbeat', Copy(Captured, 1, MaxInt),
-      At + 1);
+    Step(I * 100);
+    Expect<Int64>(FakeNow).ToBe((I + 1) * 100);
+    if Pos('notifications/events/heartbeat', Captured) > 0 then
+    begin
+      Inc(Count);
+      Expect<Integer>(I).ToBe(Count * 10);
+    end;
   end;
-  Expect<Boolean>(Count >= 4).ToBe(True);
+  Expect<Integer>(Count).ToBe(5);
 end;
 
 // A fractional request id cannot be a subscription id: refused before
@@ -1452,6 +1542,8 @@ begin
   Test('the first page and a retry are scheduled from their check',
     TestOpeningAndRetrySchedule);
   Test('a huge maxAgeMs saturates', TestHugeMaxAgeSaturates);
+  Test('every occurrence must be writable JSON', TestFiniteOccurrence);
+  Test('elapsed time and page count bound replay work', TestReplayBudget);
   Test('heartbeats keep their interval during a long scan',
     TestHeartbeatsDuringAScan);
   Test('a fractional request id is refused', TestFractionalIdRefused);

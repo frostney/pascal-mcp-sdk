@@ -246,6 +246,10 @@ function MCPWireNumber(AValue: Double): TJSONData;
 function MCPSchemaSubsetViolation(ASchema: TJSONObject;
   AObjectRoot: Boolean): string;
 
+// True for a NaN or infinite float anywhere in AValue (borrowed),
+// including metadata and other fields outside a validated schema.
+function HasNonFiniteNumber(AValue: TJSONData): Boolean;
+
 // Checks AValue against a subset schema: types (integer means an
 // integral JSON number), required members, enum membership, nested
 // properties and array items. Members a schema does not name are

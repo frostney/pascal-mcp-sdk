@@ -198,8 +198,11 @@ gone at the next request, and the handler's `IsCancelled` is true from
 that moment, whether a request comes or not. `PollIntervalMs` (one
 second by default) is the poll interval suggested to clients.
 
-A finished task keeps its result, not its thread: the thread is freed
-at the next request to the task store.
+A call cancelled before admission runs no handler and takes no slot.
+After admission the worker checks for cancellation before every round.
+When it exits, it releases the arguments, request metadata and input
+rounds. The result or error stays readable until expiry. The next
+request to the task store frees the finished thread.
 
 Tasks live in the server's memory: they end with the process. Freeing
 the server cancels every task and waits until its handler returns,
@@ -234,7 +237,8 @@ stream's polls (every 100 ms). For a reader that falls behind, at most
 64 states wait (or one per followed task, when it follows more); past
 that, an older state of a task gives way to its newer one, so every
 task's latest state still arrives. A state still waiting when its task
-expires is dropped. Every frame carries the request's id as
+expires is dropped, even if an earlier frame in the same batch took a
+long time to write. Every frame carries the request's id as
 `_meta["io.modelcontextprotocol/subscriptionId"]`. A state waiting on a
 question the listen request did not declare what it needs for, as
 `tasks/get` would refuse it, is left out: declare `elicitation` in the

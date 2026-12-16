@@ -52,10 +52,11 @@ type
     // carrying the stream's id as MCP_SUBSCRIPTION_ID_KEY, through ASink:
     // False, with nothing written, once the stream is cancelled, unless
     // AForce, as for a frame Close must still send (#138 review: one
-    // sender for every stream).
+    // sender for every stream). A deadline uses the stream clock. Once
+    // past it the frame is skipped, leaving the stream open for others.
     function SendNotification(const AMethod: string; AParams: TJSONObject;
       ASink: TMCPLineSink; ASinkData: Pointer;
-      AForce: Boolean = False): Boolean;
+      AForce: Boolean = False; ADeadlineMs: Int64 = High(Int64)): Boolean;
   public
     // ARequestId (borrowed) is copied: the request's JSON-RPC id.
     constructor Create(ARequestId: TJSONData);
@@ -211,9 +212,10 @@ end;
 
 function TMCPStream.SendNotification(const AMethod: string;
   AParams: TJSONObject; ASink: TMCPLineSink; ASinkData: Pointer;
-  AForce: Boolean): Boolean;
+  AForce: Boolean; ADeadlineMs: Int64): Boolean;
 var
   Meta: TJSONData;
+  Line: string;
 begin
   try
     if not AForce and Cancelled then
@@ -234,7 +236,11 @@ begin
     AParams.Free;
     raise;
   end;
-  ASink(BuildNotification(AMethod, AParams), ASinkData);
+  Line := BuildNotification(AMethod, AParams);
+  // Both cancellation polling and encoding can consume the remaining
+  // lifetime of a queued task. Check after both, just before the sink.
+  if (ADeadlineMs = High(Int64)) or (Now < ADeadlineMs) then
+    ASink(Line, ASinkData);
   Result := True;
 end;
 

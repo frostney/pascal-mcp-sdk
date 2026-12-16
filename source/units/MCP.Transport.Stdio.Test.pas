@@ -79,6 +79,7 @@ type
     procedure TestStreamBackedInput;
     procedure TestCancelForOtherRequestIgnored;
     procedure TestStreamsBesideRequests;
+    procedure TestReplayBesideRequests;
     procedure TestStreamStepsWhileInputIdle;
     procedure TestStreamRefusedOverTextDriver;
     procedure TestStreamCancelledBetweenSteps;
@@ -96,11 +97,12 @@ var
   // (#126).
   CallLog: string;
 
-function PingHandler(AArguments: TJSONObject;
-  const ACtx: TMCPRequestContext): TMCPToolResult;
+  CloseOnPing: Boolean;
+  ReplayTime: Int64;
+
+function ReplayClock: Int64;
 begin
-  CallLog := CallLog + '|ping';
-  Result := MCPTextResult('pong');
+  Result := ReplayTime;
 end;
 
 var
@@ -128,6 +130,15 @@ procedure ClosePipeOnce;
 begin
   if InterLockedExchange(PipeOpen, 0) = 1 then
     FileClose(PipeWriter);
+end;
+
+function PingHandler(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  CallLog := CallLog + '|ping';
+  if CloseOnPing then
+    ClosePipeOnce;
+  Result := MCPTextResult('pong');
 end;
 
 type
@@ -177,6 +188,7 @@ var
   From, Last, I: Integer;
 begin
   Inc(BeatCalls);
+  Inc(ReplayTime, 5);
   CallLog := CallLog + ACtx.RequestId.AsString;
   if BeatCalls = BeatCloseAt then
   begin
@@ -402,6 +414,8 @@ begin
   BeatGrowAt := 0;
   BeatSawCancel := False;
   CallLog := '';
+  CloseOnPing := False;
+  ReplayTime := 0;
   WaiterOutcome := '';
   WaiterOutcomes := '';
   FDir := GetTempDir + 'pascal-mcp-sdk-stdio-test' + PathDelim;
@@ -945,15 +959,16 @@ var
   Output: string;
   Lines: TStringList;
 begin
-  // Over a pipe: the end of input ends every stream, so stdin stays
-  // open while they run.
+  // EOF ends every stream. Close from the ping after both streams
+  // have opened, even on a busy runner. The timeout only bounds a stall.
+  CloseOnPing := True;
   Output := RunPipe(StreamLine('"a"', '"cursor":"0",') + #10 +
     StreamLine('"c"', '"arguments":{"more":true},') + #10 +
     StreamLine('"b"', '') + #10 +
     '{"jsonrpc":"2.0","method":"notifications/cancelled","params":' +
     '{"requestId":"c"}}' + #10 +
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":' +
-    '"ping",' + META_MODERN + '}}' + #10, 300);
+    '"ping",' + META_MODERN + '}}' + #10, 5000);
   // Stream c, which always has more, was cancelled by the line already
   // waiting: its probe took it before c wrote anything, and c was never
   // checked again.
@@ -982,6 +997,34 @@ begin
   finally
     Lines.Free;
   end;
+end;
+
+// Two backlogs whose providers cost five milliseconds per page. Both
+// make progress and the waiting request runs before either drains.
+procedure TStdioLoop.TestReplayBesideRequests;
+const
+  BACKLOG = '"cursor":"0","arguments":{"more":true},';
+var
+  Output: string;
+  Ping: Integer;
+begin
+  CloseOnPing := True;
+  MCPStreamClock := @ReplayClock;
+  try
+    Output := RunPipe(StreamLine('"a"', BACKLOG) + #10 +
+      StreamLine('"b"', BACKLOG) + #10 +
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":' +
+      '"ping",' + META_MODERN + '}}' + #10, 5000);
+  finally
+    MCPStreamClock := nil;
+  end;
+  Ping := Pos('|ping', CallLog);
+  Expect<Boolean>((Ping > 0) and (Ping <= 16)).ToBe(True);
+  Expect<Boolean>(Pos('aa', CallLog) > 0).ToBe(True);
+  Expect<Boolean>(Pos('bb', CallLog) > 0).ToBe(True);
+  Expect<Boolean>(Pos('/subscriptionId" : "a"', Output) > 0).ToBe(True);
+  Expect<Boolean>(Pos('/subscriptionId" : "b"', Output) > 0).ToBe(True);
+  Expect<Boolean>(Pos('"id" : 3', Output) > 0).ToBe(True);
 end;
 
 // The loop waits for input no longer than the stream's next check: with
@@ -1055,11 +1098,12 @@ end;
 // depend on timing (#132).
 procedure TStdioLoop.TestStreamCancelledBetweenSteps;
 begin
+  CloseOnPing := True;
   RunPipe('{"jsonrpc":"2.0","id":5,"method":"test/parkopen","params":{' +
     META_MODERN + '}}' + #10 + '{"jsonrpc":"2.0","method":' +
     '"notifications/cancelled","params":{"requestId":5}}' + #10 +
     '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":' +
-    '"ping",' + META_MODERN + '}}' + #10, 300);
+    '"ping",' + META_MODERN + '}}' + #10, 5000);
   // Its first step, its end, then the ping.
   Expect<string>(CallLog).ToBe('sx|ping');
 end;
@@ -1302,6 +1346,7 @@ begin
   Test('a last line without LF is served', TestLastLineWithoutNewline);
   Test('push streams share stdout with requests; a cancelled one stops',
     TestStreamsBesideRequests);
+  Test('two replays leave time for an ordinary request', TestReplayBesideRequests);
   Test('a stream is stepped while stdin is open and idle',
     TestStreamStepsWhileInputIdle);
   Test('a Text with its own driver cannot stream: -32026',

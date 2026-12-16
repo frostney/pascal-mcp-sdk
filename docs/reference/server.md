@@ -581,6 +581,11 @@ schema types (booleans, and an array of strings for
 `resourceSubscriptions`) and a string or integer id (`-32602`
 otherwise), and a transport that can stream (`-32603`, as over
 the in-process test client); a classic-handshake client gets `-32601`.
+During `Agree` and `Open`, log and progress calls do nothing. A source
+can refuse the request without opening a stream. A feed can use
+`QueueUntil` to transfer its params with a deadline in `MCPNowMs` units.
+The stream checks that deadline before each send and keeps it off the wire.
+
 The stream sends `notifications/subscriptions/acknowledged` first, with
 the agreed filter, then what its feeds collect, every frame with
 `_meta["io.modelcontextprotocol/subscriptionId"]` set to the request's

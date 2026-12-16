@@ -237,8 +237,10 @@ type
     // second pthread_join is undefined).
     WorkerDone, Joined: Boolean;
     Worker: TTaskWorker; // owned
-    constructor Create(AOwner: TMCPTasks);
+    constructor Create(AOwner: TMCPTasks; const AToolName: string;
+      AArguments: TJSONObject; const ACtx: TMCPRequestContext);
     destructor Destroy; override;
+    procedure ReleaseInputs;
     function Terminal: Boolean;
     // Under the lock.
     procedure SetStatus(AStatus: TTaskStatus; const AMessage: string = '');
@@ -326,27 +328,51 @@ end;
 
 { TTaskEntry }
 
-constructor TTaskEntry.Create(AOwner: TMCPTasks);
+constructor TTaskEntry.Create(AOwner: TMCPTasks; const AToolName: string;
+  AArguments: TJSONObject; const ACtx: TMCPRequestContext);
 begin
   inherited Create;
   Owner := AOwner;
+  ToolName := AToolName;
+  Arguments := TJSONObject(AArguments.Clone);
+  if ACtx.Meta <> nil then
+    Meta := TJSONObject(ACtx.Meta.Clone)
+  else
+    Meta := TJSONObject.Create;
   KeyMap := TJSONObject.Create;
   UsedKeys := TJSONObject.Create;
+  // A retry brings its answers and state to the handler's first round.
+  if ACtx.InputResponses <> nil then
+    NextResponses := TJSONObject(ACtx.InputResponses.Clone);
+  NextState := ACtx.RequestState;
+  ClientName := ACtx.ClientName;
+  ClientVersion := ACtx.ClientVersion;
 end;
 
 destructor TTaskEntry.Destroy;
 begin
   Worker.Free;
-  Arguments.Free;
-  Meta.Free;
+  ReleaseInputs;
   CallResult.Free;
   Error.Free;
-  Pending.Free;
-  KeyMap.Free;
-  Answers.Free;
-  UsedKeys.Free;
-  NextResponses.Free;
   inherited Destroy;
+end;
+
+// Once the worker has stopped using them, none of these fields is
+// needed to read, cancel or repeat a terminal snapshot.
+procedure TTaskEntry.ReleaseInputs;
+begin
+  FreeAndNil(Arguments);
+  FreeAndNil(Meta);
+  FreeAndNil(Pending);
+  FreeAndNil(KeyMap);
+  FreeAndNil(Answers);
+  FreeAndNil(UsedKeys);
+  FreeAndNil(NextResponses);
+  NextState := '';
+  ClientName := '';
+  ClientVersion := '';
+  ToolName := '';
 end;
 
 function TTaskEntry.Terminal: Boolean;
@@ -729,8 +755,12 @@ begin
     end;
   finally
     System.EnterCriticalSection(FEntry.Owner.FLock);
-    FEntry.WorkerDone := True;
-    System.LeaveCriticalSection(FEntry.Owner.FLock);
+    try
+      FEntry.ReleaseInputs;
+      FEntry.WorkerDone := True;
+    finally
+      System.LeaveCriticalSection(FEntry.Owner.FLock);
+    end;
   end;
 end;
 
@@ -1055,69 +1085,62 @@ begin
     Exit(nil);
   end;
 
+  // The transport may read a cancellation or raise while polling.
+  // Poll outside the store lock, before copying inputs and once more
+  // before admission. A non-nil placeholder prevents a synchronous
+  // tool call. The cancelled dispatch drops it.
+  if ACtx.IsCancelled then
+    Exit(TJSONObject.Create);
+  Entry := TTaskEntry.Create(Self, AToolName, AArguments, ACtx);
   Result := nil;
   try
+    if ACtx.IsCancelled then
+      Exit(TJSONObject.Create);
     System.EnterCriticalSection(FLock);
     try
       Purge;
-      // No task goes before its ttlMs ends (wire-fields: no early expiry),
-      // so a full store takes no new one, nor one that is shutting down
-      // (#82 review).
       Full := FDraining or (ActiveCount >= FMaxActive) or
         (FTasks.Count >= FMaxKept);
-      if Full and (Support = tsRequired) then
-        raise EMCPProtocolError.Create(JSONRPC_INTERNAL_ERROR,
-          'Too many tasks are running; try again later');
-      if not Full then
+      if Full then
       begin
-        Entry := TTaskEntry.Create(Self);
+        if Support = tsRequired then
+          raise EMCPProtocolError.Create(JSONRPC_INTERNAL_ERROR,
+            'Too many tasks are running; try again later');
+        Exit;
+      end;
+      Entry.Id := NewTaskId;
+      Entry.CreatedMs := MCPNowMs;
+      // Saturating: a ttlMs past the clock's range never ends.
+      if Entry.CreatedMs > High(Int64) - FTtlMs then
+        Entry.DeadlineMs := High(Int64)
+      else
+        Entry.DeadlineMs := Entry.CreatedMs + FTtlMs;
+      Entry.CreatedAt := UtcStamp;
+      Entry.SetStatus(tkWorking);
+      Result := Entry.Snapshot(False);
+      try
+        Result.Add('resultType', 'task');
+        Entry.Worker := TTaskWorker.Create(Entry);
+        FTasks.Add(Entry);
         try
-          Entry.Id := NewTaskId;
-          Entry.ToolName := AToolName;
-          Entry.Arguments := TJSONObject(AArguments.Clone);
-          if ACtx.Meta <> nil then
-            Entry.Meta := TJSONObject(ACtx.Meta.Clone)
-          else
-            Entry.Meta := TJSONObject.Create;
-          // A call that retries an input round brings its answers and
-          // state to the handler's first run, as a synchronous call would.
-          if ACtx.InputResponses <> nil then
-            Entry.NextResponses := TJSONObject(ACtx.InputResponses.Clone);
-          Entry.NextState := ACtx.RequestState;
-          Entry.ClientName := ACtx.ClientName;
-          Entry.ClientVersion := ACtx.ClientVersion;
-          Entry.CreatedMs := MCPNowMs;
-          // Saturating: a ttlMs past the clock's range never ends.
-          if Entry.CreatedMs > High(Int64) - FTtlMs then
-            Entry.DeadlineMs := High(Int64)
-          else
-            Entry.DeadlineMs := Entry.CreatedMs + FTtlMs;
-          Entry.CreatedAt := UtcStamp;
-          Entry.SetStatus(tkWorking);
-          Entry.Worker := TTaskWorker.Create(Entry);
+          Entry.Worker.Start;
         except
-          Entry.Free;
+          FTasks.Remove(Entry);
           raise;
         end;
-        // Readable before the CreateTaskResult goes out (Task Creation).
-        FTasks.Add(Entry);
-        Result := Entry.Snapshot(False);
-        Result.Add('resultType', 'task');
-        // A call cancelled already never sends its taskId, so its task
-        // would run where no client can cancel it: it starts cancelled
-        // (#82 review).
-        if ACtx.IsCancelled then
-        begin
-          Entry.SetStatus(tkCancelled, 'The client cancelled the request');
-          Release(Entry);
-        end;
-        Entry.Worker.Start;
+        Entry := nil; // The store now owns it.
+      except
+        Release(Entry);
+        Result.Free;
+        raise;
       end;
     finally
       System.LeaveCriticalSection(FLock);
     end;
   finally
-    // Reaped on every way out, errors included (#82 review).
+    // A failed start can leave a suspended worker. Never join it while
+    // holding the lock its first round needs.
+    Entry.Free;
     Reap;
   end;
 end;
@@ -1492,8 +1515,8 @@ begin
   // every task's latest state (#138 review).
   if FQueue.Count >= FCapacity then
     Evict(AEntry.Id);
-  FQueue.Add(TJSONObject.Create(['method', 'notifications/tasks', 'params',
-    AEntry.Snapshot(True), 'deadline', AEntry.DeadlineMs]));
+  QueueUntil(FQueue, 'notifications/tasks', AEntry.Snapshot(True),
+    AEntry.DeadlineMs);
 end;
 
 function QueuedTaskId(AItem: TJSONData): string;
@@ -1525,7 +1548,6 @@ end;
 procedure TTaskFeed.Collect(AOut: TJSONArray);
 var
   Tasks: TMCPTasks;
-  Item: TJSONObject;
 begin
   Tasks := FTasks;
   if Tasks = nil then
@@ -1533,16 +1555,7 @@ begin
   System.EnterCriticalSection(Tasks.FLock);
   try
     while FQueue.Count > 0 do
-    begin
-      Item := TJSONObject(FQueue.Extract(0));
-      if MCPNowMs >= Item.Get('deadline', Int64(0)) then
-        Item.Free
-      else
-      begin
-        Item.Delete('deadline');
-        AOut.Add(Item);
-      end;
-    end;
+      AOut.Add(FQueue.Extract(0));
   finally
     System.LeaveCriticalSection(Tasks.FLock);
   end;
