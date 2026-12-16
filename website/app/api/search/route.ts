@@ -18,7 +18,9 @@ const referenceOptions: StructureOptions = {
     if (node.type !== 'code') return stringify.call(this, node, ctx);
     if (node.lang !== 'pascal') return '';
     const names = new Set<string>();
-    for (const [, name] of node.value.matchAll(/^\s*(?:function|procedure)\s+([A-Za-z_][A-Za-z_0-9]*)\b/gm)) {
+    // A declaration can include the owner, e.g. TMCPSession.SetCancellationPoll.
+    const declaration = /^\s*(?:function|procedure)\s+(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\b/gm;
+    for (const [, name] of node.value.matchAll(declaration)) {
       names.add(name);
     }
     for (const name of names) ctx.addContent({ heading: undefined, content: '`' + name + '`' });

@@ -469,10 +469,25 @@ else {
       .map((doc) => doc.content));
     visit(parse(read(page.source)), 'code', (node) => {
       if (node.lang !== 'pascal') return;
-      for (const [, name] of node.value.matchAll(/^\s*(?:function|procedure)\s+([A-Za-z_][A-Za-z_0-9]*)\b/gm)) {
+      for (const line of node.value.split('\n')) {
+        const [kind, qualified] = line.trim().split(/[\s(:;]+/, 2);
+        if (!['function', 'procedure'].includes(kind) || !qualified) continue;
+        const name = qualified.split('.').at(-1);
         if (!routines.has('`' + name + '`')) fail(`api/search: ${name} missing from ${page.slug}`);
       }
     });
+  }
+  // A qualified declaration must lead to the method's section, even
+  // when its owner or a namesake also occurs elsewhere in the reference.
+  for (const [section, methods] of [
+    ['introspection-and-the-sans-io-seam', ['SetCancellationPoll', 'IsActiveRequestId', 'CancelsActiveRequest']],
+    ['long-lived-requests', ['ShuttingDown', 'Cancelled']],
+  ]) {
+    const url = `/docs/reference/server#${section}`;
+    for (const name of methods) {
+      if (!entries.some((doc) => doc.url === url && doc.content === '`' + name + '`'))
+        fail(`api/search: ${name} missing from ${url}`);
+    }
   }
   for (const entry of new Set(entries.map((doc) => doc.url))) {
     const [route, fragment] = entry.split('#');
