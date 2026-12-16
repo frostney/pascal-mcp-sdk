@@ -9,7 +9,7 @@ name: lwpt weekly bump
 # lwpt.cfg/lwpt.lock and committed zero-install trees
 # (.lwpt/modules + .lwpt/archives, stale archives pruned), and the
 # regenerated AGENTS.md command block. No workflow file changes, so
-# the job's GITHUB_TOKEN can push it.
+# the publisher needs only contents and pull requests write access.
 #
 # Dependabot was evaluated and cannot do this (2026-08-15): it has no
 # custom/regex version managers, cannot track releases of an
@@ -26,9 +26,8 @@ name: lwpt weekly bump
 # needs a migration, as 0.5.1 → 0.6.0 and 0.8.0's lockfile v4 did) is
 # the signal to migrate by hand.
 #
-# The pull_request runs of a PR opened or updated with GITHUB_TOKEN
-# wait for approval: a maintainer starts the PR's CI with "Approve
-# workflows to run" in its merge box.
+# Use the same repository App as the skills refresh. Its pull requests
+# trigger CI directly. The workflow token stays read-only in both jobs.
 #
 # Cadence: weekly (Mondays 07:17 UTC; GitHub delays or drops scheduled
 # runs queued at :00). Manual trigger available via workflow_dispatch.
@@ -141,8 +140,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -187,9 +185,20 @@ jobs:
             exit 1
           fi
 
+      - name: Create a token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SKILLS_APP_ID }}
+          private-key: ${{ secrets.SKILLS_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open or update PR
         uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
+          token: ${{ steps.app-token.outputs.token }}
           branch: chore/lwpt-bump
           add-paths: |
             lwpt.toml
@@ -207,11 +216,9 @@ jobs:
             `lwpt.cfg`/`lwpt.lock` and committed zero-install trees (stale
             archives pruned), and the refreshed AGENTS.md command block.
 
-            `lwpt install --frozen` was verified during the bump. CI on a PR
-            this workflow opens waits for approval: start it with **Approve
-            workflows to run** in the merge box, review the
+            The bump passed `lwpt install --frozen`. The repository App
+            starts the pull request checks automatically. Review the
             [release notes](https://github.com/frostney/lwpt/releases/tag/${{ needs.bump.outputs.version }}),
             and merge only once the full gate passes.
 
             Cron: weekly, Mondays 07:17 UTC. See `.github/workflows/lwpt-bump.yml`.
-          labels: automated

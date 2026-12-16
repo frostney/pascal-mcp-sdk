@@ -150,9 +150,12 @@ The checks a PR needs to merge are listed in
 - **lwpt-bump.yml** — weekly (Mondays) and on demand: opens a PR
   when the Homebrew tap's lwpt is newer than the pin, carrying the
   complete bump (the pin, the regenerated lockfile, zero-install trees
-  and AGENTS.md command block). A failing run means the new release
-  needs a migration by hand. CI on the PR it opens waits for a
-  maintainer's **Approve workflows to run**.
+  and AGENTS.md command block). A failed build can mean the release
+  needs a migration by hand. Only the publish job uses the same App
+  as the skills refresh, after checking the artifact. Its token is
+  limited to this repository, with write access to contents and pull
+  requests. The PR checks start automatically. A rerun updates the
+  existing `chore/lwpt-bump` PR.
 - **update-project-skills.yml** — weekly (Mondays) and on demand: a
   thin caller of known-good-route's reusable workflow that refreshes
   the skills `skills-lock.json` lists and opens a draft PR when they
