@@ -5,6 +5,8 @@ runs:
   steps:
     - uses: frostney/fpc-toolchain@710f83946e9392ed85dd3606b16b523730cf604a # 3.3.1-b17
       with:
+        # Nested actions can receive an empty github.action_repository.
+        repository: frostney/fpc-toolchain
         version: 3.3.1-b17
     - name: Verify the compiler and run both build modes
       shell: bash
