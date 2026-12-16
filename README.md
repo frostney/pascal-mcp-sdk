@@ -9,8 +9,8 @@ plain FPC. Connect Claude Code, Codex or Grok Bot and call `greet`.
 
 ## Install
 
-SDK 4.0.0 supports FPC 3.2.2 and 3.2.4. The development branch also tests
-[FPC 3.3.1 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+SDK 4.0.1 supports FPC 3.2.2, 3.2.4 and
+[3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
 
 In an existing [lwpt](https://github.com/frostney/lwpt) project, add the SDK.
 

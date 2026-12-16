@@ -132,12 +132,12 @@ export default async function HomePage() {
         <h2 className="text-xl font-semibold mb-3 text-center">Install the SDK</h2>
         <div className="rounded-lg border bg-fd-card p-4 text-sm flex flex-col gap-3">
           <p>
-            SDK 4.0.0 supports FPC 3.2.2 and 3.2.4. The development branch also tests{' '}
+            SDK 4.0.1 supports FPC 3.2.2, 3.2.4 and{' '}
             <a
               href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17"
               className="underline"
             >
-              FPC 3.3.1 from fpc-toolchain
+              3.3.1 build 17 from fpc-toolchain
             </a>
             .
           </p>

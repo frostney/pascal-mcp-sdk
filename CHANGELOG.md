@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to pascal-mcp-sdk are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are generated from Conventional Commits by git-cliff.
+## [4.0.1] - 2026-12-16
+
+### Bug Fixes
+
+- support FPC 3.3.1 and simplify the first MCP tool call (#169)
+
 ## [4.0.0] - 2026-12-16
 
 ### Breaking Changes

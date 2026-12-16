@@ -12,9 +12,9 @@ and build there. A path on your laptop won't work there.
 
 Install [Free Pascal](https://www.freepascal.org/download.html) with its FCL
 packages (`apt install fpc` on Debian or `brew install fpc` on macOS).
-Use FPC 3.2.2 or 3.2.4 for SDK 4.0.0. The development branch also tests
-[FPC 3.3.1, build 17](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
-Check your compiler with `fpc -iW`.
+With SDK 4.0.1, use FPC 3.2.2, 3.2.4 or
+[3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+Run `fpc -iW` to check. Build 17 prints `3.3.1+17`.
 
 ## Get the library
 
