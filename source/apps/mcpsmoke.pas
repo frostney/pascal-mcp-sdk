@@ -349,6 +349,77 @@ begin
   end;
 end;
 
+// Exercise both sides of the published range over the real stdio pipe.
+procedure IntegerBoundsBattery(AFixture: TProcess);
+var
+  Reply: TJSONObject;
+  Tools: TJSONData;
+  Tool: TJSONObject;
+  I: Integer;
+  Published: Boolean;
+
+  procedure CheckCall(const AArguments: string; AExpected: Integer;
+    const AError: string = '');
+  var
+    Answer: TJSONObject;
+    IsError: TJSONData;
+    Ok: Boolean;
+  begin
+    Answer := RoundTrip(AFixture,
+      '{"jsonrpc":"2.0","id":61,"method":"tools/call","params":{' +
+      '"name":"fixture_steps","arguments":' + AArguments + ',' +
+      META_MODERN + '}}');
+    try
+      IsError := FindPath(Answer, 'result.isError');
+      Ok := (IsError <> nil) and (IsError.JSONType = jtBoolean) and
+        (IsError.AsBoolean = (AError <> ''));
+      if AError = '' then
+        Ok := Ok and (PathInt(Answer, 'result.structuredContent') = AExpected)
+      else
+        Ok := Ok and (FindPath(Answer, 'result.structuredContent') = nil) and
+          (Pos(AError, PathString(Answer, 'result.content[0].text')) > 0);
+      Check(Ok, 'bounds: fixture_steps ' + AArguments);
+    finally
+      Answer.Free;
+    end;
+  end;
+
+begin
+  Reply := RoundTrip(AFixture,
+    '{"jsonrpc":"2.0","id":60,"method":"tools/list","params":{' +
+    META_MODERN + '}}');
+  try
+    Published := False;
+    Tools := FindPath(Reply, 'result.tools');
+    if (Tools <> nil) and (Tools.JSONType = jtArray) then
+      for I := 0 to Tools.Count - 1 do
+      begin
+        if Tools.Items[I].JSONType <> jtObject then
+          Continue;
+        Tool := TJSONObject(Tools.Items[I]);
+        if Tool.Get('name', '') = 'fixture_steps' then
+        begin
+          Published :=
+            (PathInt(Tool, 'inputSchema.properties.steps.minimum') = 1) and
+            (PathInt(Tool, 'inputSchema.properties.steps.maximum') = 200) and
+            (PathInt(Tool, 'inputSchema.properties.steps.default') = 100) and
+            (PathInt(Tool, 'outputSchema.minimum') = 1) and
+            (PathInt(Tool, 'outputSchema.maximum') = 200);
+          Break;
+        end;
+      end;
+    Check(Published, 'bounds: tools/list advertises both ranges and the default');
+  finally
+    Reply.Free;
+  end;
+  CheckCall('{"steps":1}', 1);
+  CheckCall('{"steps":200}', 200);
+  CheckCall('{}', 100);
+  CheckCall('{"steps":0}', 0, 'Argument "steps" must be at least 1');
+  CheckCall('{"steps":201}', 0, 'Argument "steps" must be at most 200');
+  CheckCall('{"badOutput":true}', 0, 'Structured output must be at most 200');
+end;
+
 procedure FixtureContentBattery;
 const
   // The fixture's complete one-frame WAV, written out literally.
@@ -403,6 +474,8 @@ begin
       #$F0#$9F#$98#$80 + '", "mimeType" : "text/plain"', ResponseLine) > 0),
       'content: resource link (MCPResourceLink), UTF-8 byte-exact');
     Response.Free;
+
+    IntegerBoundsBattery(Fixture);
 
     // Non-object structured output and its JSON text block (#91).
     Response := RoundTripWithLine(Fixture,
