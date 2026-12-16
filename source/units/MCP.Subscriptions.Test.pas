@@ -20,6 +20,7 @@ uses
   MCP.Server,
   MCP.Streams,
   MCP.Subscriptions,
+  MCP.Testing,
   TestingPascalLibrary;
 
 const
@@ -74,6 +75,9 @@ type
   public
     procedure SetupTests; override;
     procedure TestNoSource;
+    procedure TestClientStream;
+    procedure TestClientOpeningErrors;
+    procedure TestClientStepFailure;
     procedure TestRequestChecks;
     procedure TestQuietSetup;
     procedure TestAcknowledgmentFirst;
@@ -415,12 +419,149 @@ begin
   Expect<Boolean>(FStream <> nil).ToBe(True);
 end;
 
+procedure TListenSuite.TestClientStream;
+const
+  Filter = '{"notifications":{"ticks":2}}';
+var
+  Driver, Other: TMCPTestStream;
+  Client: TMCPTestClient;
+begin
+  AddSubscriptionSource(FServer, TTickSource.Create);
+  MCPSetMaxListeners(FServer, 1);
+  MCPStreamClock := nil;
+  Client := TMCPTestClient.Create(FServer);
+  try
+    Driver := Client.OpenStream('subscriptions/listen', Filter, @TestClock);
+    try
+      Expect<Boolean>(Client.Session.StreamHost = nil).ToBe(True);
+      Expect<string>(Client.LastResponseLine).ToBe('');
+      Expect<Integer>(Driver.Frames.Count).ToBe(0);
+      Expect<Int64>(Driver.Step).ToBe(5000 + MCP_SUBSCRIPTION_POLL_MS);
+      Expect<Integer>(Driver.Frames.Count).ToBe(2);
+      Expect<string>(Driver.Frames[0]).ToBe(
+        '{ "jsonrpc" : "2.0", "method" : ' +
+        '"notifications/subscriptions/acknowledged", "params" : { ' +
+        '"notifications" : { "ticks" : 2 }, "_meta" : { ' +
+        '"io.modelcontextprotocol/subscriptionId" : 1 } } }');
+      Expect<Boolean>(Pos('"label" : "Gr' + #$C3#$BC + #$C3#$9F + 'e"',
+        Driver.Frames[1]) > 0).ToBe(True);
+      Expect<Integer>(Client.Notifications.Count).ToBe(0);
+      Driver.Cancel;
+      Driver.Close;
+      Expect<Boolean>(Driver.Finished).ToBe(True);
+      Expect<Int64>(Driver.Step).ToBe(High(Int64));
+      Expect<Integer>(Driver.Frames.Count).ToBe(2);
+      // The slot is available even while the caller keeps the old frames.
+      Other := Client.OpenStream('subscriptions/listen', Filter);
+      try
+        Other.Close;
+        Other.Close;
+        Expect<Boolean>(Other.Finished).ToBe(True);
+        Expect<Integer>(Other.Frames.Count).ToBe(2);
+        Expect<Boolean>(Pos('acknowledged', Other.Frames[0]) > 0).ToBe(True);
+        Expect<Boolean>(Pos('"id" : 2, "result"', Other.Frames[1]) > 0)
+          .ToBe(True);
+      finally
+        Other.Free;
+      end;
+      Client.OpenStream('subscriptions/listen', Filter).Free;
+      Client.OpenStream('subscriptions/listen', Filter).Free;
+    finally
+      Driver.Free;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
+function BrokenClock: Int64;
+begin
+  raise EAbort.Create('clock stopped');
+end;
+
+procedure TListenSuite.TestClientStepFailure;
+const
+  FILTER = '{"notifications":{"ticks":1}}';
+var
+  Driver: TMCPTestStream;
+  Client: TMCPTestClient;
+  Failed: Boolean;
+begin
+  AddSubscriptionSource(FServer, TTickSource.Create);
+  MCPSetMaxListeners(FServer, 1);
+  Client := TMCPTestClient.Create(FServer);
+  try
+    Driver := Client.OpenStream('subscriptions/listen', FILTER, @BrokenClock);
+    try
+      Failed := False;
+      try
+        Driver.Step;
+      except
+        on E: EAbort do
+          Failed := E.Message = 'clock stopped';
+      end;
+      Expect<Boolean>(Failed).ToBe(True);
+      Expect<Boolean>(Driver.Finished).ToBe(True);
+      Expect<Integer>(Driver.Frames.Count).ToBe(2);
+      // The old handle is still readable but cannot hold the only slot.
+      Client.OpenStream('subscriptions/listen', FILTER).Free;
+      Expect<Int64>(Driver.Step).ToBe(High(Int64));
+    finally
+      Driver.Free;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TListenSuite.TestClientOpeningErrors;
+var
+  Client: TMCPTestClient;
+
+  procedure Fails(const AMethod, AParams, AExpected: string);
+  var
+    Problem: string;
+  begin
+    Problem := '';
+    try
+      Client.OpenStream(AMethod, AParams).Free;
+    except
+      on E: EMCPTesting do
+        Problem := E.Message;
+    end;
+    Expect<Boolean>(Pos(AExpected, Problem) > 0).ToBe(True);
+    Expect<Boolean>(Client.Session.StreamHost = FHost).ToBe(True);
+  end;
+
+begin
+  AddSubscriptionSource(FServer, TTickSource.Create);
+  Client := TMCPTestClient.Create(FServer);
+  try
+    Client.Request('subscriptions/listen', '{"notifications":{}}').Free;
+    Expect<Boolean>(Pos('-32603', Client.LastResponseLine) > 0).ToBe(True);
+    Client.Session.StreamHost := FHost;
+    Fails('subscriptions/listen', '{}', '-32602');
+    Expect<Boolean>(Pos('-32602', Client.LastResponseLine) > 0).ToBe(True);
+    Fails('subscriptions/listen', '[]', 'object');
+    Expect<string>(Client.LastResponseLine).ToBe('');
+    Fails('tools/list', '{}', 'opened no stream');
+    Client.OpenStream('subscriptions/listen', '{"notifications":{}}').Free;
+    Expect<Boolean>(Client.Session.StreamHost = FHost).ToBe(True);
+    Expect<Boolean>(FHost.TakeParked = nil).ToBe(True);
+  finally
+    Client.Free;
+  end;
+end;
+
 procedure TListenSuite.SetupTests;
 begin
   Test('no progress or logs before acknowledgment or error', TestQuietSetup);
   Test('without a source the method answers -32601', TestNoSource);
   Test('the filter, the id, the transport and the era are checked',
     TestRequestChecks);
+  Test('test stream steps, cancels and releases the listener', TestClientStream);
+  Test('stream opt-in is scoped to the opening call', TestClientOpeningErrors);
+  Test('a failed step releases the listener', TestClientStepFailure);
   Test('the acknowledgment comes first with only what was agreed',
     TestAcknowledgmentFirst);
   Test('notifications carry the subscription id, byte-exact',

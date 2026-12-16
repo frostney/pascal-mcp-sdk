@@ -673,7 +673,7 @@ var
   Owned, Page: TJSONObject;
   Heartbeat: Int64;
   Cursor, Gap: string;
-  NoReplay: Boolean;
+  NoReplay, Cancelled: Boolean;
   Quiet: TMCPRequestContext;
   Opening: TOpeningProbe;
   Started, Completed: Int64;
@@ -704,14 +704,21 @@ begin
       // (#126 review).
       Started := MCPStreamNow;
       Page := CheckPage(Index, Query, Quiet, Cursor, Gap, NoReplay);
-      Completed := MCPStreamNow;
     finally
       Opening.Free;
+    end;
+    // Both callbacks can raise before the stream takes ownership.
+    try
+      Completed := MCPStreamNow;
+      Cancelled := ACtx.IsCancelled;
+    except
+      Page.Free;
+      raise;
     end;
     // A cancellation the check saw: no stream, and the core sends
     // nothing for the request. A transport that is ending gets the
     // stream, and ends it as it ends every other.
-    if ACtx.IsCancelled then
+    if Cancelled then
       Page.Free
     else
       TMCPStreamHost(ACtx.StreamHost).Park(TEventStream.Create(Self, Index,
@@ -951,7 +958,6 @@ begin
   Query.MaxEvents := 1;
   try
     Page := FCatalog.CheckPage(FType, Query, Context, After, Gap, NoReplay);
-    Completed := Now;
   except
     on E: EMCPProtocolError do
     begin
@@ -982,6 +988,8 @@ begin
     end;
   end;
   try
+    // A broken clock must not turn a successful check into a retry.
+    Completed := Now;
     SendPage(Page, After, Gap, NoReplay, False, Completed, ASink, ASinkData);
   finally
     Page.Free;

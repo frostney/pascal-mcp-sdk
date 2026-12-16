@@ -12,7 +12,7 @@ unit MCP.Streams;
 // placeholder result and steps the stream until it finishes or the
 // client cancels it: Streamable HTTP in the request's own thread, stdio
 // in its single-threaded loop beside the other requests. A session
-// without a host, such as the in-process test client's, cannot stream.
+// without a host cannot stream. MCP.Testing installs one for OpenStream.
 
 {$I MCP.inc}
 

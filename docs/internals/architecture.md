@@ -90,7 +90,7 @@ Rules live in the layer that owns them and nowhere else:
 | `MCP.Metadata` | The icon, `_meta` and resource-annotation objects the registration options add to definitions, and their checks | Registries, dispatch |
 | `MCP.Pagination` | The opaque list cursor and the check of one a client sends back | Registries, dispatch |
 | `MCP.Crypto` | SHA-256, HMAC-SHA-256, constant-time comparison, the OS random source and base64url, in-tree because FPC 3.2.2 ships no SHA-256 | Everything MCP |
-| `MCP.Testing` | The in-process test client (`TMCPTestClient`): request envelopes, notification capture, canned input answers, over `HandleMessage` with no transport | Bytes and streams |
+| `MCP.Testing` | The in-process test client (`TMCPTestClient`) drives `HandleMessage`, walks lists, captures notifications, answers input requests and steps streams on demand | Transport I/O |
 | `MCP.Extensions` | The hooks an extension serves through: request methods after the core's, resolvers for unlisted resources under a URI prefix, a hook that may answer a `tools/call` in its handler's place, the `subscriptions/listen` handler, objects the server frees | Dispatch, bytes and streams |
 | `MCP.Apps` | The MCP Apps extension on top of the core: `ui://` resources with `_meta.ui`, tool links, the extension declaration | Dispatch, bytes and streams |
 | `MCP.Skills` | The Skills extension on the hooks: the skill catalog with digests and sizes, the `SKILL.md` writer, skills loaded from a directory, `skills/list`, `skills/get` and `resources/directory/read` | Transport streams |

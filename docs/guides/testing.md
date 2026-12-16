@@ -100,7 +100,7 @@ begin
 end.
 ```
 
-Every helper returns the whole JSON-RPC response, which you free: a
+Each ordinary request returns a JSON-RPC response that you free, a
 `result` on success, an `error` for a protocol error such as an
 unknown tool. Malformed JSON you pass in raises `EMCPTesting`.
 
@@ -109,12 +109,63 @@ unknown tool. Malformed JSON you pass in raises `EMCPTesting`.
 | Method | Sends |
 | --- | --- |
 | `Discover` | `server/discover` |
-| `ListTools`, `ListResources`, `ListPrompts` | the list methods |
+| `ListTools`, `ListResources`, `ListResourceTemplates`, `ListPrompts` | One page of the corresponding list |
 | `CallTool(Name, ArgumentsJson)` | `tools/call` |
 | `ReadResource(Uri)` | `resources/read` |
 | `GetPrompt(Name, ArgumentsJson)` | `prompts/get` |
 | `Complete(RefJson, Argument, Value)` | `completion/complete` |
 | `Request(Method, ParamsJson)` | anything else; `_meta` is added to your params |
+
+## Visiting every page
+
+Set `Server.PageSize` before creating the client to exercise pagination.
+A list helper returns only the first page. To collect tool names across
+the whole list, pass a procedure and your own list to `WalkPages`.
+
+```pascal
+procedure CollectTools(Page: TJSONObject; Data: Pointer);
+var
+  Tools: TJSONArray;
+  I: Integer;
+begin
+  Tools := TJSONArray(Page.FindPath('result.tools'));
+  for I := 0 to Tools.Count - 1 do
+    TStrings(Data).Add(TJSONObject(Tools.Items[I]).Get('name', ''));
+end;
+```
+
+With `Names` a `TStringList` from `Classes`, call
+`FClient.WalkPages('tools/list', CollectTools, Names)`. The client owns
+each response. A visitor can copy values out of it. The same pattern
+works for `resources/list`, `resources/templates/list` and `prompts/list`.
+The walker follows opaque cursors even after empty pages and reports
+a repeated cursor instead of looping.
+
+## Stepping through a stream
+
+Use `OpenStream` for `subscriptions/listen` or `events/stream`.
+For example, with [Tasks](tasks.md) enabled, a client that declares
+the extension can open a subscription with an empty filter. Declare
+`Stream` as `TMCPTestStream`.
+
+```pascal
+Stream := FClient.OpenStream('subscriptions/listen', '{"notifications":{}}');
+try
+  Stream.Step;
+  Expect<Boolean>(Pos('notifications/subscriptions/acknowledged',
+    Stream.Frames[0]) > 0).ToBe(True);
+  FClient.ListTools.Free;
+  Stream.Close;
+  Expect<Boolean>(Stream.Finished).ToBe(True);
+finally
+  Stream.Free;
+end;
+```
+
+The handle keeps raw lines separately from `FClient.Notifications`.
+Call `Cancel` to model a client disconnect. See the
+[test client reference](../reference/test-client.md#opening-a-stream)
+for the clock and ownership rules.
 
 ## Client capabilities and identity
 
