@@ -4,7 +4,7 @@ unit MCP.JSONRPC;
 // (spec revision 2026-07-28, "Base Protocol"): every accepted message
 // is a single JSON object. The batch-requiring 2025-03-26 legacy
 // revision is deliberately not advertised by this library. Request ids
-// are strings or numbers and MUST NOT be null, and params, when present,
+// are strings or integers and MUST NOT be null, and params, when present,
 // is an object. Wire framing (one message per line) belongs to the
 // transport (MCP.Transport.Stdio); this unit only turns one line into a
 // decoded message and result/error payloads back into single-line
@@ -15,9 +15,8 @@ unit MCP.JSONRPC;
 // the platform RTL widestring manager and pins the conversion code page
 // to UTF-8 on every platform, so fpjson conversions preserve UTF-8 bytes
 // for every consumer, including sans-I/O embeddings, under any locale
-// (#102). Its
-// inbound parser also normalizes non-ASCII Unicode escapes before the
-// FPC 3.2.2 scanner sees them, avoiding its adjacent-escape corruption.
+// (#102). All inputs share the same strict parser, including the
+// workaround for adjacent escapes and U+0000 in FPC 3.2.2 (#26).
 // UTF-8 transport requirement verified 2026-07-20:
 // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio
 //
@@ -100,8 +99,7 @@ function BuildErrorResponse(AId: TJSONData; ACode: Integer;
   const AMessage: string; AData: TJSONData = nil): string;
 
 // Parses JSON text exactly as HandleMessage does: refuses text that is
-// not UTF-8 and decodes non-ASCII \u escapes before fpjson sees them
-// (its FPC 3.2.2 scanner mishandles adjacent ones). Raises EJSONParser
+// not UTF-8 and preserves escaped text in keys and values. Raises EJSONParser
 // on malformed text; the result is the caller's. For code that builds
 // requests for the core, such as MCP.Testing (#97 review).
 function MCPParseJSON(const AText: string): TJSONData;
@@ -120,10 +118,14 @@ function SerializeCompact(AData: TJSONData): string;
 // errors propagate.
 procedure MCPWriteStderrLine(const AText: string);
 
-// Whether two request ids name the same request, as
-// notifications/cancelled matches them: strings by decoded value,
-// integers by value, other numbers by float value; a string never
-// matches a number, and nil matches nothing. Both are borrowed.
+// AValue is borrowed. MCP ids are strings or integers. An integral
+// decimal counts within +-2^53 only when conversion preserves its value.
+// Verified 2026-12-16:
+// https://modelcontextprotocol.io/specification/2026-07-28/basic#requests
+function IsRequestId(AValue: TJSONData): Boolean;
+
+// Match by decoded value, with no conversion between strings and numbers.
+// Invalid ids never match. Both arguments are borrowed.
 function SameRequestId(ALeft, ARight: TJSONData): Boolean;
 
 // The 1-based offset of the first byte of AText that is not
@@ -133,10 +135,71 @@ function InvalidUTF8Offset(const AText: RawByteString): Integer;
 
 implementation
 
-{$IFDEF WINDOWS}
 uses
-  Windows;
-{$ENDIF}
+  {$IFDEF WINDOWS}
+  Windows,
+  {$ENDIF}
+
+  MCP.Numbers;
+
+{$IF FPC_FULLVERSION < 30204}
+// The 3.2.2 scanner pairs any two adjacent Unicode escapes, even a
+// digit followed by a high surrogate. It also uses zero for "nothing
+// pending". Leave only surrogate runs for it, so it still decides how
+// to handle malformed pairs. 3.2.4 handles both cases itself (#26).
+type
+  TControlParser = class(TNumberParser)
+  protected
+    procedure KeyValue(const AKey: TJSONStringType); override;
+    procedure StringValue(const AValue: TJSONStringType); override;
+  end;
+
+// U+0001 cannot occur literally in strict JSON. Encode *every* escaped
+// control (including U+0001 itself) as that marker followed by one
+// printable byte. Restore the original byte before fpjson inserts a
+// member or checks for duplicate keys. No user string is reserved.
+function RestoreControls(const AValue: TJSONStringType): TJSONStringType;
+var
+  I, J: Integer;
+begin
+  Result := AValue;
+  I := Pos(#1, AValue);
+  if I = 0 then
+    Exit;
+  J := I;
+  while I <= Length(AValue) do
+  begin
+    if AValue[I] = #1 then
+    begin
+      Inc(I);
+      if (I > Length(AValue)) or not (AValue[I] in ['0'..'O']) then
+        raise EJSONParser.Create('Invalid control character');
+      Result[J] := Chr(Ord(AValue[I]) - Ord('0'));
+    end
+    else
+      Result[J] := AValue[I];
+    Inc(I);
+    Inc(J);
+  end;
+  SetLength(Result, J - 1);
+end;
+
+procedure TControlParser.KeyValue(const AKey: TJSONStringType);
+var
+  Key: TJSONStringType;
+begin
+  Key := RestoreControls(AKey);
+  // FPC 3.2.2 stores object names in ShortStrings. Truncating the
+  // decoded bytes can collapse distinct members or cut a UTF-8 sequence.
+  if Length(Key) > 255 then
+    raise EJSONParser.Create('JSON member name exceeds 255 bytes on FPC 3.2.2');
+  inherited KeyValue(Key);
+end;
+
+procedure TControlParser.StringValue(const AValue: TJSONStringType);
+begin
+  inherited StringValue(RestoreControls(AValue));
+end;
 
 function HexDigitValue(AChar: Char): Integer;
 begin
@@ -189,67 +252,65 @@ begin
   end;
 end;
 
-// Accepted trade-off: parse failures remain -32700, but fpjson positions refer
-// to the normalized line rather than the original wire line because decoded
-// escapes shrink byte offsets.
-function DecodeNonASCIIUnicodeEscapes(const ALine: string): string;
+// Offsets in fpjson errors refer to the normalized line. Every six-byte
+// escape becomes at most seven bytes, including its control marker.
+function NormalizeEscapes(const ALine: string): string;
 var
   CodeUnit: Cardinal;
   InString: Boolean;
-  InputIndex, OutputIndex: Integer;
+  I, J: Integer;
 begin
-  SetLength(Result, Length(ALine));
-  InputIndex := 1;
-  OutputIndex := 0;
+  SetLength(Result, Length(ALine) + Length(ALine) div 6);
+  I := 1;
+  J := 0;
   InString := False;
-  while InputIndex <= Length(ALine) do
+  while I <= Length(ALine) do
   begin
-    if ALine[InputIndex] = '"' then
+    if ALine[I] = '"' then
+      InString := not InString
+    else if InString and (ALine[I] = '\') and (I < Length(ALine)) then
     begin
-      Inc(OutputIndex);
-      Result[OutputIndex] := ALine[InputIndex];
-      InString := not InString;
-      Inc(InputIndex);
-    end
-    else if InString and (ALine[InputIndex] = '\') and
-      (InputIndex < Length(ALine)) then
-    begin
-      if ALine[InputIndex + 1] <> 'u' then
+      if (ALine[I + 1] = 'u') and not TryReadCodeUnit(ALine, I + 2, CodeUnit) then
+        raise EJSONParser.Create('Invalid Unicode escape');
+      if (ALine[I + 1] = 'u') and
+        ((CodeUnit < $D800) or (CodeUnit > $DFFF)) then
       begin
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex];
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex + 1];
-        Inc(InputIndex, 2);
-      end
-      else if not TryReadCodeUnit(ALine, InputIndex + 2, CodeUnit) then
-      begin
-        Inc(OutputIndex);
-        Result[OutputIndex] := ALine[InputIndex];
-        Inc(InputIndex);
-      end
-      else if (CodeUnit >= $80) and
-        not ((CodeUnit >= $D800) and (CodeUnit <= $DFFF)) then
-      begin
-        AppendUTF8CodePoint(Result, OutputIndex, CodeUnit);
-        Inc(InputIndex, 6);
-      end
-      else
-      begin
-        Move(ALine[InputIndex], Result[OutputIndex + 1], 6);
-        Inc(OutputIndex, 6);
-        Inc(InputIndex, 6);
+        case CodeUnit of
+          0..31:
+            begin
+              Move('\u0001'[1], Result[J + 1], 6);
+              Inc(J, 7);
+              Result[J] := Chr(Ord('0') + CodeUnit);
+            end;
+          32..127:
+            begin
+              if Chr(CodeUnit) in ['"', '\'] then
+              begin
+                Inc(J);
+                Result[J] := '\';
+              end;
+              Inc(J);
+              Result[J] := Chr(CodeUnit);
+            end;
+          else
+            AppendUTF8CodePoint(Result, J, CodeUnit);
+        end;
+        Inc(I, 6);
+        Continue;
       end;
-    end
-    else
-    begin
-      Inc(OutputIndex);
-      Result[OutputIndex] := ALine[InputIndex];
-      Inc(InputIndex);
+      // Copy the escape introducer and its next character together.
+      // Neither an escaped quote nor a literal \\u starts a token.
+      Inc(J);
+      Result[J] := ALine[I];
+      Inc(I);
     end;
+    Inc(J);
+    Result[J] := ALine[I];
+    Inc(I);
   end;
-  SetLength(Result, OutputIndex);
+  SetLength(Result, J);
 end;
+{$ENDIF}
 
 // The 1-based offset of the first byte that is not well-formed UTF-8
 // (RFC 3629: no overlong forms, no surrogates, nothing past U+10FFFF),
@@ -292,30 +353,33 @@ begin
   Result := 0;
 end;
 
-function ParseJson(const ALine: string): TJSONData;
+function MCPParseJSON(const AText: string): TJSONData;
 var
-  Parser: TJSONParser;
+  Parser: TNumberParser;
   Offset: Integer;
 begin
   // JSON-RPC messages MUST be UTF-8 on every transport (verified
   // 2026-11-27 against
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages):
   // a line that is not is a parse error, never text to echo (#102).
-  Offset := InvalidUTF8Offset(ALine);
+  Offset := InvalidUTF8Offset(AText);
   if Offset > 0 then
     raise EJSONParser.CreateFmt('invalid UTF-8 at byte %d', [Offset]);
-  Parser := TJSONParser.Create(DecodeNonASCIIUnicodeEscapes(ALine),
-    [joUTF8, joStrict]);
+  if Pos(#0, AText) <> 0 then
+    raise EJSONParser.Create('Unescaped zero byte in JSON');
+  {$IF FPC_FULLVERSION < 30204}
+  if Pos('\u', AText) > 0 then
+    Parser := TControlParser.Create(NormalizeEscapes(AText), [joUTF8, joStrict])
+  else
+    Parser := TControlParser.Create(AText, [joUTF8, joStrict]);
+  {$ELSE}
+  Parser := TNumberParser.Create(AText, [joUTF8, joStrict]);
+  {$ENDIF}
   try
-    Result := Parser.Parse;
+    Result := Parser.ParseNumbers;
   finally
     Parser.Free;
   end;
-end;
-
-function MCPParseJSON(const AText: string): TJSONData;
-begin
-  Result := ParseJson(AText);
 end;
 
 function Invalid(var AMessage: TJSONRPCMessage; ACode: Integer;
@@ -335,7 +399,7 @@ begin
   Result := Default(TJSONRPCMessage);
 
   try
-    Result.Raw := ParseJson(ALine);
+    Result.Raw := MCPParseJSON(ALine);
   except
     on E: Exception do
       Exit(Invalid(Result, JSONRPC_PARSE_ERROR, 'Parse error: ' + E.Message));
@@ -370,9 +434,9 @@ begin
       'Invalid request: method must be a string'));
   Result.Method := MethodData.AsString;
 
-  if (IdData <> nil) and (Result.Id = nil) then
+  if (IdData <> nil) and not IsRequestId(IdData) then
     Exit(Invalid(Result, JSONRPC_INVALID_REQUEST,
-      'Invalid request: id must be a string or number (null is not allowed)'));
+      'Invalid request: id must be a string or integer'));
 
   ParamsData := Obj.Find('params');
   if ParamsData <> nil then
@@ -400,7 +464,9 @@ end;
 
 function CloneId(AId: TJSONData): TJSONData;
 begin
-  if AId = nil then
+  // A syntactically valid exponent can overflow Double. The id cannot
+  // be represented in that case. fpjson would emit a bare +Inf or -Inf.
+  if (AId = nil) or ((AId.JSONType = jtNumber) and not IsFiniteNumber(AId)) then
     Result := TJSONNull.Create
   else
     Result := AId.Clone;
@@ -504,25 +570,21 @@ begin
   end;
 end;
 
-function IsIntegralJSONNumber(AValue: TJSONData): Boolean;
+function IsRequestId(AValue: TJSONData): Boolean;
 begin
-  Result := (AValue <> nil) and (AValue.JSONType = jtNumber) and
-    not (AValue is TJSONFloatNumber);
+  Result := (AValue <> nil) and ((AValue.JSONType = jtString) or
+    ((AValue.JSONType = jtNumber) and IsIntegralNumber(AValue)));
 end;
 
 function SameRequestId(ALeft, ARight: TJSONData): Boolean;
 begin
-  Result := False;
-  if (ALeft = nil) or (ARight = nil) then
-    Exit;
-  if (ALeft.JSONType = jtString) and (ARight.JSONType = jtString) then
-    Exit(ALeft.AsString = ARight.AsString);
-  if (ALeft.JSONType <> jtNumber) or (ARight.JSONType <> jtNumber) then
-    Exit;
-  if IsIntegralJSONNumber(ALeft) and IsIntegralJSONNumber(ARight) then
-    Result := ALeft.AsInt64 = ARight.AsInt64
+  if not IsRequestId(ALeft) or not IsRequestId(ARight) or
+    (ALeft.JSONType <> ARight.JSONType) then
+    Exit(False);
+  if ALeft.JSONType = jtString then
+    Result := ALeft.AsString = ARight.AsString
   else
-    Result := ALeft.AsFloat = ARight.AsFloat;
+    Result := SameNumber(ALeft, ARight);
 end;
 
 // Every platform: strings are UTF-8 in a program built with this

@@ -109,6 +109,14 @@ end;
 function DerivedCheck(const AQuery: TMCPEventQuery;
   const ACtx: TMCPRequestContext): TMCPEventPoll;
 begin
+  if AQuery.Arguments.Get('order', '') = 'decimals' then
+    Exit(MCPEventPoll('1', TJSONArray.Create([
+      MCPEventOccurrence('', '2026-11-27T10:00:00Z',
+        TJSONObject(MCPParseJSON('{"n":1.00000000000000001}'))),
+      MCPEventOccurrence('', '2026-11-27T10:00:00Z',
+        TJSONObject(MCPParseJSON('{"n":100000000000000001e-17}'))),
+      MCPEventOccurrence('', '2026-11-27T10:00:00Z',
+        TJSONObject.Create(['n', 1]))])));
   if AQuery.Arguments.Get('order', '') = 'ba' then
     Exit(MCPEventPoll('1', TJSONArray.Create([MCPEventOccurrence('',
       '2026-11-27T10:00:00Z', TJSONObject.Create(['b', 2, 'a', 1])),
@@ -397,6 +405,16 @@ begin
     // Python's hashlib, the canonical data being {"n":1}.
     Expect<string>(Str(Response, 'result.events[0].eventId'))
       .ToBe('"evt_181c4d23d529a533a0fa1c744107abf4"');
+  finally
+    Response.Free;
+  end;
+  Response := Poll('"name":"derived.id","cursor":"0","arguments":' +
+    '{"order":"decimals"}');
+  try
+    Expect<string>(Str(Response, 'result.events[0].eventId'))
+      .ToBe(Str(Response, 'result.events[1].eventId'));
+    Expect<Boolean>(Str(Response, 'result.events[0].eventId') <>
+      Str(Response, 'result.events[2].eventId')).ToBe(True);
   finally
     Response.Free;
   end;
@@ -917,6 +935,7 @@ type
     procedure TestHugeMaxAgeSaturates;
     procedure TestHeartbeatsDuringAScan;
     procedure TestFractionalIdRefused;
+    procedure TestIntegralFloatId;
   end;
 
 procedure TPushSuite.BeforeEach;
@@ -1412,6 +1431,14 @@ begin
   Expect<string>(AgeLog).ToBe('');
 end;
 
+procedure TPushSuite.TestIntegralFloatId;
+begin
+  Open('"name":"tick",', '2.0');
+  Expect<Boolean>(FStream <> nil).ToBe(True);
+  Step(0);
+  Expect<Boolean>(Pos('"io.modelcontextprotocol/subscriptionId" : 2.', Captured) > 0).ToBe(True);
+end;
+
 procedure TPushSuite.SetupTests;
 begin
   Test('a stream opens with active, then the backlog one cursor each',
@@ -1455,6 +1482,7 @@ begin
   Test('heartbeats keep their interval during a long scan',
     TestHeartbeatsDuringAScan);
   Test('a fractional request id is refused', TestFractionalIdRefused);
+  Test('an integral float id can stream', TestIntegralFloatId);
 end;
 
 begin

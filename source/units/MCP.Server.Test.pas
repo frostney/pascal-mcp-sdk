@@ -119,6 +119,7 @@ type
     procedure SetupTests; override;
     procedure TestDuplicateTool;
     procedure TestBadSchema;
+    procedure TestEscapedSchema;
     procedure TestNilToolHandler;
     procedure TestNilToolMethod;
     procedure TestNilTypedToolHandler;
@@ -224,6 +225,7 @@ type
     procedure TestFloatRequestCancelledByInteger;
     procedure TestIntegerRequestCancelledByFloat;
     procedure TestLargeIntegerMatchingPreservesPrecision;
+    procedure TestFractionalTargetsIgnored;
     procedure TestMalformedReasonIgnored;
     procedure TestStringReasonAccepted;
     procedure TestModernUnknownAndMalformedIgnored;
@@ -826,7 +828,7 @@ function SelfCancellingHandler(AArguments: TJSONObject;
 var
   RequestId: TJSONData;
 begin
-  RequestId := GetJSON(CancellationTargetJson);
+  RequestId := MCPParseJSON(CancellationTargetJson);
   try
     CancellationSession.CancelRequest(RequestId);
     // Repeated signals are idempotent while the request is active.
@@ -1798,6 +1800,52 @@ begin
   end;
 end;
 
+procedure TRegistrationGuards.TestEscapedSchema;
+const
+  WORLD = #$E4#$B8#$96#$E7#$95#$8C;
+  ESCAPED = '\u4e16\u754c';
+var
+  Server: TMCPServer;
+  Session: TMCPSession;
+  Line: string;
+  I, J: Integer;
+  Spellings: array[0..1] of string;
+begin
+  Spellings[0] := WORLD;
+  Spellings[1] := ESCAPED;
+  for I := 0 to 1 do
+  begin
+    Server := TMCPServer.Create('t', '1');
+    try
+      ExpectToolSchemaRejected(Server, 'bad', 'bad', '{"type":"object",' +
+        '"description":"' + #$FF + '"}');
+      Server.RegisterTool('echo', 'Echo', '{"type":"object","properties":' +
+        '{"message":{"type":"string","enum":["' + Spellings[I] + '"]}}}',
+        EchoHandler);
+      Session := Server.CreateSession;
+      try
+        Expect<Boolean>(Server.HandleMessage(Session,
+          '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{' +
+          META_MODERN + '}}', Line)).ToBe(True);
+        Expect<Boolean>(Pos('"' + WORLD + '"', Line) > 0).ToBe(True);
+        for J := 0 to 1 do
+        begin
+          Expect<Boolean>(Server.HandleMessage(Session,
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{' +
+            '"name":"echo","arguments":{"message":"' + Spellings[J] +
+            '"},' + META_MODERN + '}}', Line)).ToBe(True);
+          Expect<Boolean>(Pos('"text" : "' + WORLD + '"', Line) > 0)
+            .ToBe(True);
+        end;
+      finally
+        Session.Free;
+      end;
+    finally
+      Server.Free;
+    end;
+  end;
+end;
+
 procedure TRegistrationGuards.TestNilToolHandler;
 var
   ErrorMessage: string;
@@ -2739,6 +2787,7 @@ procedure TRegistrationGuards.SetupTests;
 begin
   Test('duplicate tool name rejected', TestDuplicateTool);
   Test('invalid schema JSON rejected', TestBadSchema);
+  Test('raw schemas use the wire parser', TestEscapedSchema);
   Test('nil tool handler rejected with UTF-8 name', TestNilToolHandler);
   Test('nil tool method rejected', TestNilToolMethod);
   Test('nil typed-tool handler rejected', TestNilTypedToolHandler);
@@ -3391,19 +3440,59 @@ begin
 end;
 
 procedure TCancellationDispatch.TestLargeIntegerMatchingPreservesPrecision;
-var
-  ResponseLine: string;
-begin
-  CancellationTargetJson := '9007199254740992';
-  Expect<Boolean>(Dispatch(
-    '{"jsonrpc":"2.0","id":9007199254740993,' +
-    '"method":"tools/call","params":{"name":"self-cancel",' +
-    META_MODERN + '}}', ResponseLine)).ToBe(True);
-  Expect<Boolean>(ResponseLine <> '').ToBe(True);
-  Expect<Boolean>(CancellationObserved).ToBe(False);
 
-  ExpectCancellationSuppressed('9007199254740993',
-    '9007199254740993');
+  procedure Distinct(const ARequest, ACancel: string);
+  var
+    ResponseLine: string;
+  begin
+    CancellationTargetJson := ACancel;
+    Expect<Boolean>(Dispatch('{"jsonrpc":"2.0","id":' + ARequest + ',' +
+      '"method":"tools/call","params":{"name":"self-cancel",' +
+      META_MODERN + '}}', ResponseLine)).ToBe(True);
+    Expect<Boolean>(Pos('"result"', ResponseLine) > 0).ToBe(True);
+    Expect<Boolean>(CancellationObserved).ToBe(False);
+  end;
+
+begin
+  Distinct('9007199254740993', '9007199254740992');
+  Distinct('9007199254740993', '9007199254740992.0');
+  Distinct('9007199254740992.0', '9007199254740993');
+  Distinct('18446744073709551615', '-1');
+  Distinct('-1', '18446744073709551615');
+  Distinct('2', '"2"');
+  Distinct('1', '1.00000000000000001');
+  Distinct('0', '1e-500');
+  Distinct('9007199254740992', '9007199254740993.0');
+  ExpectCancellationSuppressed('9007199254740993', '9007199254740993');
+  ExpectCancellationSuppressed('18446744073709551615', '18446744073709551615');
+end;
+
+procedure TCancellationDispatch.TestFractionalTargetsIgnored;
+
+  procedure CheckIgnored(const ATarget: string);
+  var
+    Line: string;
+    Target: TJSONData;
+  begin
+    CancellationNotificationLine :=
+      '{"jsonrpc":"2.0","method":"notifications/cancelled",' +
+      '"params":{"requestId":' + ATarget + '}}';
+    Target := MCPCancellationTarget(CancellationNotificationLine);
+    try
+      Expect<Boolean>(Target = nil).ToBe(True);
+    finally
+      Target.Free;
+    end;
+    Expect<Boolean>(Dispatch(
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call",' +
+      '"params":{"name":"notification-cancel",' + META_MODERN + '}}',
+      Line)).ToBe(True);
+    Expect<Boolean>(CancellationObserved).ToBe(False);
+  end;
+
+begin
+  CheckIgnored('2.5');
+  CheckIgnored('2.0000000000000001');
 end;
 
 procedure TCancellationDispatch.TestMalformedReasonIgnored;
@@ -3644,6 +3733,7 @@ begin
     TestIntegerRequestCancelledByFloat);
   Test('large integer ids retain Int64 matching precision',
     TestLargeIntegerMatchingPreservesPrecision);
+  Test('a fractional cancellation target is ignored', TestFractionalTargetsIgnored);
   Test('non-string cancellation reason ignores the whole notification',
     TestMalformedReasonIgnored);
   Test('string cancellation reason is accepted',

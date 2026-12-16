@@ -12,6 +12,7 @@ uses
   Classes,
   Math,
   SysUtils,
+  TypInfo,
 
   fpjson,
   jsonparser,
@@ -201,6 +202,32 @@ type
     property nickname: string read FNickname write FNickname stored False;
   end;
 
+  TShortArgs = class(TMCPArgs)
+  private
+    FText: ShortString;
+  published
+    property text: ShortString read FText write FText;
+  end;
+
+  TSmallLabel = string[17];
+  TSmallArgs = class(TMCPArgs)
+  private
+    FText: TSmallLabel;
+  published
+    property text: TSmallLabel read FText write FText;
+  end;
+
+  TPositive = 1..High(QWord);
+  TBelowMaximum = 0..High(QWord) - 1;
+  TRestrictedArgs = class(TMCPArgs)
+  private
+    FValue: TPositive;
+    FIndex: TBelowMaximum;
+  published
+    property value: TPositive read FValue write FValue;
+    property index: TBelowMaximum read FIndex write FIndex stored False;
+  end;
+
   TQWordArgs = class(TMCPArgs)
   private
     FValue: QWord;
@@ -255,6 +282,10 @@ type
     procedure TestCleanupOfAliasesAndAccessors;
     procedure TestSplitFieldsRefused;
     procedure TestIntegerSubranges;
+    procedure TestShortStringBytes;
+    procedure TestSmallString;
+    procedure TestUnsignedSubranges;
+    procedure TestExactEnum;
     procedure TestNullNestedAndIntegralFloats;
     procedure TestDefaultsFitTheirProperty;
   end;
@@ -849,7 +880,7 @@ end;
 
 function ObjectOf(const AJson: string): TJSONObject;
 begin
-  Result := TJSONObject(GetJSON(AJson));
+  Result := TJSONObject(MCPParseJSON(AJson));
 end;
 
 function Violation(const ASchema: string; AObjectRoot: Boolean = False): string;
@@ -872,7 +903,7 @@ var
   Value: TJSONData;
 begin
   Schema := ObjectOf(ASchema);
-  Value := GetJSON(AValue);
+  Value := MCPParseJSON(AValue);
   try
     if MCPValidateAgainstSchema(Schema, Value, AKind, ASeed, Result) then
       Result := '';
@@ -1007,6 +1038,9 @@ begin
   Expect<string>(Check('{"type":"integer"}', '-0.0')).ToBe('');
   Expect<string>(Check('{"type":"integer"}', '2.000001'))
     .ToBe('Argument must be an integer');
+  Expect<string>(Check('{"type":"integer"}', '2.0000000000000001'))
+    .ToBe('Argument must be an integer');
+  Expect<string>(Check('{"type":"number"}', '2.0000000000000001')).ToBe('');
   // Past 2^53 a float cannot be known to be integral.
   Expect<string>(Check('{"type":"integer"}', '1e300'))
     .ToBe('Argument must be an integer');
@@ -1023,6 +1057,10 @@ begin
     '-1') <> '').ToBe(True);
   Expect<string>(Check('{"type":"integer","enum":[18446744073709551615]}',
     '18446744073709551615')).ToBe('');
+  Expect<Boolean>(Check('{"type":"number","enum":[1]}',
+    '1.00000000000000001') <> '').ToBe(True);
+  Expect<string>(Check('{"type":"number","enum":[1.00000000000000001]}',
+    '10.0000000000000001e-1')).ToBe('');
   // An integral float equals the integer it spells.
   Expect<string>(Check('{"type":"number","enum":[1]}', '1.0')).ToBe('');
   Expect<string>(Check('{"type":"number","enum":[1.5]}', '1.5')).ToBe('');
@@ -1820,6 +1858,89 @@ begin
     .ToBe('Argument "wide64" must be an integer');
 end;
 
+procedure TNestedSchemas.TestShortStringBytes;
+const
+  E_ACUTE = #$C3#$A9;
+var
+  Instance: TMCPArgs;
+  S: string;
+begin
+  S := StringOfChar('a', 253) + E_ACUTE;
+  Expect<string>(BindJson(TShortArgs, '{"text":"' + S + '"}', Instance))
+    .ToBe('');
+  Expect<string>(TShortArgs(Instance).text).ToBe(S);
+  Instance.Free;
+  S := 'a' + S;
+  Expect<string>(BindJson(TShortArgs, '{"text":"' + S + '"}', Instance))
+    .ToBe('Argument "text" must be a string of at most 255 UTF-8 bytes');
+  Expect<Boolean>(Instance = nil).ToBe(True);
+  Expect<string>(BindJson(TShortArgs, '{"text":"' + StringOfChar('x', 256) +
+    '"}', Instance)).ToBe('Argument "text" must be a string of at most 255 UTF-8 bytes');
+  Expect<string>(BindJson(TOptionalArgs, '{"query":"' + S + '"}', Instance))
+    .ToBe('');
+  Expect<string>(TOptionalArgs(Instance).query).ToBe(S);
+  Instance.Free;
+end;
+
+procedure TNestedSchemas.TestSmallString;
+var
+  Instance: TMCPArgs;
+  Problem: string;
+begin
+  Problem := '';
+  try
+    SchemaFrom(TSmallArgs).Build.Free;
+  except
+    on E: EMCPSchema do
+      Problem := E.Message;
+  end;
+  if GetTypeData(TypeInfo(TSmallLabel))^.MaxLength <> 17 then
+  begin
+    Expect<Boolean>(Pos('text', Problem) > 0).ToBe(True);
+    Expect<Boolean>(Pos('use string', Problem) > 0).ToBe(True);
+    Exit;
+  end;
+  Expect<string>(Problem).ToBe('');
+  Expect<string>(BindJson(TSmallArgs, '{"text":"abcdefghijklmnopq"}',
+    Instance)).ToBe('');
+  Expect<string>(TSmallArgs(Instance).text).ToBe('abcdefghijklmnopq');
+  Instance.Free;
+  Expect<string>(BindJson(TSmallArgs, '{"text":"abcdefghijklmnopqr"}',
+    Instance)).ToBe('Argument "text" must be a string of at most 17 UTF-8 bytes');
+end;
+
+procedure TNestedSchemas.TestUnsignedSubranges;
+var
+  Instance: TMCPArgs;
+begin
+  Expect<string>(BindJson(TRestrictedArgs, '{"value":0}', Instance))
+    .ToBe('Argument "value" must be an integer');
+  Expect<string>(BindJson(TRestrictedArgs, '{"value":1}', Instance)).ToBe('');
+  Expect<QWord>(TRestrictedArgs(Instance).value).ToBe(1);
+  Instance.Free;
+  Expect<string>(BindJson(TRestrictedArgs,
+    '{"value":18446744073709551615,"index":18446744073709551614}', Instance))
+    .ToBe('');
+  Expect<QWord>(TRestrictedArgs(Instance).value).ToBe(High(QWord));
+  Expect<QWord>(TRestrictedArgs(Instance).index).ToBe(High(QWord) - 1);
+  Instance.Free;
+  Expect<string>(BindJson(TRestrictedArgs,
+    '{"value":1,"index":18446744073709551615}', Instance))
+    .ToBe('Argument "index" must be an integer');
+end;
+
+procedure TNestedSchemas.TestExactEnum;
+var
+  Instance: TMCPArgs;
+begin
+  Expect<string>(BindJson(TOptionalArgs, '{"query":"","color":"pcGreen"}',
+    Instance)).ToBe('');
+  Expect<Integer>(Ord(TOptionalArgs(Instance).color)).ToBe(Ord(pcGreen));
+  Instance.Free;
+  Expect<string>(BindJson(TOptionalArgs, '{"query":"","color":"pcgreen"}',
+    Instance)).ToBe('Argument "color" must be a string from the declared enum values');
+end;
+
 // Binds AArguments (consumed) to AClass; '' on success, else the error.
 function BindBuilt(AClass: TMCPArgsClass; AArguments: TJSONObject): string;
 var
@@ -1959,6 +2080,10 @@ begin
     TestSplitFieldsRefused);
   Test('integer subranges bind only inside their bounds',
     TestIntegerSubranges);
+  Test('ShortString binds whole UTF-8 values only', TestShortStringBytes);
+  Test('bounded strings require reliable capacity at registration', TestSmallString);
+  Test('both QWord subrange limits are enforced', TestUnsignedSubranges);
+  Test('enum spelling matches the advertised name', TestExactEnum);
   Test('null nested objects refused; integral floats bind as integers',
     TestNullNestedAndIntegralFloats);
   Test('WithDefault checks the default against its property',

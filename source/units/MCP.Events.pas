@@ -677,12 +677,8 @@ begin
   ReadSubscription(AParams, Index, Query, Owned);
   try
     Heartbeat := OptionalCount(AParams, 'heartbeatMs', 0);
-    // The request id is the subscription id, a string or an integer
-    // (events.mdx, Subscription Termination; #126 review).
-    if (ACtx.RequestId <> nil) and (ACtx.RequestId.JSONType = jtNumber) and
-      (TJSONNumber(ACtx.RequestId).NumberType = ntFloat) then
-      raise InvalidParams('events/stream needs a string or integer ' +
-        'request id');
+    // The envelope has already checked the subscription id, including
+    // integral ids written as 2.0 or 2e0.
     if not (ACtx.StreamHost is TMCPStreamHost) then
       raise EMCPProtocolError.Create(MCP_ERROR_UNSUPPORTED, 'Unsupported',
         TJSONObject.Create(['feature', 'deliveryMode', 'value', 'push']));

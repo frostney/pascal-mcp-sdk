@@ -11,6 +11,7 @@ uses
 
   fpjson,
   jsonparser,
+  MCP.JSONRPC,
   MCP.RequestState,
   TestingPascalLibrary;
 
@@ -41,6 +42,7 @@ type
     procedure SetupTests; override;
     procedure TestTokenShape;
     procedure TestRoundTrip;
+    procedure TestDecimalArguments;
     procedure TestReasons;
     procedure TestOtherKeyRejected;
     procedure TestExpired;
@@ -49,7 +51,7 @@ type
 
 function ParseObject(const AJson: string): TJSONObject;
 begin
-  Result := TJSONObject(GetJSON(AJson));
+  Result := TJSONObject(MCPParseJSON(AJson));
 end;
 
 // The bytes of AText as hex, so a comparison involves no code page.
@@ -66,7 +68,7 @@ function Canonical(const AJson: string): string;
 var
   Data: TJSONData;
 begin
-  Data := GetJSON(AJson);
+  Data := MCPParseJSON(AJson);
   try
     Result := CanonicalJSON(Data);
   finally
@@ -124,6 +126,11 @@ begin
   Expect<string>(Canonical('[18446744073709549568.0,18446744073709551615]'))
     .ToBe('[18446744073709549568,18446744073709551615]');
   Expect<Boolean>(Canonical('{"n":2}') = Canonical('{"n":2.5}')).ToBe(False);
+  Expect<Boolean>(Canonical('1.00000000000000001') = Canonical('1')).ToBe(False);
+  Expect<string>(Canonical('1.0000000000000000100'))
+    .ToBe(Canonical('100000000000000001e-17'));
+  Expect<Boolean>(Canonical('1e-500') = Canonical('0')).ToBe(False);
+  Expect<string>(Canonical('1e-500')).ToBe(Canonical('10e-501'));
 end;
 
 procedure TCanonical.SetupTests;
@@ -174,6 +181,31 @@ begin
   Expect<string>(Reason('tools/call', 't', FArguments,
     FSealer.Seal('tools/call', 't', FArguments, 'st-' + #$C3#$A9)))
     .ToBe('accepted:st-' + #$C3#$A9);
+  Expect<string>(Reason('tools/call', 't', FArguments,
+    FSealer.Seal('tools/call', 't', FArguments, 'a' + #0 + 'b')))
+    .ToBe('accepted:a' + #0 + 'b');
+end;
+
+procedure TSealing.TestDecimalArguments;
+var
+  First, Equivalent: TJSONObject;
+  Token: string;
+begin
+  First := ParseObject('{"n":1.00000000000000001}');
+  try
+    Token := FSealer.Seal('tools/call', 't', First, 'round');
+    Equivalent := ParseObject('{"n":100000000000000001e-17}');
+    try
+      Expect<string>(Reason('tools/call', 't', Equivalent, Token))
+        .ToBe('accepted:round');
+    finally
+      Equivalent.Free;
+    end;
+    Expect<string>(Reason('tools/call', 't', FArguments, Token))
+      .ToBe('bound to other arguments');
+  finally
+    First.Free;
+  end;
 end;
 
 procedure TSealing.TestReasons;
@@ -259,6 +291,8 @@ procedure TSealing.SetupTests;
 begin
   Test('token is v1.<envelope>.<tag>', TestTokenShape);
   Test('round trip returns the state byte-exact', TestRoundTrip);
+  Test('equivalent decimals round-trip without matching a rounded integer',
+    TestDecimalArguments);
   Test('each binding failure reports its reason', TestReasons);
   Test('a token from another key does not verify', TestOtherKeyRejected);
   Test('an expired token reports expired and no state', TestExpired);

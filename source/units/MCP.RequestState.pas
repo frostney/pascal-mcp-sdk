@@ -77,10 +77,9 @@ uses
   DateUtils,
   Math,
 
-  jsonparser,
-  jsonscanner,
   MCP.Crypto,
   MCP.JSONRPC,
+  MCP.Numbers,
   MCP.Schema;
 
 const
@@ -234,6 +233,11 @@ begin
     ntQWord:
       Exit(UTF8String(IntToStr(AValue.AsQWord)));
   end;
+  // A decimal rounded to an integer must keep its own identity. Use
+  // the same normalized spelling as enum comparison, also for event ids.
+  Result := UTF8String(PreservedDecimal(AValue));
+  if Result <> '' then
+    Exit;
   F := AValue.AsFloat;
   if not IsNan(F) and not IsInfinite(F) and
     ((Abs(F) >= 4503599627370496.0) or (Frac(F) = 0)) and
@@ -392,20 +396,6 @@ begin
     AValue := Data.AsInt64;
 end;
 
-// The payload is the UTF-8 JSON Seal wrote; parsed as bytes, the way
-// MCP.Server parses schemas, so no code page conversion touches it.
-function ParseEnvelope(const APayload: RawByteString): TJSONData;
-var
-  Parser: TJSONParser;
-begin
-  Parser := TJSONParser.Create(APayload, [joUTF8, joStrict]);
-  try
-    Result := Parser.Parse;
-  finally
-    Parser.Free;
-  end;
-end;
-
 function TMCPRequestStateSealer.Unseal(const AMethod, ATarget: string;
   AArguments: TJSONObject; const AToken: string;
   out AState, AReason: string): Boolean;
@@ -441,7 +431,7 @@ begin
     Exit;
   end;
   try
-    Envelope := ParseEnvelope(Payload);
+    Envelope := MCPParseJSON(string(Payload));
   except
     AReason := 'malformed envelope';
     Exit;

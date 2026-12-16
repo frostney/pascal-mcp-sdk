@@ -7,7 +7,7 @@
 
 ## Executive Summary
 
-pascal-mcp-sdk is twenty-three units layered strictly bottom-up. Four form the
+The SDK layers its units from the wire format up to the transports. Four form the
 request chain — `MCP.JSONRPC` (the JSON-RPC 2.0 profile MCP mandates),
 `MCP.Protocol` (the stateless per-request `_meta` model of spec
 revision 2026-07-28), `MCP.Server` (the sans-I/O dispatch core), and a
@@ -78,7 +78,8 @@ Rules live in the layer that owns them and nowhere else:
 
 | Unit | Owns | Knows nothing about |
 | --- | --- | --- |
-| `MCP.JSONRPC` | Message classification (request / notification / invalid), MCP's tightened id rules (string or number, never null), batch rejection, params-must-be-object, id preservation into error replies, single-line serialization, and request-id matching (strings by value, numbers by value) | MCP methods |
+| `MCP.Numbers` | Exact numeric equality, integral and finite checks, and decimal identity for request ids, schemas, canonical arguments and derived event ids | Request dispatch |
+| `MCP.JSONRPC` | Message classification (request / notification / invalid), MCP's tightened id rules (string or integer, never null), batch rejection, params-must-be-object, id preservation into error replies, single-line serialization, and request-id matching (strings by value, numbers by value) | MCP methods |
 | `MCP.Protocol` | The reserved `_meta` keys, the two required per-request fields (`protocolVersion`, `clientCapabilities`), `-32602` for their absence, `-32022` (+ `supported` list) for version mismatch, the `-32021` data payload and its shape check, response-side stamping (`resultType: "complete"`, `serverInfo`), the well-formed `notifications/cancelled` and its `requestId`, capability gating (the capability an input request needs, the ones a request lacks, the automatic `-32021`), and extension identifiers | Tools and resources |
 | `MCP.Server` | Method dispatch (`server/discover`, `tools/*`, `resources/*`, `prompts/*`, `completion/complete`), capabilities computed from the registrations, frozen registries and request-visible configuration, per-connection legacy state, cooperative cancellation, in-band vs. protocol error policy (handler exceptions → `isError: true` results; a handler's `EMCPProtocolError` and dispatch faults → JSON-RPC errors), the legacy-`initialize` rejection that names supported versions | Bytes and streams |
 | `MCP.Schema` | The fluent builder (`ObjectSchema.AddString(...)`) and the RTTI-derived `TMCPArgs` argument classes, both emitting the JSON Schema 2020-12 subset the server enforces | Dispatch, bytes, streams |

@@ -239,8 +239,12 @@ function BuildMissingCapabilityData(const ACapability,
 // borrowed and may be nil.
 function IsMissingCapabilityData(AData: TJSONData): Boolean;
 
+// The wire error for an invalid envelope. A stream also uses its id
+// as a subscription parameter, which keeps its -32602 diagnostic.
+function InvalidMessageResponse(const AMessage: TJSONRPCMessage): string;
+
 // The requestId of a well-formed notifications/cancelled (borrowed from
-// AMessage), or nil: params present, and a reason absent or a string.
+// AMessage), or nil: valid id, and a reason absent or a string.
 // A malformed reason invalidates the whole notification. Spec verified
 // 2026-07-21:
 // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
@@ -713,6 +717,22 @@ begin
 end;
 
 
+function InvalidMessageResponse(const AMessage: TJSONRPCMessage): string;
+begin
+  // Preserve the errors clients already see for numeric but non-integral
+  // subscription ids (#126, #138). Other envelope errors stay -32600.
+  if (AMessage.Id <> nil) and not IsRequestId(AMessage.Id) and
+    ((AMessage.Method = 'events/stream') or
+    (AMessage.Method = 'subscriptions/listen')) then
+    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+      'Invalid params: ' + AMessage.Method +
+      ' needs a string or integer request id'));
+  Result := BuildErrorResponse(AMessage.Id, AMessage.ErrorCode,
+    AMessage.ErrorMessage);
+end;
+
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
+// Verified 2026-12-16: ignore malformed cancellation notifications.
 function CancellationRequestId(const AMessage: TJSONRPCMessage): TJSONData;
 var
   ReasonData: TJSONData;
@@ -725,6 +745,8 @@ begin
   ReasonData := AMessage.Params.Find('reason');
   if (ReasonData = nil) or (ReasonData.JSONType = jtString) then
     Result := AMessage.Params.Find('requestId');
+  if not IsRequestId(Result) then
+    Result := nil;
 end;
 
 
