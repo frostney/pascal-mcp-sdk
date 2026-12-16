@@ -45,6 +45,7 @@ type
   private
     FServer: TMCPServer;
     FDir: string;
+    procedure ClearFixture;
     // Feed AInput through the loop; returns the raw bytes written out.
     function RunLoop(const AInput: string;
       AMaxLineLength: Integer = MCP_STDIO_DEFAULT_MAX_LINE): string;
@@ -55,9 +56,10 @@ type
       ACodePage: TSystemCodePage; out AAfter: TSystemCodePage): string;
   protected
     procedure BeforeEach; override;
-    procedure AfterEach; override;
+    procedure AfterAll; override;
   public
     procedure SetupTests; override;
+    procedure TestSeparateDirectories;
     procedure TestOneLineInOneLineOut;
     procedure TestLfOnlyTerminators;
     procedure TestCrLfInputTolerated;
@@ -392,8 +394,30 @@ begin
   Result := MCPTextResult(AArguments.Get('message', ''));
 end;
 
+// Claim a directory with CreateDir. A recycled process ID can still
+// have files left over from an interrupted run.
+function FreshStdioDir: string;
+var
+  Prefix, Candidate: string;
+  Attempt: Integer;
+begin
+  Prefix := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'mcp-stdio-' +
+    IntToStr(GetProcessID) + '-';
+  for Attempt := 1 to 100 do
+  begin
+    Candidate := Prefix + IntToStr(Attempt);
+    if CreateDir(Candidate) then
+      Exit(IncludeTrailingPathDelimiter(Candidate));
+  end;
+  raise Exception.Create('Cannot create a fresh stdio test directory');
+end;
+
 procedure TStdioLoop.BeforeEach;
 begin
+  // The test runner skips AfterEach on a failure. Clear the previous
+  // case here and the last one in AfterAll, regardless of its result.
+  ClearFixture;
+  FDir := FreshStdioDir;
   FServer := TMCPServer.Create('stdio-test', '1.0');
   FServer.RegisterTool('ping', 'Ping', '{"type":"object"}', PingHandler);
   FServer.RegisterTool('echo', 'Echo', '{"type":"object"}', EchoHandler);
@@ -418,16 +442,37 @@ begin
   ReplayTime := 0;
   WaiterOutcome := '';
   WaiterOutcomes := '';
-  FDir := GetTempDir + 'pascal-mcp-sdk-stdio-test' + PathDelim;
-  ForceDirectories(FDir);
 end;
 
-procedure TStdioLoop.AfterEach;
+procedure TStdioLoop.AfterAll;
+begin
+  ClearFixture;
+end;
+
+procedure TStdioLoop.ClearFixture;
 begin
   FreeAndNil(FServer);
+  if FDir = '' then
+    Exit;
   DeleteFile(FDir + 'in.txt');
   DeleteFile(FDir + 'out.txt');
   RemoveDir(FDir);
+  FDir := '';
+end;
+
+procedure TStdioLoop.TestSeparateDirectories;
+var
+  Other: string;
+begin
+  Other := FreshStdioDir;
+  try
+    Expect<Boolean>(Other <> FDir).ToBe(True);
+    Expect<Boolean>(DirectoryExists(Other)).ToBe(True);
+  finally
+    if Other <> FDir then
+      RemoveDir(Other);
+  end;
+  Expect<Boolean>(DirectoryExists(FDir)).ToBe(True);
 end;
 
 // A pipe whose write end the handler keeps; the read end replaces the
@@ -1311,6 +1356,8 @@ end;
 
 procedure TStdioLoop.SetupTests;
 begin
+  Test('overlapping stdio fixtures use separate directories',
+    TestSeparateDirectories);
   Test('the caller''s output code page is restored exactly; output UTF-8',
     TestCallerCodePageRestored);
   Test('MCPLogToStderr restores the stderr code page exactly',
