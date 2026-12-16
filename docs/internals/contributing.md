@@ -37,10 +37,11 @@ flowchart LR
   See the [CI matrix](tooling.md#ci) for the compiler distribution
   and version on each platform.
 - **lwpt** — the canonical build/test/format entry point, at the
-  release this repository pins: the exact `testing` version in
-  `lwpt.toml` (`bash .github/scripts/lwpt-version.sh` prints it; a
-  newer lwpt can refuse the committed lockfile). Download that
-  release's tarball for your platform from
+  release pinned in `.github/lwpt-version`. Run
+  `bash .github/scripts/lwpt-version.sh` to print the CLI version.
+  The `testing` library can use another release. A newer CLI can
+  refuse the committed lockfile. Download the pinned CLI
+  release archive for your platform from
   [lwpt's releases](https://github.com/frostney/lwpt/releases),
   verify the checksum, put `lwpt` on PATH. Do not invoke `fpc`
   directly except as `fpc @lwpt.cfg`.
@@ -187,7 +188,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
+| `build-and-test (…)`, all four | checksum-verified lwpt install, `install --frozen`, build, unit suites, mcpsmoke on every platform, with both pinned Linux releases also running under `LC_ALL=C` and checking the `fpc @lwpt.cfg` zero-install path. The `linux-x64` leg adds `format --check` and `agents --check` (no formatter or AGENTS.md drift), `bash .github/scripts/test-lwpt-version.sh` (independent CLI and library pins), the [reference coverage check](tooling.md#ci) and its missing-symbol tests, and health / duplication (the complexity and token-clone ceilings in `lwpt.toml`, ratchets set just above the adoption-day baseline, so they shrink but never grow unnoticed) |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients drive `mcpdemo` and the Tasks tools on `mcpconformance` over stdio and Streamable HTTP |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |

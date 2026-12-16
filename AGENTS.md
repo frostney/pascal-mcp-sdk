@@ -37,11 +37,12 @@
 
 ## Runtime / Commands
 
-lwpt is the **released binary on PATH** (checksum-verified tarball from
+lwpt is the **released binary on PATH** (checksum-verified archive from
 lwpt's GitHub releases — see `docs/guides/quick-start.md`); no sibling
-checkout, no bootstrap. Dependencies resolve from the same release tag:
-the exact `testing` version in `lwpt.toml` is the one pin, and CI
-installs that lwpt release (`.github/scripts/lwpt-version.sh`).
+checkout, no bootstrap. CI installs the version in `.github/lwpt-version`
+through [setup-lwpt](https://github.com/frostney/setup-lwpt).
+Use `bash .github/scripts/lwpt-version.sh` to read it. The exact version
+of the `testing` library in `lwpt.toml` is independent.
 The command surface itself is documented in the machine-written
 [`lwpt` command reference](#lwpt-command-reference) block below — repo-specific context the
 generator can't know: `lwpt install --frozen` is the CI mode (verify

@@ -18,7 +18,7 @@ the library itself is covered in
   win32+win64 combo installer from
   [freepascal.org](https://www.freepascal.org/download.html).
 - **lwpt** (optional — for the dependency path) —
-  `brew install frostney/tap/lwpt`, or download the release tarball
+  `brew install frostney/tap/lwpt`, or download the release archive
   for your platform from
   [lwpt's releases](https://github.com/frostney/lwpt/releases),
   verify it against the release's checksums file, and put `lwpt` on

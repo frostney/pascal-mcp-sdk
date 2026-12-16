@@ -1,0 +1,24 @@
+name: Set up the SDK's LWPT release
+description: Use the CLI version checked into this repository independently of its Pascal testing library.
+inputs:
+  windows-target:
+    description: Windows target selected by the native test matrix.
+    required: false
+    default: ''
+  windows-fpc-root:
+    description: Absolute drive path of the installed Windows FPC toolchain.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        version=$(bash .github/scripts/lwpt-version.sh)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: frostney/setup-lwpt@7db1bcf0bea3964a19208bc980344cc20bf74359
+      with:
+        version: ${{ steps.pin.outputs.version }}
+        windows-target: ${{ inputs.windows-target }}
+        windows-fpc-root: ${{ inputs.windows-fpc-root }}

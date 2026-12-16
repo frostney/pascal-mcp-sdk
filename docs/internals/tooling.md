@@ -131,9 +131,11 @@ The checks a PR needs to merge are listed in
   is not repeated there), where the
   locale's code page is US-ASCII (#102); reproduce it with
   `LC_ALL=C lwpt test && LC_ALL=C ./build/mcpsmoke`.
-  One leg additionally runs the platform-independent gates:
-  `lwpt format --check`, `lwpt agents --check`, and
-  `.github/scripts/test-reference-docs.sh`. The latter exercises
+  The `linux-x64` job also runs `lwpt format --check` and
+  `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`
+  to check the updater can read the current manifest and handle CLI
+  and library versions that differ. The reference check in
+  `.github/scripts/test-reference-docs.sh` exercises
   `check-reference-docs.sh` with the real reference and with individual
   entries removed. The reference must name the `MCP*` and `Register*`
   routines in Server and Content, free routines in Apps, Events, Skills,
@@ -157,10 +159,11 @@ The checks a PR needs to merge are listed in
   changelog entry; see
   [Contributing § Open the PR](contributing.md#open-the-pr)).
 - **pages.yml** — website build/deploy; see the Website section.
-- **lwpt-bump.yml** — weekly (Mondays) and on demand: opens a PR
-  when the Homebrew tap's lwpt is newer than the pin, carrying the
-  complete bump (the pin, the regenerated lockfile, zero-install trees
-  and AGENTS.md command block). A failed build can mean the release
+- **lwpt-bump.yml** runs weekly on Mondays and on demand. It proposes
+  the Homebrew tap's lwpt release when it advances at least one of
+  the CLI and `testing` versions and would downgrade neither.
+  The PR carries both pins, the regenerated lockfile, zero-install trees
+  and AGENTS.md command block. A failed build can mean the release
   needs a migration by hand. Only the publish job uses the same App
   as the skills refresh, after checking the artifact. Its token is
   limited to this repository, with write access to contents and pull
@@ -174,10 +177,18 @@ The checks a PR needs to merge are listed in
   `SKILLS_APP_ID` variable and `SKILLS_APP_PRIVATE_KEY` secret), so CI
   on that PR starts on its own.
 
-The lwpt pin is the exact version of the `testing` dependency in
-`lwpt.toml`: the test framework comes from the same lwpt release tag
-as the toolchain, and every workflow installs that release
-(`.github/scripts/lwpt-version.sh` reads it).
+CI reads the CLI release from `.github/lwpt-version`. The local
+`.github/actions/setup-lwpt` wrapper pins
+[setup-lwpt](https://github.com/frostney/setup-lwpt) by commit and
+uses it to verify and install the matching archive. On Windows the
+job supplies the FPC installation root and target. Interop and
+conformance use the same wrapper through `linux-lwpt`.
+
+The `testing` library has its own exact release in `lwpt.toml`.
+Run `bash .github/scripts/lwpt-version.sh` for the CLI version or
+add `--testing` for the library version. For a manual CLI-only update,
+change `.github/lwpt-version`, run `lwpt install --frozen` and refresh
+the command block with `lwpt agents` using the new CLI.
 
 ## Cross-implementation check — tools/interop-ts
 
