@@ -10,7 +10,7 @@ cd "$scratch"
 mkdir .github
 pin_cli() { printf '%s\n' "$1" > .github/lwpt-version; }
 pin_testing() {
-  printf 'testing = { source = "frostney/lwpt", version = "%s" }\n' "$1" > lwpt.toml
+  printf '[dev-dependencies]\ntesting = { source = "frostney/lwpt", version = "%s" }\n' "$1" > lwpt.toml
 }
 expect_version() {
   local expected=$1 actual
@@ -31,6 +31,8 @@ reject_version() {
 }
 
 pin_cli 0.11.0
+printf '%s\n' '[dependencies]' 'testing = { source = "frostney/lwpt", version = "0.12.1" }' > lwpt.toml
+reject_version 'testing inherited by consumers' --testing
 pin_testing 0.9.9
 expect_version 0.11.0
 expect_version 0.9.9 --testing

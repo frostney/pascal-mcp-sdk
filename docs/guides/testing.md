@@ -4,6 +4,32 @@ Use `TMCPTestClient` from `MCP.Testing` to call your server in process.
 It adds request metadata, parses replies, captures notifications and
 can answer input requests with data you supply.
 
+## Install the test framework
+
+The SDK ships `MCP.Testing`. The example below also uses
+`TestingPascalLibrary` from LWPT. Applications that do not use this
+framework need no changes.
+
+SDK 4.0.0 and 4.0.1 already supply `testing` at 0.10.1. Skip the next
+manifest entry while using either release. When upgrading to a revision
+that declares `testing` under `[dev-dependencies]`, update the SDK
+requirement and add the entry below **in the same edit**. Run
+`lwpt install` once after both changes. Installing the new pin with the
+older SDK would request two incompatible versions.
+
+With LWPT 0.12.1, add this entry to your project's `lwpt.toml`. Reuse
+the existing section if you already have one.
+
+```toml
+[dev-dependencies]
+testing = { source = "frostney/lwpt", version = "0.12.1", include = ["packages/testing/**"], exclude = ["**/*.Test.pas"] }
+```
+
+Run `lwpt install` and commit the updated manifest, lockfile, compiler
+configuration and installed dependencies. With a plain FPC checkout
+of the SDK, add `-Fusdk/.lwpt/modules/testing/packages/testing/source`
+alongside `-Fusdk/source/units` when compiling tests.
+
 ## A first test
 
 Register the tools before creating the client. The SDK runs

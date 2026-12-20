@@ -35,10 +35,11 @@ lwpt duplication       # CI gate: clones vs the [duplication] ceiling
 
 - `lwpt.toml` is the **manifest you edit**: package metadata, the
   `units = ["source/units"]` path, the `[format]` exclude, the
-  dev-time `testing` dependency, the `[build]` targets, and the
+  `testing` package under `[dev-dependencies]`, the `[build]` targets, and the
   `[smoke]` run-script (`lwpt run smoke` → `scripts/smoke.pas`, a
   self-contained wrapper because run-scripts execute via InstantFPC
-  without project include paths).
+  without project include paths). Running `lwpt install` here resolves the
+  test framework. Projects that depend on the SDK do not inherit it.
 - `lwpt.cfg` and `lwpt.lock` are **generated — never hand-edit**.
   `lwpt.cfg` doubles as the no-lwpt entry point
   (`fpc @lwpt.cfg ...`).
