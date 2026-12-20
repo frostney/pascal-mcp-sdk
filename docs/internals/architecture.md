@@ -403,7 +403,7 @@ single `/mcp` endpoint.
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant T as TMCPHTTPServer<br/>(one thread + TMCPSession<br/>per connection)
+    participant T as TMCPHTTPServer<br/>(one TMCPSession<br/>per connection)
     participant Core as Frozen server core
     C->>T: POST /mcp (JSON-RPC body,<br/>mirrored headers)
     T->>T: Origin allowlist · body cap ·<br/>headers vs body _meta<br/>(-32020 on mismatch)
@@ -461,9 +461,16 @@ The binding's rules, all transport-owned:
   admits fpjson), confined to the transport unit.
 - The binding is modern-only (`DualEra := False`): legacy clients keep
   using stdio.
-- Each connection runs on its own thread with its own `TMCPSession`
-  against the frozen core — the concurrency model the v1.2.0 state
-  split was built for.
+- Each connection handles one request against the frozen core with a
+  fresh `TMCPSession`. The listener asks the OS for a backlog of 128
+  and reuses up to 32 worker threads. Additional connections use
+  fcl-web's usual thread per connection. Store request state in the
+  session or handler, since a `threadvar` can survive the request.
+- With the default FPC 3.2.x heap, a worker keeps small allocation
+  classes warm until shutdown. On 64-bit targets this can retain
+  17 pages of 32 KiB per worker. Other memory managers are unaffected.
+- [Request and stream limits](../reference/server.md#streamable-http-transport)
+  apply at dispatch. They leave capacity independent of the worker cache.
 
 Header validation keys on the body's `_meta` envelope claim rather
 than demanding the mirrored headers on literally every POST. A body

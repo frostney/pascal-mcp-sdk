@@ -48,8 +48,8 @@ const
     '"io.modelcontextprotocol/clientCapabilities":{},' +
     '"progressToken":"tok-1",' +
     '"io.modelcontextprotocol/logLevel":"debug"}';
-  ALL_STATUSES: array[0..7] of Integer =
-    (200, 202, 400, 403, 404, 405, 413, 500);
+  ALL_STATUSES: array[0..8] of Integer =
+    (200, 202, 400, 403, 404, 405, 413, 500, 503);
 
 type
   TServerThread = class(TThread)
@@ -117,6 +117,7 @@ type
     function PostWithUnsentBody(ADeclaredLength: Integer;
       out AResponseBody: string): Integer;
   protected
+    procedure ConfigureLimits; virtual;
     procedure BeforeEach; override;
     procedure AfterEach; override;
   public
@@ -182,8 +183,19 @@ type
     procedure TestCompletionStreams;
     procedure TestStreamingProtocolErrorIsJSON;
     procedure TestStreamingWithoutNotificationsIsJSON;
+    procedure TestLimitSettings;
     procedure TestStopBeforeRunReturns;
     procedure TestStopDuringStartupReturns;
+  end;
+
+  THTTPAdmission = class(THTTPBinding)
+  protected
+    procedure ConfigureLimits; override;
+  public
+    procedure SetupTests; override;
+    procedure TestProgressAndStreams;
+    procedure TestClosedClients;
+    procedure TestPartialHeadersDuringShutdown;
   end;
 
 function PingHandler(AArguments: TJSONObject;
@@ -286,6 +298,7 @@ var
   I: Integer;
 begin
   WaiterOutcome := 'finished';
+  MCPReportProgress(ACtx, 0.5);
   for I := 1 to 300 do
   begin
     if ACtx.IsCancelled then
@@ -616,6 +629,17 @@ begin
   Result.NextPollMs := 50;
 end;
 
+procedure THTTPBinding.ConfigureLimits;
+begin
+  // All existing cases use the defaults.
+end;
+
+procedure THTTPAdmission.ConfigureLimits;
+begin
+  FTransport.MaxConcurrentRequests := 1;
+  FTransport.MaxOpenStreams := 1;
+end;
+
 procedure THTTPBinding.BeforeEach;
 var
   Attempt: Integer;
@@ -674,6 +698,7 @@ begin
   FServer.RegisterRoute('example/route', 'target', FRouteFixture.Headers);
   AddSubscriptionSource(FServer, TOneTickSource.Create);
   FTransport := TMCPHTTPServer.Create(FServer);
+  ConfigureLimits;
   FTransport.Port := FindFreePort;
   FBaseUrl := 'http://127.0.0.1:' + IntToStr(FTransport.Port);
   FThread := TServerThread.CreateFor(FTransport);
@@ -692,6 +717,11 @@ end;
 
 procedure THTTPBinding.AfterEach;
 begin
+  if FTransport = nil then
+  begin
+    FreeAndNil(FServer);
+    Exit;
+  end;
   FTransport.Stop;
   // Bounded teardown: an unbounded WaitFor would hang the whole
   // suite if a regression ever kept Run from returning. On timeout
@@ -807,31 +837,34 @@ begin
     'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
 end;
 
-// Sends ARequest and reads until the first SSE frame is complete, then
-// keeps the connection open for AHoldMs and closes it: what the
-// response held by then.
-function ReadFirstFrameThenClose(APort: Word; const ARequest: string;
-  AHoldMs: Integer = 0): string;
+function FirstFrame(ASock: TInetSocket; const ARequest: string): string;
 var
-  Sock: TInetSocket;
   Buf: array[0..4095] of Byte;
   Got, HeaderEnd: Integer;
 begin
   Result := '';
+  ASock.IOTimeout := 5000;
+  ASock.WriteBuffer(ARequest[1], Length(ARequest));
+  repeat
+    Got := ASock.Read(Buf[0], SizeOf(Buf));
+    if Got > 0 then
+    begin
+      SetLength(Result, Length(Result) + Got);
+      Move(Buf[0], Result[Length(Result) - Got + 1], Got);
+    end;
+    HeaderEnd := Pos(#13#10#13#10, Result);
+  until (Got <= 0) or ((HeaderEnd > 0) and
+    (Pos(#10#10, Copy(Result, HeaderEnd + 4, MaxInt)) > 0));
+end;
+
+function ReadFirstFrameThenClose(APort: Word; const ARequest: string;
+  AHoldMs: Integer = 0): string;
+var
+  Sock: TInetSocket;
+begin
   Sock := TInetSocket.Create('127.0.0.1', APort);
   try
-    Sock.IOTimeout := 5000;
-    Sock.WriteBuffer(ARequest[1], Length(ARequest));
-    repeat
-      Got := Sock.Read(Buf[0], SizeOf(Buf));
-      if Got > 0 then
-      begin
-        SetLength(Result, Length(Result) + Got);
-        Move(Buf[0], Result[Length(Result) - Got + 1], Got);
-      end;
-      HeaderEnd := Pos(#13#10#13#10, Result);
-    until (Got <= 0) or ((HeaderEnd > 0) and
-      (Pos(#10#10, Copy(Result, HeaderEnd + 4, MaxInt)) > 0));
+    Result := FirstFrame(Sock, ARequest);
     Sleep(AHoldMs);
   finally
     Sock.Free;
@@ -1317,6 +1350,23 @@ begin
   Result := RawExchange(FTransport.Port, Request, ABody);
 end;
 
+function ListenRequest(APort: Word): string;
+var
+  Payload: string;
+begin
+  Payload := '{"jsonrpc":"2.0","id":8,"method":"subscriptions/listen",' +
+    '"params":{"notifications":{"ticks":true,"toolsListChanged":true},' +
+    META_MODERN + '}}';
+  Result := 'POST /mcp HTTP/1.1'#13#10 +
+    'Host: 127.0.0.1:' + IntToStr(APort) + #13#10 +
+    'Content-Type: application/json'#13#10 +
+    'Accept: application/json, text/event-stream'#13#10 +
+    'MCP-Protocol-Version: ' + MCP_PROTOCOL_VERSION + #13#10 +
+    'Mcp-Method: subscriptions/listen'#13#10 +
+    'Connection: close'#13#10 +
+    'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
+end;
+
 // subscriptions/listen answers an SSE stream (#138; basic/patterns/
 // subscriptions, Acknowledgment, Receiving Notifications and Graceful
 // Closure, 2026-07-28, verified 2026-11-28): the acknowledgment first,
@@ -1324,23 +1374,13 @@ end;
 // the subscription id, then the end of the connection.
 procedure THTTPBinding.TestListenStream;
 var
-  Payload, Request, Body: string;
+  Request, Body: string;
   Sock: TInetSocket;
   Buf: array[0..4095] of Byte;
   Got: Integer;
   Started: QWord;
 begin
-  Payload := '{"jsonrpc":"2.0","id":8,"method":"subscriptions/listen",' +
-    '"params":{"notifications":{"ticks":true,"toolsListChanged":true},' +
-    META_MODERN + '}}';
-  Request := 'POST /mcp HTTP/1.1'#13#10 +
-    'Host: 127.0.0.1:' + IntToStr(FTransport.Port) + #13#10 +
-    'Content-Type: application/json'#13#10 +
-    'Accept: application/json, text/event-stream'#13#10 +
-    'MCP-Protocol-Version: ' + MCP_PROTOCOL_VERSION + #13#10 +
-    'Mcp-Method: subscriptions/listen'#13#10 +
-    'Connection: close'#13#10 +
-    'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
+  Request := ListenRequest(FTransport.Port);
   Body := '';
   Sock := TInetSocket.Create('127.0.0.1', FTransport.Port);
   try
@@ -2020,6 +2060,20 @@ begin
   Expect<Boolean>(ProgressThenFinalRefusal(Body)).ToBe(True);
 end;
 
+function WaiterRequest(APort: Word; const AMeta: string): string;
+var
+  Body: string;
+begin
+  Body := CallLine(1, 'waiter', AMeta);
+  Result := 'POST /mcp HTTP/1.1'#13#10 +
+    'Host: 127.0.0.1:' + IntToStr(APort) + #13#10 +
+    'Content-Type: application/json'#13#10 +
+    'Accept: application/json, text/event-stream'#13#10 +
+    'MCP-Protocol-Version: ' + MCP_PROTOCOL_VERSION + #13#10 +
+    'Mcp-Method: tools/call'#13#10 + 'Mcp-Name: waiter'#13#10 +
+    'Content-Length: ' + IntToStr(Length(Body)) + #13#10#13#10 + Body;
+end;
+
 // Sends a waiter call, waits until the handler's first poll found the
 // connection open, then gives up on it: an orderly close, or with
 // AReset a reset (SO_LINGER 0). Returns how the handler ended.
@@ -2037,7 +2091,7 @@ type
   {$ENDIF}
 var
   Sock: TInetSocket;
-  Body, Request: string;
+  Request: string;
   Linger: TResetLinger;
 begin
   RTLEventResetEvent(WaiterEntered);
@@ -2045,14 +2099,7 @@ begin
   WaiterOutcome := '';
   WaiterSawOpen := False;
   AResetSet := False;
-  Body := CallLine(1, 'waiter');
-  Request := 'POST /mcp HTTP/1.1'#13#10 +
-    'Host: 127.0.0.1:' + IntToStr(FTransport.Port) + #13#10 +
-    'Content-Type: application/json'#13#10 +
-    'Accept: application/json, text/event-stream'#13#10 +
-    'MCP-Protocol-Version: ' + MCP_PROTOCOL_VERSION + #13#10 +
-    'Mcp-Method: tools/call'#13#10 + 'Mcp-Name: waiter'#13#10 +
-    'Content-Length: ' + IntToStr(Length(Body)) + #13#10#13#10 + Body;
+  Request := WaiterRequest(FTransport.Port, META_MODERN);
   Sock := TInetSocket.Create('127.0.0.1', FTransport.Port);
   try
     Sock.WriteBuffer(Request[1], Length(Request));
@@ -2113,8 +2160,169 @@ begin
   Expect<Boolean>(ResetSet).ToBe(True);
 end;
 
+procedure THTTPBinding.TestLimitSettings;
+var
+  Raised: Boolean;
+begin
+  Expect<Integer>(FTransport.MaxConcurrentRequests).ToBe(0);
+  Expect<Integer>(FTransport.MaxOpenStreams).ToBe(0);
+  Raised := False;
+  try
+    FTransport.MaxConcurrentRequests := -1;
+  except
+    on EMCPHTTPTransport do
+      Raised := True;
+  end;
+  Expect<Boolean>(Raised).ToBe(True);
+  Raised := False;
+  try
+    FTransport.MaxOpenStreams := -1;
+  except
+    on EMCPHTTPTransport do
+      Raised := True;
+  end;
+  Expect<Boolean>(Raised).ToBe(True);
+end;
+
+procedure THTTPAdmission.TestProgressAndStreams;
+var
+  Call, Stream: TInetSocket;
+  Body: string;
+  Started: QWord;
+begin
+  Call := TInetSocket.Create('127.0.0.1', FTransport.Port);
+  try
+    // Keep a progress response open. The first frame proves that the
+    // handler holds its slot before another request is attempted.
+    Body := FirstFrame(Call, WaiterRequest(FTransport.Port, META_MODERN_STREAMING));
+    Expect<Boolean>(Pos('notifications/progress', Body) > 0).ToBe(True);
+    Started := GetTickCount64;
+    Expect<Integer>(Post(CallLine(9, 'ping'), 'tools/call', 'ping', Body)).ToBe(503);
+    Expect<Integer>(ErrorCodeOf(Body)).ToBe(JSONRPC_INTERNAL_ERROR);
+    Expect<Boolean>(Pos('"id" : 9', Body) > 0).ToBe(True);
+    // No waiting for the three-second handler to finish.
+    Expect<Boolean>(GetTickCount64 - Started < 2000).ToBe(True);
+    Expect<Integer>(Post(CallLine(9, 'ping'), 'tools/list', '', Body)).ToBe(400);
+
+    Stream := TInetSocket.Create('127.0.0.1', FTransport.Port);
+    try
+      Body := FirstFrame(Stream, StreamRequest(FTransport.Port, 'endless'));
+      Expect<Boolean>(Pos('notifications/events/active', Body) > 0).ToBe(True);
+      Expect<Integer>(RawExchange(FTransport.Port, ListenRequest(FTransport.Port),
+        Body)).ToBe(503);
+      Expect<Integer>(ErrorCodeOf(Body)).ToBe(JSONRPC_INTERNAL_ERROR);
+    finally
+      Stream.Free;
+    end;
+  finally
+    Call.Free;
+  end;
+end;
+
+procedure THTTPAdmission.TestClosedClients;
+var
+  Stream: TInetSocket;
+  Body: string;
+  I: Integer;
+begin
+  Stream := TInetSocket.Create('127.0.0.1', FTransport.Port);
+  try
+    Body := FirstFrame(Stream, ListenRequest(FTransport.Port));
+    Expect<Boolean>(Pos('text/event-stream', Body) > 0).ToBe(True);
+    Expect<Integer>(RawExchange(FTransport.Port, StreamRequest(
+      FTransport.Port, 'ending'), Body)).ToBe(503);
+    Expect<Integer>(EndingCalls).ToBe(0);
+    Expect<Integer>(Post(CallLine(7, 'ping'), 'tools/call', 'ping', Body)).ToBe(200);
+  finally
+    Stream.Free;
+  end;
+  // Disconnection is polled by the stream thread. Once a slot is
+  // available, a new short-lived stream can open and end normally.
+  for I := 1 to 100 do
+  begin
+    if RawExchange(FTransport.Port, StreamRequest(
+      FTransport.Port, 'ending'), Body) = 200 then
+      Break;
+    Sleep(10);
+  end;
+  Expect<Boolean>(Pos('notifications/events/active', Body) > 0).ToBe(True);
+  Expect<Integer>(Post(CallLine(8, 'missing'), 'tools/call', 'missing', Body)).ToBe(200);
+  Expect<Integer>(ErrorCodeOf(Body)).ToBe(JSONRPC_INVALID_PARAMS);
+  Expect<Integer>(Post(CallLine(9, 'ping'), 'tools/call', 'ping', Body)).ToBe(200);
+end;
+
+type
+  TFreeTransport = class(TThread)
+  private
+    FTransport: TMCPHTTPServer;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(ATransport: TMCPHTTPServer);
+  end;
+
+constructor TFreeTransport.Create(ATransport: TMCPHTTPServer);
+begin
+  FTransport := ATransport;
+  inherited Create(False);
+end;
+
+procedure TFreeTransport.Execute;
+begin
+  FTransport.Free;
+end;
+
+procedure THTTPAdmission.TestPartialHeadersDuringShutdown;
+var
+  // Hold enough sockets to exercise both reused and overflow threads.
+  Sockets: array[1..34] of TInetSocket;
+  I: Integer;
+  Body, Request: string;
+  Teardown: TFreeTransport;
+  Finished: Boolean;
+begin
+  FillChar(Sockets, SizeOf(Sockets), 0);
+  Teardown := nil;
+  Finished := False;
+  try
+    Request := 'POST /mcp HTTP/1.1'#13#10;
+    for I := Low(Sockets) to High(Sockets) do
+    begin
+      Sockets[I] := TInetSocket.Create('127.0.0.1', FTransport.Port);
+      Sockets[I].WriteBuffer(Request[1], Length(Request));
+    end;
+    Expect<Integer>(Post(CallLine(9, 'ping'), 'tools/call', 'ping', Body)).ToBe(200);
+    FTransport.Stop;
+    Expect<Boolean>(BoundedThreadJoin(FThread, 3000)).ToBe(True);
+    FreeAndNil(FThread);
+    Teardown := TFreeTransport.Create(FTransport);
+    FTransport := nil;
+    Finished := BoundedThreadJoin(Teardown, 5000);
+    Expect<Boolean>(Finished).ToBe(True);
+    Expect<Boolean>(Teardown.FatalException = nil).ToBe(True);
+  finally
+    for I := Low(Sockets) to High(Sockets) do
+      Sockets[I].Free;
+    if Teardown <> nil then
+    begin
+      if Finished or BoundedThreadJoin(Teardown, 3000) then
+        Teardown.Free
+      else
+        FServer := nil; // a hung thread could still be using it
+    end;
+  end;
+end;
+
+procedure THTTPAdmission.SetupTests;
+begin
+  Test('progress and push streams use independent limits', TestProgressAndStreams);
+  Test('streams share capacity and recover after a disconnect', TestClosedClients);
+  Test('shutdown unblocks a partial request', TestPartialHeadersDuringShutdown);
+end;
+
 procedure THTTPBinding.SetupTests;
 begin
+  Test('limits start disabled and reject negative values', TestLimitSettings);
   Test('completion/complete streams when its callback notifies',
     TestCompletionStreams);
   Test('request → single application/json response',
@@ -2222,6 +2430,7 @@ begin
   WaiterEntered := RTLEventCreate;
   WaiterDone := RTLEventCreate;
   TestRunnerProgram.AddSuite(THTTPBinding.Create('Transport.HTTP: binding'));
+  TestRunnerProgram.AddSuite(THTTPAdmission.Create('Transport.HTTP: admission'));
   TestRunnerProgram.Run;
   RTLEventDestroy(WaiterDone);
   RTLEventDestroy(WaiterEntered);

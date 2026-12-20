@@ -50,7 +50,12 @@ unit MCP.Transport.HTTP;
 //     does not designate are ignored.
 //     Verified 2026-11-26 against .../basic/transports/streamable-http
 //     #server-behavior-for-custom-headers;
-//   - HTTP status mapping: -32601 → 404 (unknown RPC method, and the
+//   - a configured request or stream limit can reject a request before
+//     dispatch with HTTP 503 and a JSON-RPC internal error. The choice
+//     of limits is local policy. Verified 2026-12-20 against the
+//     Streamable HTTP page above, .../basic/index#error-codes and
+//     https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4;
+//   - HTTP status mapping after admission: -32601 → 404 (unknown RPC method, and the
 //     legacy-initialize rejection whose diagnostic names the
 //     supported versions); -32700/-32600/-32020/-32021/-32022 → 400;
 //     -32602 → 400 when the request lacks a required per-request
@@ -101,7 +106,8 @@ unit MCP.Transport.HTTP;
 // initialize is rejected with the version diagnostic the spec
 // recommends; legacy clients keep using stdio.
 //
-// Concurrency: connections are served on one thread each. The frozen
+// Concurrency: fcl-web serves each connection on its own thread. We
+// reuse idle threads, never a connection or request. The frozen
 // server core is read-only at that point and every POST gets its own
 // TMCPSession, so per-request protocol state is isolated; the
 // process-global diagnostics the core keeps (the error-reference
@@ -155,6 +161,10 @@ type
     FMaxBodyBytes: Integer;
     FAllowedOrigins: TStringList; // owned: exact-match additions
     FStopPending: Boolean;
+    FMaxConcurrentRequests, FMaxOpenStreams: Integer;
+    FRequests, FStreams: LongInt;
+    procedure SetMaxConcurrentRequests(AValue: Integer);
+    procedure SetMaxOpenStreams(AValue: Integer);
     procedure HandleAcceptIdle(ASender: TObject);
     function GetPort: Word;
     procedure SetPort(AValue: Word);
@@ -202,6 +212,11 @@ type
     property Address: string read GetAddress write SetAddress;
     property EndpointPath: string read FEndpointPath write FEndpointPath;
     property MaxBodyBytes: Integer read FMaxBodyBytes write FMaxBodyBytes;
+    // Configure before Run. Zero disables that limit. Requests with
+    // progress count once, against the ordinary request limit.
+    property MaxConcurrentRequests: Integer read FMaxConcurrentRequests
+      write SetMaxConcurrentRequests;
+    property MaxOpenStreams: Integer read FMaxOpenStreams write SetMaxOpenStreams;
     // Extra allowed Origin values (exact match, e.g.
     // 'https://app.example'). Localhost origins and origin-less
     // requests are always accepted.
@@ -557,10 +572,16 @@ type
   private
     FMaxBodyBytes: Integer;
     FBodyRefused: Boolean;
+    {$IF FPC_FULLVERSION < 30301}
+    FOverflow: TThreadList;
+    {$ENDIF}
   protected
     procedure ReadRequestContent(ARequest: TFPHTTPConnectionRequest);
       override;
   public
+    {$IF FPC_FULLVERSION < 30301}
+    destructor Destroy; override;
+    {$ENDIF}
     property MaxBodyBytes: Integer read FMaxBodyBytes write FMaxBodyBytes;
     property BodyRefused: Boolean read FBodyRefused;
   end;
@@ -575,10 +596,13 @@ type
     // ASCII-lowercased: its last value and how many times it arrived.
     // Other fields are not kept.
     FParamNames: array of string;
+    FSlot: PLongInt; // borrowed from the owning transport until reply teardown
     FParamValues: array of string;
     FParamCounts: array of Integer;
     function ParamIndex(const AKey: string): Integer;
   public
+    destructor Destroy; override;
+    function TryAdmit(var ACount: LongInt; ALimit: Integer): Boolean;
     procedure SetCustomHeader(const AName, AValue: string); override;
     // How many times the Mcp-Param-* or Mcp-Name field AName (any ASCII
     // case) arrived, and its last value. fcl-web's own lookup compares names
@@ -587,15 +611,87 @@ type
     function ParamFieldValue(const AName: string): string;
   end;
 
+  {$IFDEF LINUX}
+  TMCPHTTPResponse = class(TFPHTTPConnectionResponse)
+  protected
+    procedure DoSendHeaders(AHeaders: TStrings); override;
+  end;
+  {$ENDIF}
+
+  TMCPHTTPWorkers = class;
+
+  // A worker never owns the session between calls. Every handoff is a
+  // fresh fcl-web connection, including its socket and parser.
+  TMCPHTTPWorker = class(TThread)
+  private
+    FOwner: TMCPHTTPWorkers;
+    FWake: PRTLEvent;
+    FConnection: TFPHTTPConnection;
+    procedure Serve;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AOwner: TMCPHTTPWorkers);
+    destructor Destroy; override;
+  end;
+
+  TMCPHTTPWorkers = class
+  private
+    FLock: TRTLCriticalSection;
+    FDrained: PRTLEvent;
+    FCount, FBusy: Integer;
+    FClosing: Boolean;
+    FWorkers: array[0..31] of TMCPHTTPWorker;
+    FRelease: TNotifyEvent;
+    function Complete(AWorker: TMCPHTTPWorker): Boolean;
+  public
+    constructor Create(ARelease: TNotifyEvent);
+    destructor Destroy; override;
+    function TryStart(AConnection: TFPHTTPConnection): Boolean;
+  end;
+
+  {$IF FPC_FULLVERSION >= 30301}
+  // Keep the library's active list, live-connection limit and shutdown.
+  TMCPConnectionHandler = class(TFPHTTPServerConnectionListHandler)
+  private
+    FWorkers: TMCPHTTPWorkers;
+    procedure ReleaseConnection(ASender: TObject);
+    procedure InterruptConnection(AConnection: TFPHTTPConnection;
+      var AContinue: Boolean);
+  public
+    constructor Create(AServer: TFPCustomHTTPServer); override;
+    destructor Destroy; override;
+    procedure CheckRequests; override;
+    procedure CloseSockets; override;
+    procedure HandleConnection(AConnection: TFPHTTPConnection); override;
+  end;
+  {$ENDIF}
+
   // TFPHttpServer publishes Port/Threaded/OnRequest but keeps the
   // bind address protected; surface it for the localhost default.
   TMCPHTTPListener = class(TFPHTTPServer)
   private
     FOwner: TMCPHTTPServer; // borrowed: owns this listener
+    {$IF FPC_FULLVERSION < 30301}
+    FWorkers: TMCPHTTPWorkers;
+    FOverflow: TThreadList;
+    procedure InterruptOverflow;
+    {$ENDIF}
   protected
     function CreateConnection(AData: TSocketStream): TFPHTTPConnection;
       override;
     function CreateRequest: TFPHTTPConnectionRequest; override;
+    {$IFDEF LINUX}
+    function CreateResponse(ARequest: TFPHTTPConnectionRequest):
+      TFPHTTPConnectionResponse; override;
+    {$ENDIF}
+    {$IF FPC_FULLVERSION >= 30301}
+    function CreateConnectionHandler: TFPHTTPServerConnectionHandler; override;
+    {$ELSE}
+    function CreateConnectionThread(AConn: TFPHTTPConnection):
+      TFPHTTPConnectionThread; override;
+    destructor Destroy; override;
+    {$ENDIF}
   public
     property Address;
   end;
@@ -609,6 +705,30 @@ const
 const
   PARAM_FIELD_PREFIX = 'mcp-param-';
   NAME_FIELD = 'mcp-name';
+
+// The request outlives its response, including a failed write and a
+// stream's last frame. Release exactly once on every exit from fcl-web.
+destructor TMCPHTTPRequest.Destroy;
+begin
+  if FSlot <> nil then
+    InterlockedDecrement(FSlot^);
+  inherited Destroy;
+end;
+
+function TMCPHTTPRequest.TryAdmit(var ACount: LongInt; ALimit: Integer): Boolean;
+var
+  Seen: LongInt;
+begin
+  if ALimit = 0 then
+    Exit(True);
+  repeat
+    Seen := InterlockedCompareExchange(ACount, 0, 0);
+    if Seen >= ALimit then
+      Exit(False);
+  until InterlockedCompareExchange(ACount, Seen + 1, Seen) = Seen;
+  FSlot := @ACount;
+  Result := True;
+end;
 
 function TMCPHTTPRequest.ParamIndex(const AKey: string): Integer;
 begin
@@ -665,6 +785,316 @@ begin
   else
     Result := FParamValues[Index];
 end;
+
+constructor TMCPHTTPWorker.Create(AOwner: TMCPHTTPWorkers);
+begin
+  inherited Create(True);
+  FOwner := AOwner;
+  FWake := RTLEventCreate;
+  Start;
+end;
+
+destructor TMCPHTTPWorker.Destroy;
+begin
+  inherited Destroy;
+  if FWake <> nil then
+    RTLEventDestroy(FWake);
+end;
+
+procedure TMCPHTTPWorker.Serve;
+var
+  Closing: Boolean;
+begin
+  while True do
+  begin
+    RTLEventWaitFor(FWake);
+    if FConnection = nil then
+      Exit;
+    try
+      // fcl-web routes per-connection exceptions to OnRequestError.
+      FConnection.HandleRequest;
+    finally
+      Closing := FOwner.Complete(Self);
+    end;
+    if Closing then
+      Exit;
+  end;
+end;
+
+procedure TMCPHTTPWorker.Execute;
+{$IF FPC_FULLVERSION < 30301}
+const
+  // The 3.2 RTL releases fully idle size classes back to the OS
+  // (rtl/inc/heap.inc, alloc_oschunk). Keep one small allocation per
+  // class on a cached thread to reuse its pages between requests.
+  // This costs up to 17 x 32 KiB on 64-bit. Never change a host's
+  // heap settings or do this for a replacement memory manager.
+  Step = SizeOf(Pointer) * 4;
+var
+  Warm: array[0..512 div Step] of Pointer;
+  I: Integer;
+{$ENDIF}
+begin
+  {$IF FPC_FULLVERSION < 30301}
+  FillChar(Warm, SizeOf(Warm), 0);
+  try
+    if not IsMemoryManagerSet then
+      for I := Low(Warm) to High(Warm) do
+        GetMem(Warm[I], 1 + I * Step);
+    Serve;
+  finally
+    for I := Low(Warm) to High(Warm) do
+      if Warm[I] <> nil then
+        FreeMem(Warm[I]);
+  end;
+  {$ELSE}
+  Serve;
+  {$ENDIF}
+end;
+
+constructor TMCPHTTPWorkers.Create(ARelease: TNotifyEvent);
+begin
+  inherited Create;
+  InitCriticalSection(FLock);
+  FDrained := RTLEventCreate;
+  RTLEventSetEvent(FDrained);
+  FRelease := ARelease;
+end;
+
+// The accept thread is the only producer. Keep a small set of workers
+// for repeated calls. A burst or long stream can still use fcl-web's
+// ordinary thread-per-connection path. There is no pending work queue.
+function TMCPHTTPWorkers.TryStart(AConnection: TFPHTTPConnection): Boolean;
+var
+  I: Integer;
+begin
+  EnterCriticalSection(FLock);
+  try
+    I := 0;
+    while (I < FCount) and (FWorkers[I].FConnection <> nil) do
+      Inc(I);
+    if I = Length(FWorkers) then
+      Exit(False);
+    if I = FCount then
+    begin
+      FWorkers[I] := TMCPHTTPWorker.Create(Self);
+      Inc(FCount);
+    end;
+    if FBusy = 0 then
+      RTLEventResetEvent(FDrained);
+    Inc(FBusy);
+    FWorkers[I].FConnection := AConnection;
+    RTLEventSetEvent(FWorkers[I].FWake);
+    Result := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMCPHTTPWorkers.Complete(AWorker: TMCPHTTPWorker): Boolean;
+var
+  Conn: TFPHTTPConnection;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Conn := AWorker.FConnection;
+    AWorker.FConnection := nil;
+    Result := FClosing;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if Assigned(FRelease) then
+    FRelease(Conn)
+  else
+    Conn.Free;
+  EnterCriticalSection(FLock);
+  try
+    Dec(FBusy);
+    if FBusy = 0 then
+      RTLEventSetEvent(FDrained);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+// Wake a blocking read on another thread. The connection still owns
+// the descriptor and closes it exactly once when that thread returns.
+procedure InterruptSocket(AConnection: TFPHTTPConnection);
+begin
+  {$IFDEF WINDOWS}
+  shutdown(AConnection.Socket.Handle, SD_BOTH);
+  {$ELSE}
+  fpShutdown(AConnection.Socket.Handle, 2);
+  {$ENDIF}
+end;
+
+destructor TMCPHTTPWorkers.Destroy;
+var
+  I: Integer;
+  Conn: TFPHTTPConnection;
+begin
+  if FCount > 0 then
+    RTLEventWaitFor(FDrained, 1000);
+  EnterCriticalSection(FLock);
+  try
+    // No new connections can arrive. Wake an idle worker or let
+    // Complete tell a busy one to exit after closing its socket.
+    FClosing := True;
+    for I := 0 to FCount - 1 do
+    begin
+      Conn := FWorkers[I].FConnection;
+      if Conn <> nil then
+      InterruptSocket(Conn)
+      else
+        RTLEventSetEvent(FWorkers[I].FWake);
+    end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  for I := 0 to FCount - 1 do
+    FWorkers[I].Free;
+  RTLEventDestroy(FDrained);
+  DoneCriticalSection(FLock);
+  inherited Destroy;
+end;
+
+{$IF FPC_FULLVERSION >= 30301}
+constructor TMCPConnectionHandler.Create(AServer: TFPCustomHTTPServer);
+begin
+  inherited Create(AServer);
+  FWorkers := TMCPHTTPWorkers.Create(ReleaseConnection);
+end;
+
+destructor TMCPConnectionHandler.Destroy;
+begin
+  FWorkers.Free;
+  inherited Destroy;
+end;
+
+procedure TMCPConnectionHandler.ReleaseConnection(ASender: TObject);
+begin
+  RemoveConnection(TFPHTTPConnection(ASender));
+end;
+
+procedure TMCPConnectionHandler.InterruptConnection(AConnection: TFPHTTPConnection;
+  var AContinue: Boolean);
+begin
+  InterruptSocket(AConnection);
+end;
+
+procedure TMCPConnectionHandler.CloseSockets;
+begin
+  Foreach(InterruptConnection);
+end;
+
+procedure TMCPConnectionHandler.CheckRequests;
+begin
+  // One request per connection. Workers signal completion themselves.
+end;
+
+procedure TMCPConnectionHandler.HandleConnection(AConnection: TFPHTTPConnection);
+begin
+  inherited HandleConnection(AConnection);
+  try
+    if not FWorkers.TryStart(AConnection) then
+      TFPHTTPConnectionThread.CreateConnection(AConnection, ReleaseConnection);
+  except
+    RemoveConnection(AConnection);
+    raise;
+  end;
+end;
+
+function TMCPHTTPListener.CreateConnectionHandler: TFPHTTPServerConnectionHandler;
+begin
+  Result := TMCPConnectionHandler.Create(Self);
+end;
+{$ELSE}
+function TMCPHTTPListener.CreateConnectionThread(AConn: TFPHTTPConnection):
+  TFPHTTPConnectionThread;
+begin
+  try
+    if FWorkers = nil then
+      FWorkers := TMCPHTTPWorkers.Create(nil);
+    if FWorkers.TryStart(AConn) then
+      Result := nil
+    else
+    begin
+      // 3.2 has no connection-list handler. Track just the overflow
+      // sockets so shutdown can wake even a half-read request.
+      if FOverflow = nil then
+        FOverflow := TThreadList.Create;
+      TMCPHTTPConnection(AConn).FOverflow := FOverflow;
+      FOverflow.Add(AConn);
+      Result := TFPHTTPConnectionThread.CreateConnection(AConn);
+    end;
+  except
+    AConn.Free;
+    raise;
+  end;
+end;
+
+destructor TMCPHTTPConnection.Destroy;
+begin
+  if FOverflow <> nil then
+    FOverflow.Remove(Self);
+  inherited Destroy;
+end;
+
+procedure TMCPHTTPListener.InterruptOverflow;
+var
+  Connections: TList;
+  I: Integer;
+begin
+  Connections := FOverflow.LockList;
+  try
+    for I := 0 to Connections.Count - 1 do
+      InterruptSocket(TFPHTTPConnection(Connections[I]));
+  finally
+    FOverflow.UnlockList;
+  end;
+end;
+
+destructor TMCPHTTPListener.Destroy;
+begin
+  Active := False;
+  FWorkers.Free;
+  if FOverflow <> nil then
+    InterruptOverflow;
+  // Wait for all remaining fcl-web connection objects to be destroyed
+  // before freeing the list they remove themselves from.
+  inherited Destroy;
+  FOverflow.Free;
+end;
+{$ENDIF}
+
+{$IFDEF LINUX}
+function TMCPHTTPListener.CreateResponse(ARequest: TFPHTTPConnectionRequest):
+  TFPHTTPConnectionResponse;
+begin
+  Result := TMCPHTTPResponse.Create(ARequest);
+end;
+
+// fcl-web writes headers and the body separately. Let Linux packetize
+// them together for a known non-empty JSON body. SSE headers must go
+// out immediately, even when no event will follow for a long time.
+procedure TMCPHTTPResponse.DoSendHeaders(AHeaders: TStrings);
+var
+  Saved: Integer;
+begin
+  if (ContentLength <= 0) or (ContentType <> 'application/json') then
+  begin
+    inherited;
+    Exit;
+  end;
+  Saved := Connection.Socket.WriteFlags;
+  Connection.Socket.WriteFlags := Saved or MSG_MORE;
+  try
+    inherited;
+  finally
+    Connection.Socket.WriteFlags := Saved;
+  end;
+end;
+{$ENDIF}
 
 function TMCPHTTPListener.CreateRequest: TFPHTTPConnectionRequest;
 begin
@@ -724,6 +1154,9 @@ begin
   TMCPHTTPListener(FHTTP).FOwner := Self;
   TMCPHTTPListener(FHTTP).Address := '127.0.0.1';
   FHTTP.Threaded := True;
+  // fphttpserver defaults to five pending accepts. Allow a burst
+  // to complete the TCP handshake while the listener hands sockets off.
+  FHTTP.QueueSize := 128;
   // The accept loop wakes at this interval to notice Stop; without
   // it, deactivation waits for the next inbound connection.
   FHTTP.AcceptIdleTimeout := 250;
@@ -736,6 +1169,20 @@ begin
   FHTTP.Free;
   FAllowedOrigins.Free;
   inherited Destroy;
+end;
+
+procedure TMCPHTTPServer.SetMaxConcurrentRequests(AValue: Integer);
+begin
+  if AValue < 0 then
+    raise EMCPHTTPTransport.Create('MaxConcurrentRequests must be non-negative');
+  FMaxConcurrentRequests := AValue;
+end;
+
+procedure TMCPHTTPServer.SetMaxOpenStreams(AValue: Integer);
+begin
+  if AValue < 0 then
+    raise EMCPHTTPTransport.Create('MaxOpenStreams must be non-negative');
+  FMaxOpenStreams := AValue;
 end;
 
 function TMCPHTTPServer.GetPort: Word;
@@ -1319,6 +1766,7 @@ procedure TMCPHTTPServer.HandleHTTPRequest(ASender: TObject;
 var
   Msg: TJSONRPCMessage;
   Origin, Failure, Body: string;
+  Admitted: Boolean;
 begin
   // fphttpserver 3.2.2 serves one request per connection; announce
   // the close so clients do not attempt reuse.
@@ -1377,6 +1825,18 @@ begin
       begin
         AnswerJSON(AResponse, 400, BuildErrorResponse(Msg.Id,
           MCP_ERROR_HEADER_MISMATCH, Failure));
+        Exit;
+      end;
+      // Admission is a transport decision, before dispatch or any SSE
+      // headers. A request with progress still takes one ordinary slot.
+      if MCPIsPushStreamMethod(Msg.Method) then
+        Admitted := TMCPHTTPRequest(ARequest).TryAdmit(FStreams, FMaxOpenStreams)
+      else
+        Admitted := TMCPHTTPRequest(ARequest).TryAdmit(FRequests, FMaxConcurrentRequests);
+      if not Admitted then
+      begin
+        AnswerJSON(AResponse, 503, BuildErrorResponse(Msg.Id,
+          JSONRPC_INTERNAL_ERROR, 'Server busy'));
         Exit;
       end;
       AnswerRequest(ARequest, AResponse, Msg, WantsStream(Msg),

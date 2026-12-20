@@ -243,6 +243,10 @@ function BuildMissingCapabilityData(const ACapability,
 // borrowed and may be nil.
 function IsMissingCapabilityData(AData: TJSONData): Boolean;
 
+// The two long-lived push methods. A progress token on an ordinary
+// request does not change its method or make it a push stream.
+function MCPIsPushStreamMethod(const AMethod: string): Boolean;
+
 // The wire error for an invalid envelope. A stream also uses its id
 // as a subscription parameter, which keeps its -32602 diagnostic.
 function InvalidMessageResponse(const AMessage: TJSONRPCMessage): string;
@@ -750,13 +754,17 @@ begin
   Result := InvalidMessageReply(AMessage).Line;
 end;
 
+function MCPIsPushStreamMethod(const AMethod: string): Boolean;
+begin
+  Result := (AMethod = 'events/stream') or (AMethod = 'subscriptions/listen');
+end;
+
 function InvalidMessageReply(const AMessage: TJSONRPCMessage): TJSONRPCReply;
 begin
   // Preserve the errors clients already see for numeric but non-integral
   // subscription ids (#126, #138). Other envelope errors stay -32600.
   if (AMessage.Id <> nil) and not IsRequestId(AMessage.Id) and
-    ((AMessage.Method = 'events/stream') or
-    (AMessage.Method = 'subscriptions/listen')) then
+    MCPIsPushStreamMethod(AMessage.Method) then
     Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: ' + AMessage.Method +
       ' needs a string or integer request id'));
