@@ -63,8 +63,11 @@ precedent, so follow the existing pattern rather than rediscovering it:
 - Public API helpers are plain unit-level functions with an `MCP`
   prefix (`MCPTextResult`, `MCPTextContents`) so call sites read
   without qualification.
-- `lwpt format` owns whitespace, uses-clause ordering, and casing —
-  run it rather than arguing with it (pre-commit does).
+- Pre-commit runs `lwpt format` for whitespace and casing. The SDK opts
+  into `sort-uses = true` to keep checking unit order on LWPT 0.12.1.
+  Reordering can change initialization or which declaration a name
+  resolves to. Qualify ambiguous names. When order matters, explain it
+  in a comment inside the `uses` clause so the formatter preserves it.
 
 ## fpjson ownership discipline
 

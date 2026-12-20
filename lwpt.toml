@@ -13,6 +13,8 @@ version = "4.0.1"
 units = ["source/units"]
 
 [format]
+# Preserve this project's existing formatter check for uncommented uses clauses.
+sort-uses = true
 exclude = [".lwpt/**"]
 
 [dependencies]
