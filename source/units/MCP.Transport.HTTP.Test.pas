@@ -189,11 +189,14 @@ type
   end;
 
   THTTPAdmission = class(THTTPBinding)
+  private
+    procedure CheckReplyWrite(AReset: Boolean);
   protected
     procedure ConfigureLimits; override;
   public
     procedure SetupTests; override;
     procedure TestProgressAndStreams;
+    procedure TestReplyWrites;
     procedure TestClosedClients;
     procedure TestPartialHeadersDuringShutdown;
   end;
@@ -634,8 +637,18 @@ begin
   // All existing cases use the defaults.
 end;
 
+const
+  LARGE_REPLY_BYTES = 8 * 1024 * 1024;
+
+function LargeReply(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  Result := MCPTextResult(StringOfChar('x', LARGE_REPLY_BYTES));
+end;
+
 procedure THTTPAdmission.ConfigureLimits;
 begin
+  FServer.RegisterTool('large', 'Large reply', ObjectSchema, LargeReply);
   FTransport.MaxConcurrentRequests := 1;
   FTransport.MaxOpenStreams := 1;
 end;
@@ -2060,25 +2073,21 @@ begin
   Expect<Boolean>(ProgressThenFinalRefusal(Body)).ToBe(True);
 end;
 
-function WaiterRequest(APort: Word; const AMeta: string): string;
+function ToolRequest(APort: Word; const AName, AMeta: string): string;
 var
   Body: string;
 begin
-  Body := CallLine(1, 'waiter', AMeta);
+  Body := CallLine(1, AName, AMeta);
   Result := 'POST /mcp HTTP/1.1'#13#10 +
     'Host: 127.0.0.1:' + IntToStr(APort) + #13#10 +
     'Content-Type: application/json'#13#10 +
     'Accept: application/json, text/event-stream'#13#10 +
     'MCP-Protocol-Version: ' + MCP_PROTOCOL_VERSION + #13#10 +
-    'Mcp-Method: tools/call'#13#10 + 'Mcp-Name: waiter'#13#10 +
+    'Mcp-Method: tools/call'#13#10 + 'Mcp-Name: ' + AName + #13#10 +
     'Content-Length: ' + IntToStr(Length(Body)) + #13#10#13#10 + Body;
 end;
 
-// Sends a waiter call, waits until the handler's first poll found the
-// connection open, then gives up on it: an orderly close, or with
-// AReset a reset (SO_LINGER 0). Returns how the handler ended.
-function THTTPBinding.AbandonWaiter(AReset: Boolean; const AExtra: string;
-  out ASawOpen, AResetSet: Boolean): string;
+function ResetOnClose(ASocket: TInetSocket): Boolean;
 type
   {$IFDEF WINDOWS}
   TResetLinger = record
@@ -2090,16 +2099,29 @@ type
   end;
   {$ENDIF}
 var
+  Linger: TResetLinger;
+begin
+  Linger.OnOff := 1;
+  Linger.Seconds := 0;
+  Result := fpsetsockopt(ASocket.Handle, SOL_SOCKET, SO_LINGER, @Linger,
+    SizeOf(Linger)) = 0;
+end;
+
+// Sends a waiter call, waits until the handler's first poll found the
+// connection open, then gives up on it: an orderly close, or with
+// AReset a reset (SO_LINGER 0). Returns how the handler ended.
+function THTTPBinding.AbandonWaiter(AReset: Boolean; const AExtra: string;
+  out ASawOpen, AResetSet: Boolean): string;
+var
   Sock: TInetSocket;
   Request: string;
-  Linger: TResetLinger;
 begin
   RTLEventResetEvent(WaiterEntered);
   RTLEventResetEvent(WaiterDone);
   WaiterOutcome := '';
   WaiterSawOpen := False;
   AResetSet := False;
-  Request := WaiterRequest(FTransport.Port, META_MODERN);
+  Request := ToolRequest(FTransport.Port, 'waiter', META_MODERN);
   Sock := TInetSocket.Create('127.0.0.1', FTransport.Port);
   try
     Sock.WriteBuffer(Request[1], Length(Request));
@@ -2109,12 +2131,7 @@ begin
     if AExtra <> '' then
       Sock.WriteBuffer(AExtra[1], Length(AExtra));
     if AReset then
-    begin
-      Linger.OnOff := 1;
-      Linger.Seconds := 0;
-      AResetSet := fpsetsockopt(Sock.Handle, SOL_SOCKET, SO_LINGER, @Linger,
-        SizeOf(Linger)) = 0;
-    end;
+      AResetSet := ResetOnClose(Sock);
   finally
     // The client gives up: closing the connection is the cancellation.
     Sock.Free;
@@ -2194,7 +2211,7 @@ begin
   try
     // Keep a progress response open. The first frame proves that the
     // handler holds its slot before another request is attempted.
-    Body := FirstFrame(Call, WaiterRequest(FTransport.Port, META_MODERN_STREAMING));
+    Body := FirstFrame(Call, ToolRequest(FTransport.Port, 'waiter', META_MODERN_STREAMING));
     Expect<Boolean>(Pos('notifications/progress', Body) > 0).ToBe(True);
     Started := GetTickCount64;
     Expect<Integer>(Post(CallLine(9, 'ping'), 'tools/call', 'ping', Body)).ToBe(503);
@@ -2217,6 +2234,63 @@ begin
   finally
     Call.Free;
   end;
+end;
+
+procedure THTTPAdmission.CheckReplyWrite(AReset: Boolean);
+var
+  Sock: TInetSocket;
+  Request, Prefix, Body: string;
+  Buffer: array[0..32767] of Byte;
+  WindowBytes, Total, Got, I, Code: Integer;
+begin
+  Sock := TInetSocket.Create('127.0.0.1', FTransport.Port);
+  try
+    Sock.IOTimeout := 5000;
+    // Keep the receive window well below the size of the reply. The
+    // first body bytes prove the handler has returned, while withholding
+    // the remaining reads keeps the server in SendContent.
+    WindowBytes := 65536;
+    Expect<Integer>(fpsetsockopt(Sock.Handle, SOL_SOCKET, SO_RCVBUF,
+      @WindowBytes, SizeOf(WindowBytes))).ToBe(0);
+    Request := ToolRequest(FTransport.Port, 'large', META_MODERN);
+    Sock.WriteBuffer(Request[1], Length(Request));
+    SetLength(Prefix, 1024);
+    Sock.ReadBuffer(Prefix[1], Length(Prefix));
+    Expect<Boolean>(Pos('HTTP/1.1 200', Prefix) = 1).ToBe(True);
+    Expect<Boolean>(Pos('xxxxxxxx', Prefix) > 0).ToBe(True);
+    Expect<Integer>(Post(CallLine(7, 'ping'), 'tools/call', 'ping', Body)).ToBe(503);
+    if AReset then
+      Expect<Boolean>(ResetOnClose(Sock)).ToBe(True)
+    else
+    begin
+      Total := Length(Prefix);
+      repeat
+        Got := Sock.Read(Buffer[0], SizeOf(Buffer));
+        if Got > 0 then
+          Inc(Total, Got);
+      until Got <= 0;
+      Expect<Integer>(Got).ToBe(0);
+      Expect<Boolean>(Total > LARGE_REPLY_BYTES).ToBe(True);
+    end;
+  finally
+    Sock.Free;
+  end;
+  // A reset and the writer's error cleanup run on different threads.
+  for I := 1 to 100 do
+  begin
+    Code := Post(CallLine(8, 'ping'), 'tools/call', 'ping', Body);
+    if Code <> 503 then
+      Break;
+    Sleep(10);
+  end;
+  Expect<Integer>(Code).ToBe(200);
+  Expect<Boolean>(Pos('pong', Body) > 0).ToBe(True);
+end;
+
+procedure THTTPAdmission.TestReplyWrites;
+begin
+  CheckReplyWrite(False);
+  CheckReplyWrite(True);
 end;
 
 procedure THTTPAdmission.TestClosedClients;
@@ -2316,6 +2390,8 @@ end;
 procedure THTTPAdmission.SetupTests;
 begin
   Test('progress and push streams use independent limits', TestProgressAndStreams);
+  Test('ordinary slots cover writing a reply and recover on success and reset',
+    TestReplyWrites);
   Test('streams share capacity and recover after a disconnect', TestClosedClients);
   Test('shutdown unblocks a partial request', TestPartialHeadersDuringShutdown);
 end;
