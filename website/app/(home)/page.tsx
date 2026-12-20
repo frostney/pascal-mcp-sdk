@@ -141,9 +141,17 @@ export default async function HomePage() {
             </a>
             .
           </p>
-          <p>Add the SDK to an existing lwpt project.</p>
-          <code className="rounded bg-fd-muted p-2 overflow-x-auto whitespace-nowrap">
-            lwpt add {gitConfig.user}/{gitConfig.repo}@^5.0
+          <p>
+            Add the SDK to an existing lwpt project.{' '}
+            <Link href="/docs/guides/shipping#upgrading-from-4x" className="underline">
+              Upgrading from 4.x?
+            </Link>
+          </p>
+          <code className="rounded bg-fd-muted p-2">
+            lwpt add{' '}
+            <span className="inline-block max-w-full [overflow-wrap:anywhere]">
+              {gitConfig.user}/{gitConfig.repo}@^5.0
+            </span>
           </code>
           <Link href="/docs/guides/quick-start#get-the-library" className="underline">
             Start from an empty folder with lwpt or plain FPC
