@@ -12,7 +12,7 @@ and build there. A path on your laptop won't work there.
 
 Install [Free Pascal](https://www.freepascal.org/download.html) with its FCL
 packages (`apt install fpc` on Debian or `brew install fpc` on macOS).
-With SDK 4.0.1, use FPC 3.2.2, 3.2.4 or
+With SDK 5.0.0, use FPC 3.2.2, 3.2.4 or
 [3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
 Run `fpc -iW` to check. Build 17 prints `3.3.1+17`.
 
@@ -33,14 +33,14 @@ Use the same option in the build step.
 
 ```sh
 lwpt init --yes
-lwpt add frostney/pascal-mcp-sdk@^4.0
+lwpt add frostney/pascal-mcp-sdk@^5.0
 ```
 
 ### Install with plain FPC
 
 ```sh
 mkdir -p source build
-git clone --depth 1 --branch 4.0.1 https://github.com/frostney/pascal-mcp-sdk.git sdk
+git clone --depth 1 --branch 5.0.0 https://github.com/frostney/pascal-mcp-sdk.git sdk
 ```
 
 ## Write your own server
@@ -86,11 +86,8 @@ end.
 
 ### Annotated records
 
-Use SDK 5 and FPC `3.3.1+17`. Until 5.0.0 is published, follow
-[Install with plain FPC](#install-with-plain-fpc) with `--branch main`.
-
-The field name and its Pascal type define
-the input schema. Enable field RTTI before declaring the record.
+Use FPC `3.3.1+17`. The field name and its Pascal type define the input
+schema. Enable field RTTI before declaring the record.
 
 ```pascal
 program greeting;

@@ -132,7 +132,7 @@ export default async function HomePage() {
         <h2 className="text-xl font-semibold mb-3 text-center">Install the SDK</h2>
         <div className="rounded-lg border bg-fd-card p-4 text-sm flex flex-col gap-3">
           <p>
-            SDK 4.0.1 supports FPC 3.2.2, 3.2.4 and{' '}
+            SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and{' '}
             <a
               href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17"
               className="underline"
@@ -143,7 +143,7 @@ export default async function HomePage() {
           </p>
           <p>Add the SDK to an existing lwpt project.</p>
           <code className="rounded bg-fd-muted p-2 overflow-x-auto whitespace-nowrap">
-            lwpt add {gitConfig.user}/{gitConfig.repo}@^4.0
+            lwpt add {gitConfig.user}/{gitConfig.repo}@^5.0
           </code>
           <Link href="/docs/guides/quick-start#get-the-library" className="underline">
             Start from an empty folder with lwpt or plain FPC

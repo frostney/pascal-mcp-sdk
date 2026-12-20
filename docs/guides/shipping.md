@@ -77,14 +77,40 @@ for the stream methods and when slots are released.
 
 ## Library versioning
 
-`lwpt add frostney/pascal-mcp-sdk@^4.0` selects compatible 4.x
+`lwpt add frostney/pascal-mcp-sdk@^5.0` selects compatible 5.x
 releases. Adding a protocol revision can be a minor release. Dropping
 a supported revision requires a [major release](../internals/releasing.md).
 
+### Upgrading from 4.x
+
+SDK 5 keeps the 4.x tool APIs and protocol versions. It no longer
+installs LWPT's `testing` package for consumers. `MCP.Testing` still
+ships with the SDK. Annotated records are optional.
+
+With plain FPC, switch your SDK checkout to the `5.0.0` tag.
+For LWPT projects, update the manifest before running the installer.
+
+1. In `lwpt.toml`, change the SDK requirement to `frostney/pascal-mcp-sdk@^5.0`.
+2. If your tests import `TestingPascalLibrary`, add the
+   [test dependency](testing.md#install-the-test-framework) in the
+   **same edit**. Skip this step if you already declare it.
+3. Run `lwpt install`, then `lwpt build` and
+   `lwpt test`. Commit the updated manifest, lockfile, compiler
+   configuration and any tracked modules.
+
+LWPT 0.12.1 can leave old files in `.lwpt/modules/testing` after an
+upgrade. Check `lwpt.lock` and `lwpt.cfg` to see whether the package
+is still in use.
+
+If you use the built-in HTTP server, keep request data in local
+variables or the session. A worker thread can now serve successive
+connections. Both [capacity limits](../reference/server.md#streamable-http-transport)
+default to off.
+
 ### Upgrading from 3.x
 
-Before switching to 4.x, check the inputs your clients send and the
-schemas your server registers.
+Also check the inputs your clients send and the schemas your server
+registers. These rules took effect in 4.x.
 
 - Use a string or an integer for each [request ID](../reference/server.md#introspection-and-the-sans-io-seam).
   For [typed arguments](schemas.md#typed-argument-classes), match enum
