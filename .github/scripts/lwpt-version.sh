@@ -20,8 +20,12 @@ cli_version() {
 
 testing_version() {
   local versions
-  if ! awk '/^[[:space:]]*testing[[:space:]]*=/ { count++ } END { exit count != 1 }' lwpt.toml; then
-    echo 'lwpt-version: expected one testing entry in lwpt.toml' >&2
+  if ! awk '
+    /^[[:space:]]*\[/ { dev = ($0 ~ /^[[:space:]]*\[dev-dependencies\][[:space:]]*(#|$)/) }
+    /^[[:space:]]*testing[[:space:]]*=/ { count++; if (dev) in_dev++ }
+    END { exit !(count == 1 && in_dev == 1) }
+  ' lwpt.toml; then
+    echo 'lwpt-version: expected one testing entry under [dev-dependencies] in lwpt.toml' >&2
     return 1
   fi
   versions=$(sed -n 's/^testing = { source = "frostney\/lwpt", version = "\([^"]*\)".*/\1/p' lwpt.toml)
