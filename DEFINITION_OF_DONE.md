@@ -57,6 +57,64 @@ recorded reason.
   (README, docs/, AGENTS.md tables).
 - Markdown passes markdownlint (`.markdownlint-cli2.jsonc`).
 
+## Live verifier
+
+The live verifier exercises the SDK and documentation site as a user or
+MCP client would, through `mcpsmoke`, the official TypeScript SDK interop
+batteries, the official MCP conformance suite, the deployed documentation
+site, and real host deployments when deployment guides change. It runs
+before handoff and, for a `merged` delivery, again on the delivered
+result after the merge.
+
+### Before handoff
+
+- **Protocol, transport, library, and fixture changes**:
+  - Pass the universal project gate above (`lwpt install --frozen`,
+    `lwpt format --check`, `lwpt build`, `lwpt test`, `./build/mcpsmoke`).
+  - Pass the official TypeScript SDK interop battery
+    (`cd tools/interop-ts && npm ci && npm run interop`, exercising
+    `mcpdemo` and `mcpconformance` over stdio and HTTP).
+  - Pass the official MCP conformance suite
+    (`node --test tools/conformance/compare.test.mjs tools/conformance/run.test.mjs`
+    and `node tools/conformance/run.mjs build/mcpconformance`) against
+    `tools/conformance/baseline.json`.
+  - Confirm `.github/workflows/pr.yml` (`build-and-test`, `interop`,
+    `conformance`, `docs`) and `.github/workflows/pr-title.yml` pass on
+    the final PR head.
+- **Documentation site changes** (`website/**`, `docs/**`):
+  - Confirm `.github/workflows/pages.yml` passes (`npm run build` static
+    export and `npm test` for the interactive guides); inspect rendered
+    pages locally when layout or interactive behavior changes.
+- **Deployment guide changes** ([docs/guides/deployment.md](docs/guides/deployment.md)):
+  - Exercise the guide's Docker verification steps and run its documented
+    MCP calls against a real deployment on each changed host target
+    (such as Vercel or Railway). When a host target lacks live provider
+    access or authorization, record that gap explicitly rather than
+    claiming it verified.
+
+### After merge (`merged` delivery)
+
+- **CI on `main`**: Wait for `.github/workflows/ci.yml` (the 7-target
+  post-merge matrix across Linux, macOS, and Windows) to pass on the
+  merge commit on `main`.
+- **Documentation site**: For changes under `website/**` or `docs/**`,
+  wait for `.github/workflows/pages.yml`'s `deploy` job to complete on
+  `main`, then open the changed page(s) on the
+  [deployed documentation site](https://frostney.github.io/pascal-mcp-sdk/)
+  and confirm the rendered content and interactive guides work cleanly.
+- **Protocol, transport, library, fixture, or deployment-guide changes**:
+  Because `ci.yml` runs the wider build, test, and `mcpsmoke` matrix
+  rather than `interop` or `conformance`, when concurrent commits landed
+  before merge check out the exact merge commit on `main`, rebuild the
+  fixtures (`lwpt install --frozen && lwpt build`), and re-run both
+  batteries (`cd tools/interop-ts && npm ci && npm run interop` and
+  `node tools/conformance/run.mjs build/mcpconformance`), or confirm the
+  merged tree matches the verified PR head verbatim when no concurrent
+  commit landed; verify any changed live deployment target where
+  authorized.
+- **Governance- or CI-only changes outside `website/**` and `docs/**`**:
+  Confirm the merged files and passing `ci.yml` on `main`.
+
 ## Delivery
 
 - Commits follow Conventional Commits (git-cliff feeds CHANGELOG.md
