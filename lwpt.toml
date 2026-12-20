@@ -17,7 +17,7 @@ units = ["source/units"]
 sort-uses = true
 exclude = [".lwpt/**"]
 
-[dependencies]
+[dev-dependencies]
 # Dev-time only: the runtime library uses FPC-shipped packages only
 # (RTL, fpjson, fcl-base; fcl-web for the HTTP transport), zero third-party
 # dependencies (see docs/internals/architecture.md). testing is the co-located
