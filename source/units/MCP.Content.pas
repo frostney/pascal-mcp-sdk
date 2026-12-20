@@ -60,22 +60,47 @@ function MCPBase64(const AData: TBytes): string;
 
 implementation
 
-// fcl-base ships inside FPC 3.2.2 and is admitted by ADR-0003.
-uses
-  base64;
-
 function MCPBase64(const AData: TBytes): string;
+const
+  Alphabet: PAnsiChar =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 var
-  Raw: string;
+  N, I, J: SizeInt;
+  Bits: Cardinal;
 begin
-  // fcl-base's encoder takes a string, so the bytes are moved in
-  // byte-for-byte rather than assigned: an assignment would invite a
-  // codepage conversion, and binary payloads are not text.
-  if Length(AData) = 0 then
+  // RFC 4648, section 4. Write the final string directly from the bytes.
+  // Check before rounding up, including with range checks off on Win32.
+  N := Length(AData);
+  if N = 0 then
     Exit('');
-  SetLength(Raw, Length(AData));
-  Move(AData[0], Raw[1], Length(AData));
-  Result := EncodeStringBase64(Raw);
+  if N > (High(SizeInt) div 4) * 3 then
+    raise ERangeError.Create('Base64 output exceeds the string size limit');
+  SetLength(Result, ((N + 2) div 3) * 4);
+  I := 0;
+  J := 1;
+  while I + 2 < N do
+  begin
+    Bits := (Cardinal(AData[I]) shl 16) or (Cardinal(AData[I + 1]) shl 8) or
+      AData[I + 2];
+    Result[J] := Alphabet[Bits shr 18];
+    Result[J + 1] := Alphabet[(Bits shr 12) and 63];
+    Result[J + 2] := Alphabet[(Bits shr 6) and 63];
+    Result[J + 3] := Alphabet[Bits and 63];
+    Inc(I, 3);
+    Inc(J, 4);
+  end;
+  if I = N then
+    Exit;
+  Bits := Cardinal(AData[I]) shl 8;
+  if I + 1 < N then
+    Bits := Bits or AData[I + 1];
+  Result[J] := Alphabet[Bits shr 10];
+  Result[J + 1] := Alphabet[(Bits shr 4) and 63];
+  if I + 1 < N then
+    Result[J + 2] := Alphabet[(Bits shl 2) and 63]
+  else
+    Result[J + 2] := '=';
+  Result[J + 3] := '=';
 end;
 
 function Block(const AType: string): TJSONObject;

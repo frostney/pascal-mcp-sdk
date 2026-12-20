@@ -704,6 +704,9 @@ function HandleMessage(ASession: TMCPSession; const ALine: string;
 function HandleParsedMessage(ASession: TMCPSession;
   const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
   out AResponse: string): Boolean;
+function HandleParsedMessage(ASession: TMCPSession;
+  const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+  out AResponse: TJSONRPCReply): Boolean;
 function OversizedLineResponse(AMaxLineLength: Integer): string;
 ```
 
@@ -719,6 +722,12 @@ for one dispatch and may fill in missing argument defaults. Pass the
 parser's own result, including invalid messages. Use
 `FreeJSONRPCMessage` in a `finally` block after the call. Both entry
 points return the same response and use the same notification sink.
+
+Pass a `TJSONRPCReply` from `MCP.JSONRPC` to get the response in `Line`
+and its status without parsing it. Check `IsError` before using
+`ErrorCode`. A JSON-RPC error can have code zero. A tool result with
+`isError: true` is still a successful JSON-RPC response. A call that
+returns `False` clears the record and sends no reply.
 
 `MCP.Protocol.MCPIsModernRequest(Params)` tests whether the borrowed
 params contain `_meta["io.modelcontextprotocol/protocolVersion"]`.
@@ -785,6 +794,41 @@ handler's `IsCancelled` call. The poll stays on the session across its
 requests ([ADR-0001](../adr/0001-sans-io-core.md#amendment-2026-11-27-93)).
 The stdio loop's poll reads what is waiting on a plain file input, and
 the HTTP binding's reports a closed or reset connection.
+
+#### Building JSON-RPC replies
+
+All six helpers return a `TJSONRPCReply`. They borrow the request or
+its ID. The record owns the serialized line and keeps no JSON pointers.
+
+```pascal
+// MCP.JSONRPC
+class function TJSONRPCReply.Success(AId: TJSONData;
+  AResult: TJSONObject): TJSONRPCReply;
+class function TJSONRPCReply.Failure(AId: TJSONData; ACode: Integer;
+  const AMessage: string; AData: TJSONData = nil): TJSONRPCReply;
+
+// MCP.Protocol
+function InvalidMessageReply(const AMessage: TJSONRPCMessage): TJSONRPCReply;
+function MissingCapabilityReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName: string;
+  const ANames: array of string): TJSONRPCReply;
+function MissingMemberReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName, ACapability, AMember: string): TJSONRPCReply;
+
+// MCP.Errors
+function ProtocolErrorOutcome(const AMessage: TJSONRPCMessage;
+  AError: EMCPProtocolError; out ALogLine: string): TJSONRPCReply;
+```
+
+- `Success` consumes `AResult`. `Failure` consumes `AData` when supplied.
+- `InvalidMessageReply` uses the parser's error, with `-32602` for an
+  invalid request ID on `events/stream` or `subscriptions/listen`.
+- `MissingCapabilityReply` and `MissingMemberReply` build `-32021` with
+  the missing capabilities or member in `data.requiredCapabilities`.
+- `ProtocolErrorOutcome` borrows the exception and takes its data.
+  If the data for `-32021` no longer validates, the exception keeps
+  the data, the reply carries `-32603` and `ALogLine` explains why.
+  Otherwise `ALogLine` is empty.
 
 ### Long-lived requests
 

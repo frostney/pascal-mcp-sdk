@@ -77,6 +77,11 @@ type
     procedure TestMalformed;
   end;
 
+  TCustomString = class(TJSONString)
+  protected
+    function GetAsJSON: TJSONStringType; override;
+  end;
+
   TResponseBuilders = class(TTestSuite)
   public
     procedure SetupTests; override;
@@ -87,6 +92,8 @@ type
     procedure TestOverflowingId;
     procedure TestSingleLineWithEscapedNewline;
     procedure TestUtf8Serialization;
+    procedure TestNestedWireParity;
+    procedure TestAlternateLayout;
   end;
 
 { ───────── helpers ───────── }
@@ -850,6 +857,70 @@ begin
     '"result" : { "text" : "' + UTF8_PAYLOAD + '" } }');
 end;
 
+function TCustomString.GetAsJSON: TJSONStringType;
+begin
+  Result := '"custom representation"';
+end;
+
+procedure TResponseBuilders.TestNestedWireParity;
+var
+  Obj: TJSONObject;
+  Arr: TJSONArray;
+  I: Integer;
+  Text: string;
+begin
+  Obj := TJSONObject.Create;
+  try
+    Arr := TJSONArray.Create;
+    Obj.Add(UTF8_WORLD + '"\'#9, Arr);
+    Arr.Add(TJSONObject.Create);
+    Arr.Add(TJSONArray.Create);
+    Arr.Add(TJSONData(nil));
+    Arr.Add(TCustomString.Create(TJSONStringType('stored text')));
+    Arr.Add(True);
+    Arr.Add(High(QWord));
+    Arr.Add(-1.25);
+    Text := '';
+    for I := 0 to 31 do
+      Text := Text + AnsiChar(I);
+    Arr.Add(Text + '"/\' + UTF8_GRINNING_FACE);
+    Arr.Add(StringOfChar('A', 128 * 1024) + '/w==');
+    for I := 1 to 1024 do
+      Arr.Add(UTF8_PAYLOAD);
+    Expect<string>(SerializeCompact(Obj)).ToBe(Obj.AsJSON);
+    Expect<string>(SerializeCompact(Arr)).ToBe(Arr.AsJSON);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TResponseBuilders.TestAlternateLayout;
+var
+  Obj: TJSONObject;
+  Compressed, Unquoted, Strict: Boolean;
+begin
+  Compressed := TJSONData.CompressedJSON;
+  Unquoted := TJSONObject.UnquotedMemberNames;
+  Strict := TJSONString.StrictEscaping;
+  Obj := TJSONObject.Create;
+  try
+    Obj.Add('path/key', 'foo/bar');
+    TJSONString.StrictEscaping := True;
+    Expect<string>(SerializeCompact(Obj)).ToBe(Obj.AsJSON);
+    TJSONString.StrictEscaping := False;
+    TJSONData.CompressedJSON := True;
+    Expect<string>(SerializeCompact(Obj)).ToBe(Obj.AsJSON);
+    TJSONData.CompressedJSON := False;
+    TJSONObject.UnquotedMemberNames := True;
+    Expect<string>(SerializeCompact(Obj)).ToBe(Obj.AsJSON);
+  finally
+    TJSONData.CompressedJSON := Compressed;
+    TJSONObject.UnquotedMemberNames := Unquoted;
+    TJSONString.StrictEscaping := Strict;
+    Obj.Free;
+  end;
+end;
+
 procedure TResponseBuilders.SetupTests;
 begin
   Test('result response shape', TestResultShape);
@@ -859,6 +930,8 @@ begin
   Test('overflowing id stays valid JSON', TestOverflowingId);
   Test('single line, newlines escaped', TestSingleLineWithEscapedNewline);
   Test('non-ASCII serializes as byte-exact UTF-8', TestUtf8Serialization);
+  Test('large nested replies match fpjson byte for byte', TestNestedWireParity);
+  Test('fpjson formatting switches are preserved', TestAlternateLayout);
 end;
 
 begin
