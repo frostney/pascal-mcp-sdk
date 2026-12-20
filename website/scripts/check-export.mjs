@@ -269,14 +269,17 @@ for (const page of pages) {
   if (article.includes('data-json-viewer-raw=')) {
     fail(`${where}: leftover data-json-viewer-raw marker in rendered HTML`);
   }
-  if (page.slug === 'guides/quick-start') {
-    const syncGroups = (article.match(/data-choice-tabs="build-tool"/g) ?? []).length;
-    const clientGroups = (article.match(/data-choice-tabs="client"/g) ?? []).length;
+  const expectedTabs = {
+    'guides/quick-start': { 'build-tool': 2, 'server-style': 1, client: 1 },
+    'guides/schemas': { 'schema-style': 1 },
+  }[page.slug];
+  if (expectedTabs) {
+    for (const [group, count] of Object.entries(expectedTabs)) {
+      const actual = article.split(`data-choice-tabs="${group}"`).length - 1;
+      if (actual !== count) fail(`${where}: expected ${count} ${group} groups, found ${actual}`);
+    }
     const triggers = (article.match(/data-choice-trigger="/g) ?? []).length;
     const panels = (article.match(/data-choice-value="/g) ?? []).length;
-    if (syncGroups !== 2 || clientGroups !== 1) {
-      fail(`${where}: expected 2 build-tool and 1 client ChoiceTabs groups, found ${syncGroups} and ${clientGroups}`);
-    }
     if (triggers === 0 || panels !== triggers) {
       fail(`${where}: ChoiceTabs trigger/panel mismatch (${triggers} triggers, ${panels} panels)`);
     }

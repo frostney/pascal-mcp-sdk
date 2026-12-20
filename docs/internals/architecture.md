@@ -309,8 +309,13 @@ tool's `outputSchema` before the result is sent (any root type), and a
 mismatch becomes an `isError` result.
 
 - Absent optional arguments are seeded with their schema `default`.
-- Unknown argument properties are ignored (the same tolerance the
-  typed path applies to unknown keys).
+- Extra arguments are ignored by default. The optional
+  [record adapter](../reference/record-tools.md) advertises
+  `additionalProperties: false` for each input type marked `[MCPStrict]`.
+  When any input node is strict, the adapter validates the entire input
+  through `.ApplicationValidated` before calling the user handler. It
+  checks extra keys only on marked types. Output checks still run in
+  `MCP.Server`.
 - A raw schema using keywords outside the subset fails at freeze
   unless the registration is marked `.ApplicationValidated` — the
   documented escape hatch that hands argument validation back to the

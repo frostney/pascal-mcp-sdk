@@ -11,7 +11,7 @@ cp -R docs/reference "$root/docs/"
 
 check="$root/.github/scripts/check-reference-docs.sh"
 "$check"
-for symbol in MCPTextContent MCPEventOccurrence AppResource FilterKey AwaitTask; do
+for symbol in MCPTextContent MCPEventOccurrence AppResource FilterKey AwaitTask MCPRecordResult RegisterText; do
   for page in docs/reference/*.md; do
     perl -pe "s/\b$symbol\b/REMOVED/g" "$page" > "$root/$page"
   done

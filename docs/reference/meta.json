@@ -3,6 +3,7 @@
   "defaultOpen": true,
   "pages": [
     "server",
+    "record-tools",
     "results",
     "client-requests",
     "test-client",

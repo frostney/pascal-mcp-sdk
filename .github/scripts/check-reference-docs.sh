@@ -36,7 +36,7 @@ extension_reference() {
 
 missing=0
 count=0
-for unit in Server Content Apps Events Skills Subscriptions Tasks Testing; do
+for unit in Server Content Apps Events Skills Subscriptions Tasks Testing RecordSchema; do
   names=$(symbols "$unit")
   if [[ -z "$names" ]]; then
     echo "no public symbols found in MCP.$unit" >&2
@@ -44,6 +44,7 @@ for unit in Server Content Apps Events Skills Subscriptions Tasks Testing; do
   fi
   case "$unit" in
     Server|Content) reference=$(cat docs/reference/*.md) ;;
+    RecordSchema) reference=$(cat docs/reference/record-tools.md) ;;
     Testing) reference=$(cat docs/reference/test-client.md) ;;
     *) reference=$(extension_reference "$unit") ;;
   esac

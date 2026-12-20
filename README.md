@@ -31,6 +31,8 @@ RunMCPStdioServer(Server);
 ```
 
 The [Quick Start](docs/guides/quick-start.md) includes the complete program.
+With SDK 5 and FPC `3.3.1+17`, you can also define the schema and
+handler input with one [annotated record](docs/reference/record-tools.md).
 For a larger example, see [mcpdemo](source/apps/mcpdemo.pas) and the
 [cookbook](docs/guides/cookbook.md).
 
