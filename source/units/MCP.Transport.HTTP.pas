@@ -618,6 +618,15 @@ type
   end;
   {$ENDIF}
 
+  {$IFDEF WINDOWS}
+  TMCPReadHandler = class(TSocketHandler)
+  private
+    FOwner: TMCPHTTPServer;
+  public
+    function Recv(const ABuffer; ACount: Integer): Integer; override;
+  end;
+  {$ENDIF}
+
   TMCPHTTPWorkers = class;
 
   // A worker never owns the session between calls. Every handoff is a
@@ -681,6 +690,9 @@ type
     function CreateConnection(AData: TSocketStream): TFPHTTPConnection;
       override;
     function CreateRequest: TFPHTTPConnectionRequest; override;
+    {$IFDEF WINDOWS}
+    function GetSocketHandler(const AUseSSL: Boolean): TSocketHandler; override;
+    {$ENDIF}
     {$IFDEF LINUX}
     function CreateResponse(ARequest: TFPHTTPConnectionRequest):
       TFPHTTPConnectionResponse; override;
@@ -944,7 +956,7 @@ begin
     begin
       Conn := FWorkers[I].FConnection;
       if Conn <> nil then
-      InterruptSocket(Conn)
+        InterruptSocket(Conn)
       else
         RTLEventSetEvent(FWorkers[I].FWake);
     end;
@@ -1064,6 +1076,52 @@ begin
   // before freeing the list they remove themselves from.
   inherited Destroy;
   FOverflow.Free;
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+function WaitReadable(ASocket: THandle; ATimeoutUS: Integer): Integer;
+var
+  ReadSet: winsock2.TFDSet;
+  Timeout: winsock2.TTimeVal;
+begin
+  // A Windows fd_set lists sockets, so any socket value fits it.
+  winsock2.FD_ZERO(ReadSet);
+  winsock2.FD_SET(ASocket, ReadSet);
+  Timeout.tv_sec := 0;
+  Timeout.tv_usec := ATimeoutUS;
+  Result := winsock2.select(0, @ReadSet, nil, nil, @Timeout);
+end;
+
+// Winsock shutdown disables future receives. A receive already blocked
+// on partial headers can stay there until the peer closes. Wait in
+// bounded steps, keeping the client's read deadline open until Stop.
+function TMCPReadHandler.Recv(const ABuffer; ACount: Integer): Integer;
+var
+  Ready: Integer;
+begin
+  while not FOwner.FStopPending do
+  begin
+    Ready := WaitReadable(Socket.Handle, 100000);
+    if Ready > 0 then
+      Exit(inherited Recv(ABuffer, ACount));
+    if Ready < 0 then
+    begin
+      FLastError := winsock2.WSAGetLastError;
+      if FLastError <> WSAEINTR then
+        Exit(-1);
+    end;
+  end;
+  FLastError := WSAESHUTDOWN;
+  Result := -1;
+end;
+
+function TMCPHTTPListener.GetSocketHandler(const AUseSSL: Boolean): TSocketHandler;
+begin
+  if AUseSSL then
+    Exit(inherited GetSocketHandler(AUseSSL));
+  Result := TMCPReadHandler.Create;
+  TMCPReadHandler(Result).FOwner := FOwner;
 end;
 {$ENDIF}
 
@@ -1507,8 +1565,6 @@ const
 function SocketClosedByPeer(ASocket: THandle): Boolean;
 var
   {$IFDEF WINDOWS}
-  ReadSet: winsock2.TFDSet;
-  Timeout: winsock2.TTimeVal;
   Failure: Integer;
   {$ELSE}
   Fd: pollfd;
@@ -1522,12 +1578,7 @@ begin
   while Drained < DISCONNECT_DRAIN_LIMIT do
   begin
     {$IFDEF WINDOWS}
-    // A Windows fd_set lists sockets, so any socket value fits it.
-    winsock2.FD_ZERO(ReadSet);
-    winsock2.FD_SET(ASocket, ReadSet);
-    Timeout.tv_sec := 0;
-    Timeout.tv_usec := 0;
-    if winsock2.select(0, @ReadSet, nil, nil, @Timeout) <= 0 then
+    if WaitReadable(ASocket, 0) <= 0 then
       Exit;
     Got := winsock2.recv(ASocket, Buffer, SizeOf(Buffer), 0);
     if Got < 0 then
