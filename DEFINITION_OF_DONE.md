@@ -60,7 +60,7 @@ recorded reason.
 ## Live verifier
 
 The live verifier exercises the SDK and documentation site as a user or
-MCP client would—through `mcpsmoke`, the official TypeScript SDK interop
+MCP client would, through `mcpsmoke`, the official TypeScript SDK interop
 batteries, the official MCP conformance suite, the deployed documentation
 site, and real host deployments when deployment guides change. It runs
 before handoff and, for a `merged` delivery, again on the delivered
