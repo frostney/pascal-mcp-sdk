@@ -96,7 +96,7 @@ type
   // (0..18446744073709551615). Pass values above High(Int64) as a
   // decimal string (for example [MCPUnsignedDefault('18446744073709551615')])
   // because FPC 3.3.1+17 cannot encode QWord attribute literals above
-  // High(Int64) directly (internal error 200706094).
+  // High(Int64) directly (internal error 200706094, #180).
   MCPUnsignedDefaultAttribute = class(TCustomAttribute)
   private
     FValue: QWord;
@@ -107,9 +107,8 @@ type
     constructor Create(const AValue: string); overload;
   end;
 
-  // Internal field marker on TMCPOptional<T>.HasValue. Placed on the
-  // field rather than the generic record type because FPC 3.3.1+17
-  // drops type-level attributes on generic record specializations.
+  // Mark TMCPOptional<T>.HasValue because FPC 3.3.1+17 drops type-level
+  // attributes on generic record specializations (#180).
   MCPOptionalFieldMarkerAttribute = class(TCustomAttribute)
   public
     constructor Create;
@@ -1136,7 +1135,7 @@ begin
       'with public fields', [TypeName, TD^.TotalFieldCount]);
 
   // FPC 3.3.1+17 drops type-level attributes on generic record
-  // specializations (mangled names contain '$'). Reject non-wrapper
+  // specializations (mangled names contain '$', #180). Reject non-wrapper
   // generic records in input schemas so [MCPStrict] is never silently
   // lost; TMCPOptional<T> is already unwrapped before this routine.
   if AForInput and (Pos('$', TypeName) > 0) then

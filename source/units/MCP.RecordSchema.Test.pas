@@ -7,6 +7,9 @@ program MCP.RecordSchema.Test;
 
 uses
   {$IFDEF UNIX}
+  {$IF FPC_FULLVERSION >= 30301}
+  cthreads,
+  {$ENDIF}
   cwstring,
   {$ENDIF}
   {$IF FPC_FULLVERSION >= 30301}
@@ -21,6 +24,7 @@ uses
   MCP.RecordSchema,
   MCP.Schema,
   MCP.Server,
+  MCP.Tasks,
   MCP.Testing,
   {$ELSE}
   fpjson,
@@ -349,6 +353,27 @@ type
       const ACtx: TMCPRequestContext): TMCPToolResult;
   end;
 
+  TCaptureState = record
+    Entered: PRTLEvent;
+    Running: LongInt;
+    Releases: LongInt;
+    AfterCancel: string;
+  end;
+  PCaptureState = ^TCaptureState;
+
+  ICapturedValue = interface
+    function Read(const AArgs: TManagedArgs): string;
+  end;
+
+  TCapturedValue = class(TInterfacedObject, ICapturedValue)
+  private
+    FState: PCaptureState;
+  public
+    constructor Create(AState: PCaptureState);
+    destructor Destroy; override;
+    function Read(const AArgs: TManagedArgs): string;
+  end;
+
   TRecordSchemaSuite = class(TTestSuite)
   private
     procedure TestCallableFormsAndToolOptions;
@@ -362,6 +387,8 @@ type
     procedure TestHeaderAnnotationsAndRouting;
     procedure TestDirectBindingWithoutSeeding;
     procedure TestRegistrationGuardsAndNegatives;
+    procedure TestCallbackOwnership;
+    procedure TestTaskDrainsBeforeCallbackRelease;
     procedure TestFailedRegistrationLifetimeAndExceptions;
   public
     procedure SetupTests; override;
@@ -1506,6 +1533,135 @@ begin
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TNest18)).Free; end, 'nest');
 end;
 
+constructor TCapturedValue.Create(AState: PCaptureState);
+begin
+  inherited Create;
+  FState := AState;
+end;
+
+destructor TCapturedValue.Destroy;
+begin
+  InterlockedIncrement(FState^.Releases);
+  inherited Destroy;
+end;
+
+function TCapturedValue.Read(const AArgs: TManagedArgs): string;
+begin
+  Result := AArgs.title + '/' + AArgs.tags[0] + '/' + IntToStr(AArgs.limit);
+end;
+
+// The local interface has no owner outside the captured environment once
+// registration returns. A rejected registration must release it immediately.
+procedure RegisterCaptured(AServer: TMCPServer; AState: PCaptureState);
+var
+  Tools: TMCPTools;
+  Capture: ICapturedValue;
+begin
+  Capture := TCapturedValue.Create(AState);
+  Tools := MCPTools(AServer);
+  Tools.Register<TManagedArgs, TStringListArr>('capture', 'Reads captured data',
+    function(const AArgs: TManagedArgs;
+      const ACtx: TMCPRequestContext): TStringListArr
+    var
+      Started: QWord;
+    begin
+      if AState^.Entered <> nil then
+      begin
+        Started := GetTickCount64;
+        InterlockedExchange(AState^.Running, 1);
+        RTLEventSetEvent(AState^.Entered);
+        while not ACtx.IsCancelled do
+        begin
+          if GetTickCount64 - Started > 10000 then
+            raise Exception.Create('Timed out waiting for cancellation');
+          Sleep(1);
+        end;
+        AState^.AfterCancel := Capture.Read(AArgs);
+      end;
+      Result := TStringListArr.Create(Capture.Read(AArgs));
+    end);
+end;
+
+procedure TRecordSchemaSuite.TestCallbackOwnership;
+var
+  Server: TMCPServer;
+  Client: TMCPTestClient;
+  Live, Rejected: TCaptureState;
+  Response: TJSONObject;
+begin
+  Live := Default(TCaptureState);
+  Rejected := Default(TCaptureState);
+  Server := TMCPServer.Create('capture', '1');
+  try
+    RegisterCaptured(Server, @Live);
+    ExpectRaises(EMCPServer,
+      procedure
+      begin
+        RegisterCaptured(Server, @Rejected);
+      end, 'already');
+    Expect<Integer>(Rejected.Releases).ToBe(1);
+    Expect<Integer>(Live.Releases).ToBe(0);
+    Client := TMCPTestClient.Create(Server);
+    try
+      Response := Client.CallTool('capture', '{"title":"a","tags":["b"]}');
+      try
+        Expect<string>(Response.FindPath('result.structuredContent[0]').AsString)
+          .ToBe('a/b/5');
+      finally
+        Response.Free;
+      end;
+    finally
+      Client.Free;
+    end;
+    Expect<Integer>(Live.Releases).ToBe(0);
+  finally
+    Server.Free;
+  end;
+  Expect<Integer>(Live.Releases).ToBe(1);
+  Expect<Integer>(Rejected.Releases).ToBe(1);
+end;
+
+procedure TRecordSchemaSuite.TestTaskDrainsBeforeCallbackRelease;
+var
+  Server: TMCPServer;
+  Client: TMCPTestClient;
+  State: TCaptureState;
+  Response: TJSONObject;
+begin
+  State := Default(TCaptureState);
+  State.Entered := RTLEventCreate;
+  try
+    Server := TMCPServer.Create('drain', '1');
+    try
+      RegisterCaptured(Server, @State);
+      EnableTasks(Server).SetToolSupport('capture', tsRequired);
+      Client := TMCPTestClient.Create(Server);
+      try
+        Client.SetClientCapabilities('{"extensions":{"io.modelcontextprotocol/tasks":{}}}');
+        Response := Client.CallTool('capture', '{"title":"in","tags":["flight"]}');
+        try
+          Expect<Boolean>(Response.FindPath('result.taskId') <> nil).ToBe(True);
+        finally
+          Response.Free;
+        end;
+        RTLEventWaitFor(State.Entered, 5000);
+        Expect<Integer>(InterlockedCompareExchange(State.Running, 0, 0)).ToBe(1);
+        Expect<Integer>(InterlockedCompareExchange(State.Releases, 0, 0)).ToBe(0);
+      finally
+        Client.Free;
+      end;
+    finally
+      // The worker reads its arguments and captured interface after the
+      // server requests cancellation and before the adapter is freed.
+      Server.Free;
+    end;
+    Expect<string>(State.AfterCancel).ToBe('in/flight/5');
+    Expect<Integer>(State.Releases).ToBe(1);
+  finally
+    RTLEventDestroy(State.Entered);
+  end;
+end;
+
 procedure TRecordSchemaSuite.TestFailedRegistrationLifetimeAndExceptions;
 var
   Server: TMCPServer;
@@ -1632,6 +1788,10 @@ begin
     TestDirectBindingWithoutSeeding);
   Test('registration guards reject missing RTTI, generic inputs, bad types, defaults, and headers',
     TestRegistrationGuardsAndNegatives);
+  Test('callbacks retain their captures until rejection or server destruction',
+    TestCallbackOwnership);
+  Test('shutdown lets a cancelled task use its capture and managed arguments',
+    TestTaskDrainsBeforeCallbackRelease);
   Test('failed registrations, teardown, fresh managed records, and exception unwinding',
     TestFailedRegistrationLifetimeAndExceptions);
 end;
