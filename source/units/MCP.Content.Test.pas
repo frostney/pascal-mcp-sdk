@@ -14,6 +14,7 @@ program MCP.Content.Test;
 uses
   SysUtils,
 
+  base64,
   fpjson,
   MCP.Content,
   MCP.JSONRPC,
@@ -44,6 +45,8 @@ type
     procedure TestEmbeddedBlob;
     procedure TestEmbeddedBlobBytes;
     procedure TestBase64Empty;
+    procedure TestBase64Tails;
+    procedure TestBase64Reference;
   end;
 
 function BytesOf(const AValues: array of Byte): TBytes;
@@ -152,6 +155,32 @@ begin
   Expect<string>(MCPBase64(BytesOf(ASTRAL_BYTES))).ToBe(ASTRAL_BASE64);
 end;
 
+procedure TContentBlocks.TestBase64Tails;
+begin
+  Expect<string>(MCPBase64(BytesOf([$FF]))).ToBe('/w==');
+  Expect<string>(MCPBase64(BytesOf([$FF, $FF]))).ToBe('//8=');
+  Expect<string>(MCPBase64(BytesOf([$FB, $FF, $FF]))).ToBe('+///');
+  Expect<string>(MCPBase64(BytesOf([$00, $00, $00, $00]))).ToBe('AAAAAA==');
+  Expect<string>(MCPBase64(BytesOf([$00, $00, $00, $00, $01]))).ToBe('AAAAAAE=');
+end;
+
+procedure TContentBlocks.TestBase64Reference;
+var
+  I, N: Integer;
+  Bytes: TBytes;
+  Raw: string;
+begin
+  for N := 1 to 260 do
+  begin
+    SetLength(Bytes, N);
+    SetLength(Raw, N);
+    for I := 0 to N - 1 do
+      Bytes[I] := (I * 131 + N) and $FF;
+    Move(Bytes[0], Raw[1], N);
+    Expect<string>(MCPBase64(Bytes)).ToBe(EncodeStringBase64(Raw));
+  end;
+end;
+
 procedure TContentBlocks.SetupTests;
 begin
   Test('text block, non-ASCII byte-exact', TestText);
@@ -167,6 +196,8 @@ begin
   Test('embedded blob resource from base64', TestEmbeddedBlob);
   Test('embedded blob resource from raw bytes', TestEmbeddedBlobBytes);
   Test('MCPBase64: empty and astral bytes', TestBase64Empty);
+  Test('MCPBase64 encodes binary tails and padding', TestBase64Tails);
+  Test('MCPBase64 matches the FPC encoder across all bytes', TestBase64Reference);
 end;
 
 begin

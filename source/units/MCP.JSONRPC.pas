@@ -60,6 +60,21 @@ const
 type
   TJSONRPCKind = (jrkInvalid, jrkRequest, jrkNotification);
 
+  // A complete response and its JSON-RPC outcome for transports. An
+  // application-defined error may have code zero. A tool's isError
+  // content is a successful JSON-RPC result.
+  TJSONRPCReply = record
+    Line: string;
+    IsError: Boolean;
+    ErrorCode: Integer;
+    // As with the line builders, the id is borrowed and the payload
+    // (AResult or AData) is consumed.
+    class function Success(AId: TJSONData;
+      AResult: TJSONObject): TJSONRPCReply; static;
+    class function Failure(AId: TJSONData; ACode: Integer;
+      const AMessage: string; AData: TJSONData = nil): TJSONRPCReply; static;
+  end;
+
   TJSONRPCMessage = record
     Kind: TJSONRPCKind;
     Method: string;
@@ -104,7 +119,7 @@ function BuildErrorResponse(AId: TJSONData; ACode: Integer;
 // requests for the core, such as MCP.Testing (#97 review).
 function MCPParseJSON(const AText: string): TJSONData;
 
-// Single-line serialization: fpjson's AsJSON, which escapes embedded
+// Single-line serialization matching fpjson's AsJSON, which escapes embedded
 // newlines (what keeps the stdio framing invariant) and, by default,
 // puts spaces around ":" and after ",". AData stays the caller's. The
 // name predates that wording; it is kept as public API.
@@ -558,9 +573,138 @@ begin
   end;
 end;
 
-function SerializeCompact(AData: TJSONData): string;
+class function TJSONRPCReply.Success(AId: TJSONData;
+  AResult: TJSONObject): TJSONRPCReply;
 begin
-  Result := AData.AsJSON;
+  Result.IsError := False;
+  Result.ErrorCode := 0;
+  Result.Line := BuildResultResponse(AId, AResult);
+end;
+
+class function TJSONRPCReply.Failure(AId: TJSONData; ACode: Integer;
+  const AMessage: string; AData: TJSONData): TJSONRPCReply;
+begin
+  Result.IsError := True;
+  Result.ErrorCode := ACode;
+  Result.Line := BuildErrorResponse(AId, ACode, AMessage, AData);
+end;
+
+// AsJSON builds a string at every level. A large image would be copied
+// into a content block, then an array, a result and finally the envelope.
+// Write standard containers to one buffer. Leave escaping, numeric
+// formatting, custom JSON classes and non-default layouts to fpjson.
+type
+  TWireWriter = record
+    Buffer: TJSONStringType;
+    Used: SizeInt;
+    procedure Append(const ABytes: TJSONStringType);
+    procedure WriteValue(AValue: TJSONData);
+  end;
+
+procedure TWireWriter.Append(const ABytes: TJSONStringType);
+var
+  N, Required, Capacity: SizeInt;
+begin
+  N := Length(ABytes);
+  if N = 0 then
+    Exit;
+  if N > High(SizeInt) - Used then
+    raise ERangeError.Create('JSON output exceeds the string size limit');
+  Required := Used + N;
+  Capacity := Length(Buffer);
+  if Required > Capacity then
+  begin
+    // Leave space for the closing fields after a large string. Grow
+    // geometrically when many small values arrive instead.
+    if Capacity <= High(SizeInt) div 2 then
+      Capacity := Capacity * 2;
+    if Required > Capacity then
+    begin
+      Capacity := Required;
+      if Capacity <= High(SizeInt) - 512 then
+        Inc(Capacity, 512);
+    end;
+    SetLength(Buffer, Capacity);
+  end;
+  Move(ABytes[1], Buffer[Used + 1], N);
+  Used := Required;
+end;
+
+// Most strings, including every Base64 payload, need no escaping. A
+// slash only needs escaping when fpjson's StrictEscaping is enabled.
+function WireString(const AText: TJSONStringType): TJSONStringType;
+var
+  I: SizeInt;
+begin
+  for I := 1 to Length(AText) do
+    if AText[I] in [#0..#31, '"', '\'] then
+      Exit(StringToJSONString(AText));
+  Result := AText;
+end;
+
+procedure TWireWriter.WriteValue(AValue: TJSONData);
+var
+  I: Integer;
+  IsObject: Boolean;
+begin
+  if AValue = nil then
+  begin
+    Append('null');
+    Exit;
+  end;
+  IsObject := AValue.ClassType = TJSONObject;
+  if not IsObject and (AValue.ClassType <> TJSONArray) then
+  begin
+    if AValue.ClassType = TJSONString then
+    begin
+      Append('"');
+      Append(WireString(AValue.AsString));
+      Append('"');
+    end
+    else
+      Append(AValue.AsJSON);
+    Exit;
+  end;
+  if IsObject then
+  begin
+    if AValue.Count = 0 then
+    begin
+      Append('{}');
+      Exit;
+    end;
+    Append('{ ');
+  end
+  else
+    Append('[');
+  for I := 0 to AValue.Count - 1 do
+  begin
+    if I > 0 then
+      Append(', ');
+    if IsObject then
+    begin
+      Append('"');
+      Append(StringToJSONString(TJSONObject(AValue).Names[I]));
+      Append('" : ');
+    end;
+    WriteValue(AValue.Items[I]);
+  end;
+  if IsObject then
+    Append(' }')
+  else
+    Append(']');
+end;
+
+function SerializeCompact(AData: TJSONData): string;
+var
+  Writer: TWireWriter;
+begin
+  if TJSONData.CompressedJSON or TJSONObject.UnquotedMemberNames or
+    TJSONString.StrictEscaping then
+    Exit(AData.AsJSON);
+  Writer.Used := 0;
+  Writer.WriteValue(AData);
+  SetLength(Writer.Buffer, Writer.Used);
+  Result := Writer.Buffer;
 end;
 
 var

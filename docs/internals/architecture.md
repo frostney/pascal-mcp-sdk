@@ -113,7 +113,9 @@ is the line-oriented protocol surface. Unit tests drive both directly
 its connection and passes it on every call; `MCP.Transport.HTTP` does
 the same per HTTP request. HTTP parses the body once to validate the
 headers. It lends the same message to `HandleParsedMessage` and frees it
-after delivery. The line entry point also calls `HandleParsedMessage`.
+after delivery. Dispatch returns a `TJSONRPCReply` with the serialized
+line and the final error code. HTTP chooses the status from that code.
+The line entry point calls the same dispatcher and returns only the line.
 
 Passing nil or a session from another server is API misuse and raises
 `EMCPServer`; malformed wire input is still converted to JSON-RPC

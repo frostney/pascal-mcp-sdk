@@ -246,6 +246,7 @@ function IsMissingCapabilityData(AData: TJSONData): Boolean;
 // The wire error for an invalid envelope. A stream also uses its id
 // as a subscription parameter, which keeps its -32602 diagnostic.
 function InvalidMessageResponse(const AMessage: TJSONRPCMessage): string;
+function InvalidMessageReply(const AMessage: TJSONRPCMessage): TJSONRPCReply;
 
 // The requestId of a well-formed notifications/cancelled (borrowed from
 // AMessage), or nil: valid id, and a reason absent or a string.
@@ -297,10 +298,15 @@ function MissingInputCapability(AInputRequests: TJSONObject;
 function MissingCapabilityResponse(const AMessage: TJSONRPCMessage;
   const ASubjectKind, ASubjectName: string;
   const ANames: array of string): string;
+function MissingCapabilityReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName: string;
+  const ANames: array of string): TJSONRPCReply;
 // The same for one member of ACapability (#108): the message names
 // "elicitation.url", the data {"elicitation":{"url":{}}}.
 function MissingMemberResponse(const AMessage: TJSONRPCMessage;
   const ASubjectKind, ASubjectName, ACapability, AMember: string): string;
+function MissingMemberReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName, ACapability, AMember: string): TJSONRPCReply;
 
 // The declared capabilities ACtx lacks, in declaration order (#84).
 function MissingDeclaredCapabilities(const ARequired: array of string;
@@ -741,15 +747,20 @@ end;
 
 function InvalidMessageResponse(const AMessage: TJSONRPCMessage): string;
 begin
+  Result := InvalidMessageReply(AMessage).Line;
+end;
+
+function InvalidMessageReply(const AMessage: TJSONRPCMessage): TJSONRPCReply;
+begin
   // Preserve the errors clients already see for numeric but non-integral
   // subscription ids (#126, #138). Other envelope errors stay -32600.
   if (AMessage.Id <> nil) and not IsRequestId(AMessage.Id) and
     ((AMessage.Method = 'events/stream') or
     (AMessage.Method = 'subscriptions/listen')) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: ' + AMessage.Method +
       ' needs a string or integer request id'));
-  Result := BuildErrorResponse(AMessage.Id, AMessage.ErrorCode,
+  Result := TJSONRPCReply.Failure(AMessage.Id, AMessage.ErrorCode,
     AMessage.ErrorMessage);
 end;
 
@@ -950,7 +961,14 @@ function MissingCapabilityResponse(const AMessage: TJSONRPCMessage;
   const ASubjectKind, ASubjectName: string;
   const ANames: array of string): string;
 begin
-  Result := BuildErrorResponse(AMessage.Id, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
+  Result := MissingCapabilityReply(AMessage, ASubjectKind, ASubjectName, ANames).Line;
+end;
+
+function MissingCapabilityReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName: string;
+  const ANames: array of string): TJSONRPCReply;
+begin
+  Result := TJSONRPCReply.Failure(AMessage.Id, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
     ASubjectKind + ' "' + ASubjectName + '" requires the client ' +
     CapabilityList(ANames), BuildMissingCapabilityData(ANames));
 end;
@@ -958,7 +976,13 @@ end;
 function MissingMemberResponse(const AMessage: TJSONRPCMessage;
   const ASubjectKind, ASubjectName, ACapability, AMember: string): string;
 begin
-  Result := BuildErrorResponse(AMessage.Id, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
+  Result := MissingMemberReply(AMessage, ASubjectKind, ASubjectName, ACapability, AMember).Line;
+end;
+
+function MissingMemberReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName, ACapability, AMember: string): TJSONRPCReply;
+begin
+  Result := TJSONRPCReply.Failure(AMessage.Id, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
     ASubjectKind + ' "' + ASubjectName + '" requires the client ' +
     'capability "' + ACapability + '.' + AMember + '"',
     BuildMissingCapabilityData(ACapability, AMember));

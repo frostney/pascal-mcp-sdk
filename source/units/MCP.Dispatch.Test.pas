@@ -28,6 +28,8 @@ type
     FAnswer: Boolean;
     function Handle(AArguments: TJSONObject;
       const ACtx: TMCPRequestContext): TMCPToolResult;
+    function Fail(AArguments: TJSONObject;
+      const ACtx: TMCPRequestContext): TMCPToolResult;
     function Hook(const AToolName: string; AArguments: TJSONObject;
       const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONObject;
   protected
@@ -37,6 +39,7 @@ type
     procedure SetupTests; override;
     procedure TestRetainedToolName;
     procedure TestParsedMessage;
+    procedure TestErrorOutcome;
     procedure TestHookDecision;
   end;
 
@@ -123,6 +126,8 @@ const
 var
   Line, Direct, Parsed: string;
   Msg: TJSONRPCMessage;
+  Reply: TJSONRPCReply;
+  Body, Err: TJSONData;
   Sent: Boolean;
 begin
   FServer.RegisterTool('first', 'Raw', '{"type":"object"}', Handle);
@@ -136,11 +141,87 @@ begin
       Expect<Boolean>(FServer.HandleParsedMessage(FSessionB, Msg, nil,
         nil, Parsed)).ToBe(Sent);
       Expect<string>(Parsed).ToBe(Direct);
+      Expect<Boolean>(FServer.HandleParsedMessage(FSessionB, Msg, nil,
+        nil, Reply)).ToBe(Sent);
+      Expect<string>(Reply.Line).ToBe(Direct);
+      if Sent then
+      begin
+        Body := MCPParseJSON(Direct);
+        try
+          Err := TJSONObject(Body).Find('error');
+          Expect<Boolean>(Reply.IsError).ToBe(Err <> nil);
+          if Err <> nil then
+            Expect<Integer>(Reply.ErrorCode).ToBe(TJSONObject(Err).Get('code', 0))
+          else
+            Expect<Integer>(Reply.ErrorCode).ToBe(0);
+        finally
+          Body.Free;
+        end;
+      end
+      else
+      begin
+        Expect<Boolean>(Reply.IsError).ToBe(False);
+        Expect<Integer>(Reply.ErrorCode).ToBe(0);
+      end;
       if Msg.Raw <> nil then
         Expect<Boolean>(Msg.Raw.JSONType = jtObject).ToBe(True);
     finally
       FreeJSONRPCMessage(Msg);
     end;
+  end;
+end;
+
+function TDispatch.Fail(AArguments: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+var
+  E: EMCPProtocolError;
+begin
+  case FCalls of
+    0: raise EMCPProtocolError.Create(0, 'Application error');
+    1:
+      begin
+        E := MCPMissingCapabilityError('sampling');
+        TJSONObject(E.Data).Clear;
+        raise E;
+      end;
+  end;
+  Result := MCPErrorResult('Tool error');
+end;
+
+procedure TDispatch.TestErrorOutcome;
+const
+  CALL = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{' +
+    META_MODERN + ',"name":"fail","arguments":{}}}';
+var
+  Msg: TJSONRPCMessage;
+  Reply: TJSONRPCReply;
+begin
+  FServer.RegisterTool('fail', 'Fail', '{"type":"object"}', Fail);
+  FSessionA := FServer.CreateSession;
+  Msg := ParseJSONRPCMessage(CALL);
+  try
+    Expect<Boolean>(FServer.HandleParsedMessage(FSessionA, Msg, nil, nil,
+      Reply)).ToBe(True);
+    Expect<Boolean>(Reply.IsError).ToBe(True);
+    Expect<Integer>(Reply.ErrorCode).ToBe(0);
+    Expect<Boolean>(Pos('"code" : 0', Reply.Line) > 0).ToBe(True);
+
+    // Invalidated capability data changes the code on the wire.
+    FCalls := 1;
+    Expect<Boolean>(FServer.HandleParsedMessage(FSessionA, Msg, nil, nil,
+      Reply)).ToBe(True);
+    Expect<Boolean>(Reply.IsError).ToBe(True);
+    Expect<Integer>(Reply.ErrorCode).ToBe(JSONRPC_INTERNAL_ERROR);
+    Expect<Boolean>(Pos('"code" : -32603', Reply.Line) > 0).ToBe(True);
+
+    FCalls := 2;
+    Expect<Boolean>(FServer.HandleParsedMessage(FSessionA, Msg, nil, nil,
+      Reply)).ToBe(True);
+    Expect<Boolean>(Reply.IsError).ToBe(False);
+    Expect<Integer>(Reply.ErrorCode).ToBe(0);
+    Expect<Boolean>(Pos('"isError" : true', Reply.Line) > 0).ToBe(True);
+  finally
+    FreeJSONRPCMessage(Msg);
   end;
 end;
 
@@ -182,6 +263,7 @@ procedure TDispatch.SetupTests;
 begin
   Test('tool lookup uses the registered name', TestRetainedToolName);
   Test('parsed and string dispatch produce the same bytes', TestParsedMessage);
+  Test('dispatch distinguishes tool and protocol errors', TestErrorOutcome);
   Test('only a nil hook result runs the handler', TestHookDecision);
 end;
 

@@ -704,6 +704,9 @@ function HandleMessage(ASession: TMCPSession; const ALine: string;
 function HandleParsedMessage(ASession: TMCPSession;
   const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
   out AResponse: string): Boolean;
+function HandleParsedMessage(ASession: TMCPSession;
+  const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+  out AResponse: TJSONRPCReply): Boolean;
 function OversizedLineResponse(AMaxLineLength: Integer): string;
 ```
 
@@ -719,6 +722,12 @@ for one dispatch and may fill in missing argument defaults. Pass the
 parser's own result, including invalid messages. Use
 `FreeJSONRPCMessage` in a `finally` block after the call. Both entry
 points return the same response and use the same notification sink.
+
+Pass a `TJSONRPCReply` from `MCP.JSONRPC` to get the response in `Line`
+and its status without parsing it. Check `IsError` before using
+`ErrorCode`. A JSON-RPC error can have code zero. A tool result with
+`isError: true` is still a successful JSON-RPC response. A call that
+returns `False` clears the record and sends no reply.
 
 `MCP.Protocol.MCPIsModernRequest(Params)` tests whether the borrowed
 params contain `_meta["io.modelcontextprotocol/protocolVersion"]`.

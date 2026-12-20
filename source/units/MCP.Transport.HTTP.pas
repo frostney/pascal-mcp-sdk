@@ -489,42 +489,23 @@ begin
 end;
 
 // The HTTP status the transport profile prescribes for a JSON-RPC
-// response line (unit header lists the mapping). AMalformedRequest:
+// response (unit header lists the mapping). AMalformedRequest:
 // the request lacked a required per-request field, so its -32602 is
 // the malformed-request rejection rather than an in-band error.
-function HTTPStatusForResponse(const ALine: string;
+function HTTPStatusForResponse(ACode: Integer;
   AMalformedRequest: Boolean): Integer;
-var
-  Root: TJSONData;
-  ErrorData: TJSONData;
-  Code: Integer;
 begin
   Result := 200;
-  try
-    Root := MCPParseJSON(ALine);
-  except
-    Exit;
-  end;
-  try
-    if Root.JSONType <> jtObject then
-      Exit;
-    ErrorData := TJSONObject(Root).Find('error');
-    if (ErrorData = nil) or (ErrorData.JSONType <> jtObject) then
-      Exit;
-    Code := TJSONObject(ErrorData).Get('code', 0);
-    case Code of
-      JSONRPC_METHOD_NOT_FOUND:
-        Result := 404;
-      JSONRPC_PARSE_ERROR, JSONRPC_INVALID_REQUEST,
-      MCP_ERROR_HEADER_MISMATCH, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
-      MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION:
+  case ACode of
+    JSONRPC_METHOD_NOT_FOUND:
+      Result := 404;
+    JSONRPC_PARSE_ERROR, JSONRPC_INVALID_REQUEST,
+    MCP_ERROR_HEADER_MISMATCH, MCP_ERROR_MISSING_CLIENT_CAPABILITY,
+    MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION:
+      Result := 400;
+    JSONRPC_INVALID_PARAMS:
+      if AMalformedRequest then
         Result := 400;
-      JSONRPC_INVALID_PARAMS:
-        if AMalformedRequest then
-          Result := 400;
-    end;
-  finally
-    Root.Free;
   end;
 end;
 
@@ -1253,7 +1234,7 @@ procedure TMCPHTTPServer.AnswerRequest(ARequest: TFPHTTPConnectionRequest;
 var
   Session: TMCPSession;
   Stream: TSSEStream;
-  ResponseLine: string;
+  Reply: TJSONRPCReply;
   Produced: Boolean;
   Poll: THTTPDisconnectPoll;
   Host: TMCPStreamHost;
@@ -1283,12 +1264,12 @@ begin
       Parked := nil;
       try
         Produced := FServer.HandleParsedMessage(Session, AMessage, @SSESink,
-          @Stream, ResponseLine);
+          @Stream, Reply);
         // A parked stream goes on the response its notifications
         // opened, in place of the placeholder (#126 review).
-        Parked := MCPTakeStream(Host, Produced, ResponseLine);
+        Parked := MCPTakeStream(Host, Produced, Reply.Line);
         if Stream.HeadersSent and Produced and (Parked = nil) then
-          SSESink(ResponseLine, @Stream);
+          SSESink(Reply.Line, @Stream);
       except
         // A dead client stream: the spec forbids sending anything
         // further for the cancelled request, so the failed write is
@@ -1304,10 +1285,10 @@ begin
     else
     begin
       Produced := FServer.HandleParsedMessage(Session, AMessage, nil, nil,
-        ResponseLine);
+        Reply);
       // A push stream's handler answers with a placeholder: the stream
       // writes its own frames from here on (MCPTakeStream's rule).
-      Parked := MCPTakeStream(Host, Produced, ResponseLine);
+      Parked := MCPTakeStream(Host, Produced, Reply.Line);
     end;
     if Parked <> nil then
     begin
@@ -1320,8 +1301,8 @@ begin
     end;
     // One place answers every non-streamed request (#79 review).
     if Produced then
-      AnswerJSON(AResponse, HTTPStatusForResponse(ResponseLine,
-        AMalformedRequest), ResponseLine)
+      AnswerJSON(AResponse, HTTPStatusForResponse(Reply.ErrorCode,
+        AMalformedRequest), Reply.Line)
     else
       // Notification-shaped bodies (including malformed ones the core
       // drops as fire-and-forget) are accepted with no body.

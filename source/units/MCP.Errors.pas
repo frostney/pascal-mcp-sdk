@@ -83,6 +83,8 @@ function MCPMissingCapabilityError(const ACapability: string): EMCPProtocolError
 // ALogLine saying so for the server's log ('' otherwise).
 function ProtocolErrorReply(const AMessage: TJSONRPCMessage;
   AError: EMCPProtocolError; out ALogLine: string): string;
+function ProtocolErrorOutcome(const AMessage: TJSONRPCMessage;
+  AError: EMCPProtocolError; out ALogLine: string): TJSONRPCReply;
 
 implementation
 
@@ -143,16 +145,22 @@ end;
 function ProtocolErrorReply(const AMessage: TJSONRPCMessage;
   AError: EMCPProtocolError; out ALogLine: string): string;
 begin
+  Result := ProtocolErrorOutcome(AMessage, AError, ALogLine).Line;
+end;
+
+function ProtocolErrorOutcome(const AMessage: TJSONRPCMessage;
+  AError: EMCPProtocolError; out ALogLine: string): TJSONRPCReply;
+begin
   ALogLine := '';
   if (AError.Code = MCP_ERROR_MISSING_CLIENT_CAPABILITY) and
     not IsMissingCapabilityData(AError.Data) then
   begin
     ALogLine := 'dispatch/' + AMessage.Method + ': -32021 data no longer ' +
       'names valid requiredCapabilities; sent as -32603';
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INTERNAL_ERROR,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INTERNAL_ERROR,
       'Internal error'));
   end;
-  Result := BuildErrorResponse(AMessage.Id, AError.Code, AError.Message,
+  Result := TJSONRPCReply.Failure(AMessage.Id, AError.Code, AError.Message,
     AError.TakeData);
 end;
 

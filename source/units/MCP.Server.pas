@@ -558,12 +558,12 @@ type
       ALegacy: Boolean): TJSONObject;
     function PagedListResponse(const AMessage: TJSONRPCMessage;
       ALegacy: Boolean; const AKey: string; ACount: Integer;
-      ADefinition: TListedDefinition): string;
+      ADefinition: TListedDefinition): TJSONRPCReply;
     function ExceptionClientMessage(const ASite, AVerbosePrefix,
       ARedactedMessage: string; E: Exception): string;
     // E is an EMCPProtocolError, declared after this class.
     function ProtocolErrorResponse(AMessage: TJSONRPCMessage;
-      E: Exception): string;
+      E: Exception): TJSONRPCReply;
     function ParseSchema(const ASchemaJson, AToolName: string): TJSONObject;
     function BuildToolDefinition(const AName, ADescription,
       AInputSchemaJson: string): TJSONObject;
@@ -601,30 +601,30 @@ type
     function FindCompletion(const ARefType, ARefName,
       AArgument: string): Integer;
     function HandleComplete(const AMessage: TJSONRPCMessage;
-      const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+      const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
     function HandleTemplatesList(const AMessage: TJSONRPCMessage;
-      ALegacy: Boolean): string;
+      ALegacy: Boolean): TJSONRPCReply;
 
     function DispatchRequest(ASession: TMCPSession;
       ASink: TMCPLineSink; ASinkData: Pointer;
-      const AMessage: TJSONRPCMessage): string;
+      const AMessage: TJSONRPCMessage): TJSONRPCReply;
     function DispatchLegacyRequest(ASession: TMCPSession;
       ASink: TMCPLineSink; ASinkData: Pointer;
-      const AMessage: TJSONRPCMessage): string;
+      const AMessage: TJSONRPCMessage): TJSONRPCReply;
     function DispatchMethod(const AMessage: TJSONRPCMessage;
-      const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+      const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
     function HookResponse(const AMessage: TJSONRPCMessage;
       const ACtx: TMCPRequestContext; ALegacy: Boolean;
-      AHandler: TMCPMethodHandler; ACacheable: Boolean): string;
+      AHandler: TMCPMethodHandler; ACacheable: Boolean): TJSONRPCReply;
     function HandleInitialize(ASession: TMCPSession;
-      const AMessage: TJSONRPCMessage): string;
-    function HandleDiscover(const AMessage: TJSONRPCMessage): string;
+      const AMessage: TJSONRPCMessage): TJSONRPCReply;
+    function HandleDiscover(const AMessage: TJSONRPCMessage): TJSONRPCReply;
     function HandleToolsList(const AMessage: TJSONRPCMessage;
-      ALegacy: Boolean): string;
+      ALegacy: Boolean): TJSONRPCReply;
     // Shared prologue for tools/call and prompts/get, which validate
     // and resolve their target identically. ALookup is FindTool or
     // FindPrompt; ANoun ('tool'/'prompt') names the registry in the
-    // unknown-name message. Returns '' once the target resolved,
+    // unknown-name message. Returns an empty reply on success,
     // otherwise the error response the caller must Exit with.
     // AArguments is never nil on success: it is a copy of the supplied
     // arguments (or an empty object), the same object as AOwnedEmpty,
@@ -633,28 +633,28 @@ type
     function ResolveCallTarget(const AMessage: TJSONRPCMessage;
       ALookup: TRegistryLookup; const ANoun: string;
       out AName: string; out AIndex: Integer;
-      out AArguments, AOwnedEmpty: TJSONObject): string;
+      out AArguments, AOwnedEmpty: TJSONObject): TJSONRPCReply;
     function InvokeTool(AIndex: Integer; AArguments: TJSONObject;
       const ACtx: TMCPRequestContext): TMCPToolResult;
     function ToolCallResult(AIndex: Integer; const AToolName: string;
       var AToolResult: TMCPToolResult; ALegacy: Boolean): TJSONObject;
     function HandleToolsCall(const AMessage: TJSONRPCMessage;
-      const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+      const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
     function HandleResourcesList(const AMessage: TJSONRPCMessage;
-      ALegacy: Boolean): string;
+      ALegacy: Boolean): TJSONRPCReply;
     function HandleResourcesRead(const AMessage: TJSONRPCMessage;
-      const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+      const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
     function HandlePromptsList(const AMessage: TJSONRPCMessage;
-      ALegacy: Boolean): string;
+      ALegacy: Boolean): TJSONRPCReply;
     function HandlePromptsGet(const AMessage: TJSONRPCMessage;
-      const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+      const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
     function InputRequiredResponse(const AMessage: TJSONRPCMessage;
       const ACtx: TMCPRequestContext;
       const ASubjectKind, ASubjectName: string;
       AInputRequests: TJSONObject; const ARequestState: string;
-      AMeta: TJSONObject = nil): string;
+      AMeta: TJSONObject = nil): TJSONRPCReply;
     function ResultResponse(const AMessage: TJSONRPCMessage;
-      AResult: TJSONObject; ALegacy: Boolean): string;
+      AResult: TJSONObject; ALegacy: Boolean): TJSONRPCReply;
     procedure AddCacheFields(AResult: TJSONObject; ATtlMs: Integer);
   public
     constructor Create(const AName, AVersion: string);
@@ -981,7 +981,12 @@ type
     // The caller still owns Raw and must call FreeJSONRPCMessage.
     function HandleParsedMessage(ASession: TMCPSession;
       const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
-      out AResponse: string): Boolean;
+      out AResponse: string): Boolean; overload;
+    // The record overload also returns the outcome without decoding
+    // the response again. No reply leaves the record empty.
+    function HandleParsedMessage(ASession: TMCPSession;
+      const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+      out AResponse: TJSONRPCReply): Boolean; overload;
 
     // The x-mcp-header parameters of tool AName (#90): the parameters a
     // Streamable HTTP client mirrors into Mcp-Param-* headers, which
@@ -2533,7 +2538,7 @@ end;
 // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination).
 function TMCPServer.PagedListResponse(const AMessage: TJSONRPCMessage;
   ALegacy: Boolean; const AKey: string; ACount: Integer;
-  ADefinition: TListedDefinition): string;
+  ADefinition: TListedDefinition): TJSONRPCReply;
 var
   CursorData: TJSONData;
   First, Last, I: Integer;
@@ -2545,7 +2550,7 @@ begin
     CursorData := AMessage.Params.Find('cursor');
   if not PageBounds(CursorData, AMessage.Method, ACount, FPageSize, First,
     Last) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: unknown cursor'));
   // Registration order: the deterministic ordering the spec asks for.
   ListResult := TJSONObject.Create;
@@ -2586,11 +2591,11 @@ end;
 
 // The response for a handler's EMCPProtocolError (#88; MCP.Errors).
 function TMCPServer.ProtocolErrorResponse(AMessage: TJSONRPCMessage;
-  E: Exception): string;
+  E: Exception): TJSONRPCReply;
 var
   LogLine: string;
 begin
-  Result := ProtocolErrorReply(AMessage, E as EMCPProtocolError, LogLine);
+  Result := ProtocolErrorOutcome(AMessage, E as EMCPProtocolError, LogLine);
   if LogLine <> '' then
     TryLogToStderr(LogLine);
 end;
@@ -2942,7 +2947,7 @@ end;
 // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/completion
 // (unknown prompt or missing argument: -32602).
 function TMCPServer.HandleComplete(const AMessage: TJSONRPCMessage;
-  const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+  const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
 var
   Request: TMCPCompleteRequest;
   Problem: string;
@@ -2955,7 +2960,7 @@ begin
   // completion page's error handling recommends (verified 2026-11-27,
   // .../server/utilities/completion#error-handling).
   if Length(FCompletions) = 0 then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
       'Method not found: completion/complete (no completions registered)'));
   Problem := ParseCompleteRequest(AMessage.Params, Request);
   if Problem = '' then
@@ -2966,7 +2971,7 @@ begin
       Problem := 'Invalid params: ' + Problem;
   end;
   if Problem <> '' then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS, Problem));
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS, Problem));
 
   // An argument with no completion registered answers an empty list.
   I := FindCompletion(Request.RefType, Request.RefName, Request.Argument);
@@ -3656,7 +3661,7 @@ end;
 { ───────── TMCPServer: dispatch ───────── }
 
 function TMCPServer.ResultResponse(const AMessage: TJSONRPCMessage;
-  AResult: TJSONObject; ALegacy: Boolean): string;
+  AResult: TJSONObject; ALegacy: Boolean): TJSONRPCReply;
 begin
   // The modern stamps (resultType, serverInfo _meta) belong to the
   // 2026-07-28 dialect only; legacy responses stay byte-faithful to
@@ -3669,7 +3674,7 @@ begin
     AResult.Free;
     raise;
   end;
-  Result := BuildResultResponse(AMessage.Id, AResult);
+  Result := TJSONRPCReply.Success(AMessage.Id, AResult);
 end;
 
 function TMCPServer.HandleMessage(ASession: TMCPSession;
@@ -3696,10 +3701,20 @@ function TMCPServer.HandleParsedMessage(ASession: TMCPSession;
   const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
   out AResponse: string): Boolean;
 var
+  Reply: TJSONRPCReply;
+begin
+  Result := HandleParsedMessage(ASession, AMessage, ASink, ASinkData, Reply);
+  AResponse := Reply.Line;
+end;
+
+function TMCPServer.HandleParsedMessage(ASession: TMCPSession;
+  const AMessage: TJSONRPCMessage; ASink: TMCPLineSink; ASinkData: Pointer;
+  out AResponse: TJSONRPCReply): Boolean;
+var
   ReasonData: TJSONData;
   RequestToken: TMCPRequestCancellationToken;
 begin
-  AResponse := '';
+  AResponse := Default(TJSONRPCReply);
   Result := False;
   if ASession = nil then
     raise EMCPServer.Create('Session must not be nil');
@@ -3716,7 +3731,7 @@ begin
         // MCP.JSONRPC). Id-carrying invalid requests keep the reply.
         if not AMessage.NotificationShaped then
         begin
-          AResponse := InvalidMessageResponse(AMessage);
+          AResponse := InvalidMessageReply(AMessage);
           Result := True;
         end;
       end;
@@ -3752,7 +3767,7 @@ begin
             on E: EMCPProtocolError do
               AResponse := ProtocolErrorResponse(AMessage, E);
             on E: Exception do
-              AResponse := BuildErrorResponse(AMessage.Id,
+              AResponse := TJSONRPCReply.Failure(AMessage.Id,
                 JSONRPC_INTERNAL_ERROR,
                 ExceptionClientMessage('dispatch/' + AMessage.Method,
                   'Internal error: ', 'Internal error', E));
@@ -3762,7 +3777,7 @@ begin
           // Spec verified 2026-07-21:
           // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
           if (RequestToken <> nil) and RequestToken.IsCancelled then
-            AResponse := ''
+            AResponse := Default(TJSONRPCReply)
           else
             Result := True;
         finally
@@ -3775,7 +3790,7 @@ end;
 
 function TMCPServer.DispatchRequest(ASession: TMCPSession;
   ASink: TMCPLineSink; ASinkData: Pointer;
-  const AMessage: TJSONRPCMessage): string;
+  const AMessage: TJSONRPCMessage): TJSONRPCReply;
 var
   Ctx: TMCPRequestContext;
   Dispatch: TMCPRequestDispatch;
@@ -3787,7 +3802,7 @@ begin
       Exit(HandleInitialize(ASession, AMessage));
     // Modern-only servers SHOULD name their supported versions in the
     // reply — it is the only diagnostic a legacy client can surface.
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
       'The initialize handshake is not supported; this server implements ' +
       'stateless MCP. Supported protocol versions: ' + MCP_PROTOCOL_VERSION,
       BuildUnsupportedVersionData([MCP_PROTOCOL_VERSION], 'initialize')));
@@ -3802,7 +3817,7 @@ begin
   try
     if not ExtractRequestContext(AMessage.Params, [MCP_PROTOCOL_VERSION],
       Ctx, MetaErr) then
-      Exit(BuildErrorResponse(AMessage.Id, MetaErr.Code, MetaErr.Message,
+      Exit(TJSONRPCReply.Failure(AMessage.Id, MetaErr.Code, MetaErr.Message,
         MetaErr.Data));
     if Assigned(ASink) then
       Ctx.Notifier := Dispatch.EmitNotification;
@@ -3821,7 +3836,7 @@ begin
         (AMessage.Method = 'prompts/get') then
       begin
         if not OpenRequestState(AMessage, Ctx) then
-          Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+          Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
             'Invalid or expired requestState'));
       end
       else
@@ -3839,7 +3854,7 @@ end;
 // Core methods are selected through MCP.Extensions' TMCPCoreMethod, so
 // every one dispatched here is one no extension can take (#115 review).
 function TMCPServer.DispatchMethod(const AMessage: TJSONRPCMessage;
-  const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+  const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
 var
   Handler: TMCPMethodHandler;
   Cacheable: Boolean;
@@ -3868,13 +3883,13 @@ begin
   // handler (#138): the hooks hold it as one of their methods.
   if FHooks.FindMethod(AMessage.Method, Handler, Cacheable) then
     Exit(HookResponse(AMessage, ACtx, ALegacy, Handler, Cacheable));
-  Result := BuildErrorResponse(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
+  Result := TJSONRPCReply.Failure(AMessage.Id, JSONRPC_METHOD_NOT_FOUND,
     'Method not found: ' + AMessage.Method);
 end;
 
 function TMCPServer.HookResponse(const AMessage: TJSONRPCMessage;
   const ACtx: TMCPRequestContext; ALegacy: Boolean;
-  AHandler: TMCPMethodHandler; ACacheable: Boolean): string;
+  AHandler: TMCPMethodHandler; ACacheable: Boolean): TJSONRPCReply;
 var
   HookResult: TJSONObject;
 begin
@@ -3890,7 +3905,7 @@ end;
 
 function TMCPServer.DispatchLegacyRequest(ASession: TMCPSession;
   ASink: TMCPLineSink; ASinkData: Pointer;
-  const AMessage: TJSONRPCMessage): string;
+  const AMessage: TJSONRPCMessage): TJSONRPCReply;
 var
   Ctx: TMCPRequestContext;
   Dispatch: TMCPRequestDispatch;
@@ -3899,19 +3914,19 @@ begin
   // before initialize (the modern revision removed it — a modern
   // client never sends it).
   if AMessage.Method = 'ping' then
-    Exit(BuildResultResponse(AMessage.Id, TJSONObject.Create));
+    Exit(TJSONRPCReply.Success(AMessage.Id, TJSONObject.Create));
 
   if ASession.FLegacyState = lsNew then
     // Legacy lifecycle: non-ping requests are invalid before the
     // handshake completes. The hint about _meta helps a misbehaving
     // modern client that dropped its required envelope.
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_REQUEST,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_REQUEST,
       'Received request before initialization: send initialize first ' +
       '(legacy clients), or carry the required per-request _meta ' +
       '(protocol 2026-07-28)'));
 
   if ASession.FLegacyState = lsAwaitingInitialized then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_REQUEST,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_REQUEST,
       'Received request before initialization is complete: send ' +
       'notifications/initialized first'));
 
@@ -3931,7 +3946,7 @@ begin
 end;
 
 function TMCPServer.HandleInitialize(ASession: TMCPSession;
-  const AMessage: TJSONRPCMessage): string;
+  const AMessage: TJSONRPCMessage): TJSONRPCReply;
 var
   VersionData, InfoData, CapsData, NameData, ClientVersionData: TJSONData;
   Requested, NegotiatedVersion, ClientName, ClientVersion: string;
@@ -3939,15 +3954,15 @@ var
     ResponsePayload: TJSONObject;
 begin
   if ASession.FLegacyState <> lsNew then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_REQUEST,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_REQUEST,
       'Server is already initialized: initialize may only be sent once'));
 
   if AMessage.Params = nil then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: initialize requires protocolVersion'));
   VersionData := AMessage.Params.Find('protocolVersion');
   if (VersionData = nil) or (VersionData.JSONType <> jtString) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: protocolVersion must be a string'));
   Requested := VersionData.AsString;
 
@@ -3957,27 +3972,27 @@ begin
   // (verified 2026-07-20).
   CapsData := AMessage.Params.Find('capabilities');
   if CapsData = nil then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: initialize requires capabilities'));
   if CapsData.JSONType <> jtObject then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: capabilities must be an object'));
 
   InfoData := AMessage.Params.Find('clientInfo');
   if InfoData = nil then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: initialize requires clientInfo'));
   if InfoData.JSONType <> jtObject then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: clientInfo must be an object'));
   NameData := TJSONObject(InfoData).Find('name');
   if (NameData = nil) or (NameData.JSONType <> jtString) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: clientInfo.name must be a string'));
   ClientVersionData := TJSONObject(InfoData).Find('version');
   if (ClientVersionData = nil) or
     (ClientVersionData.JSONType <> jtString) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: clientInfo.version must be a string'));
 
   // Legacy negotiation: echo a supported revision, otherwise answer
@@ -4011,7 +4026,7 @@ begin
     // Legacy wire dialect: no resultType / serverInfo _meta stamping.
     ResponsePayload := InitResult;
     InitResult := nil;
-    Result := BuildResultResponse(AMessage.Id, ResponsePayload);
+    Result := TJSONRPCReply.Success(AMessage.Id, ResponsePayload);
   except
     InitResult.Free;
     Capabilities.Free;
@@ -4048,7 +4063,7 @@ begin
   AResult.Add('cacheScope', FCacheScope);
 end;
 
-function TMCPServer.HandleDiscover(const AMessage: TJSONRPCMessage): string;
+function TMCPServer.HandleDiscover(const AMessage: TJSONRPCMessage): TJSONRPCReply;
 var
   DiscoverResult, Capabilities, ServerInfo: TJSONObject;
   Versions: TJSONArray;
@@ -4077,7 +4092,7 @@ begin
 end;
 
 function TMCPServer.HandleToolsList(const AMessage: TJSONRPCMessage;
-  ALegacy: Boolean): string;
+  ALegacy: Boolean): TJSONRPCReply;
 begin
   Result := PagedListResponse(AMessage, ALegacy, 'tools', Length(FTools), ToolDefinitionAt);
 end;
@@ -4108,7 +4123,7 @@ function TMCPServer.InputRequiredResponse(const AMessage: TJSONRPCMessage;
   const ACtx: TMCPRequestContext;
   const ASubjectKind, ASubjectName: string;
   AInputRequests: TJSONObject; const ARequestState: string;
-  AMeta: TJSONObject): string;
+  AMeta: TJSONObject): TJSONRPCReply;
 var
   MissingCapability, MissingMember, UnknownKind: string;
   InterimResult: TJSONObject;
@@ -4127,7 +4142,7 @@ begin
   if UnknownKind <> '' then
   begin
     AInputRequests.Free;
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INTERNAL_ERROR,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INTERNAL_ERROR,
       ASubjectKind + ' "' + ASubjectName + '" produced an unsupported ' +
       'input request kind "' + UnknownKind + '"'));
   end;
@@ -4135,9 +4150,9 @@ begin
   begin
     AInputRequests.Free;
     if MissingMember <> '' then
-      Exit(MissingMemberResponse(AMessage, ASubjectKind, ASubjectName,
+      Exit(MissingMemberReply(AMessage, ASubjectKind, ASubjectName,
         MissingCapability, MissingMember));
-    Exit(MissingCapabilityResponse(AMessage, ASubjectKind, ASubjectName,
+    Exit(MissingCapabilityReply(AMessage, ASubjectKind, ASubjectName,
       [MissingCapability]));
   end;
   InterimResult := TJSONObject.Create;
@@ -4181,7 +4196,7 @@ end;
 function TMCPServer.ResolveCallTarget(const AMessage: TJSONRPCMessage;
   ALookup: TRegistryLookup; const ANoun: string;
   out AName: string; out AIndex: Integer;
-  out AArguments, AOwnedEmpty: TJSONObject): string;
+  out AArguments, AOwnedEmpty: TJSONObject): TJSONRPCReply;
 var
   NameData, ArgsData: TJSONData;
 begin
@@ -4191,22 +4206,22 @@ begin
   AOwnedEmpty := nil;
 
   if AMessage.Params = nil then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: params are required'));
   NameData := AMessage.Params.Find('name');
   if (NameData = nil) or (NameData.JSONType <> jtString) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: name must be a string'));
   AName := NameData.AsString;
 
   AIndex := ALookup(AName);
   if AIndex < 0 then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Unknown ' + ANoun + ': ' + AName));
 
   ArgsData := AMessage.Params.Find('arguments');
   if (ArgsData <> nil) and (ArgsData.JSONType <> jtObject) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: arguments must be an object'));
 
   // Handlers always see a non-nil arguments object, and always a copy
@@ -4215,7 +4230,7 @@ begin
   // bound to (#89).
   AOwnedEmpty := CopyArguments(TJSONObject(ArgsData));
   AArguments := AOwnedEmpty;
-  Result := '';
+  Result := Default(TJSONRPCReply);
 end;
 
 // A tool with a subset outputSchema must send conforming structured
@@ -4402,9 +4417,10 @@ begin
 end;
 
 function TMCPServer.HandleToolsCall(const AMessage: TJSONRPCMessage;
-  const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+  const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
 var
-  ToolName, TargetError: string;
+  ToolName: string;
+  TargetError: TJSONRPCReply;
   Index: Integer;
   Missing: TStringArray;
   Arguments, OwnedEmpty, Meta, HookResult: TJSONObject;
@@ -4412,7 +4428,7 @@ var
 begin
   TargetError := ResolveCallTarget(AMessage, FindTool, 'tool', ToolName,
     Index, Arguments, OwnedEmpty);
-  if TargetError <> '' then
+  if TargetError.IsError then
     Exit(TargetError);
   // Declared needs first (#84): refused before the handler can emit
   // anything, so the status stays the transport's to choose. A request
@@ -4428,7 +4444,7 @@ begin
       Missing := MissingDeclaredCapabilities(
         FTools[Index].RequiredCapabilities, ACtx);
       if Length(Missing) > 0 then
-        Exit(MissingCapabilityResponse(AMessage, 'Tool', ToolName, Missing));
+        Exit(MissingCapabilityReply(AMessage, 'Tool', ToolName, Missing));
     end;
     // An extension may answer the call in the handler's place, such as
     // with a task (#82).
@@ -4467,13 +4483,13 @@ begin
 end;
 
 function TMCPServer.HandleResourcesList(const AMessage: TJSONRPCMessage;
-  ALegacy: Boolean): string;
+  ALegacy: Boolean): TJSONRPCReply;
 begin
   Result := PagedListResponse(AMessage, ALegacy, 'resources', Length(FResources), ResourceDefinitionAt);
 end;
 
 function TMCPServer.HandleResourcesRead(const AMessage: TJSONRPCMessage;
-  const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+  const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
 var
   UriData: TJSONData;
   Uri, MimeType: string;
@@ -4482,11 +4498,11 @@ var
   ReadResult, NotFoundData, Vars: TJSONObject;
 begin
   if AMessage.Params = nil then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: params are required'));
   UriData := AMessage.Params.Find('uri');
   if (UriData = nil) or (UriData.JSONType <> jtString) then
-    Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+    Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
       'Invalid params: uri must be a string'));
   Uri := UriData.AsString;
 
@@ -4553,10 +4569,10 @@ begin
       NotFoundData := TJSONObject.Create;
       NotFoundData.Add('uri', Uri);
       if ALegacy then
-        Exit(BuildErrorResponse(AMessage.Id,
+        Exit(TJSONRPCReply.Failure(AMessage.Id,
           MCP_ERROR_LEGACY_RESOURCE_NOT_FOUND, 'Resource not found',
           NotFoundData));
-      Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+      Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
         'Resource not found', NotFoundData));
     end;
   end;
@@ -4572,22 +4588,23 @@ begin
 end;
 
 function TMCPServer.HandleTemplatesList(const AMessage: TJSONRPCMessage;
-  ALegacy: Boolean): string;
+  ALegacy: Boolean): TJSONRPCReply;
 begin
   Result := PagedListResponse(AMessage, ALegacy, 'resourceTemplates', Length(FTemplates), TemplateDefinitionAt);
 end;
 
 function TMCPServer.HandlePromptsList(const AMessage: TJSONRPCMessage;
-  ALegacy: Boolean): string;
+  ALegacy: Boolean): TJSONRPCReply;
 begin
   Result := PagedListResponse(AMessage, ALegacy, 'prompts', Length(FPrompts), PromptDefinitionAt);
 end;
 
 function TMCPServer.HandlePromptsGet(const AMessage: TJSONRPCMessage;
-  const ACtx: TMCPRequestContext; ALegacy: Boolean): string;
+  const ACtx: TMCPRequestContext; ALegacy: Boolean): TJSONRPCReply;
 var
   DeclaredData: TJSONData;
-  PromptName, TargetError: string;
+  PromptName: string;
+  TargetError: TJSONRPCReply;
   Index, I: Integer;
   Arguments, OwnedEmpty, GetResult, Declared: TJSONObject;
   DeclaredArgs: TJSONArray;
@@ -4596,7 +4613,7 @@ var
 begin
   TargetError := ResolveCallTarget(AMessage, FindPrompt, 'prompt',
     PromptName, Index, Arguments, OwnedEmpty);
-  if TargetError <> '' then
+  if TargetError.IsError then
     Exit(TargetError);
 
   try
@@ -4611,7 +4628,7 @@ begin
         Declared := TJSONObject(DeclaredArgs[I]);
         if Declared.Get('required', False) and
           (Arguments.Find(Declared.Get('name', '')) = nil) then
-          Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INVALID_PARAMS,
+          Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INVALID_PARAMS,
             'Missing required argument "' + Declared.Get('name', '') + '"'));
       end;
     end;
@@ -4641,7 +4658,7 @@ begin
       on E: EMCPProtocolError do
         raise;
       on E: Exception do
-        Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INTERNAL_ERROR,
+        Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INTERNAL_ERROR,
           ExceptionClientMessage('prompts/get handler',
             'Prompt handler failed: ', 'Prompt handler failed', E)));
     end;
@@ -4652,7 +4669,7 @@ begin
       if ALegacy then
       begin
         PromptResult.InputRequests.Free;
-        Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INTERNAL_ERROR,
+        Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INTERNAL_ERROR,
           'Prompt "' + PromptName + '" requires additional input ' +
           '(input_required), which is not available to legacy-era ' +
           'clients'));
@@ -4662,7 +4679,7 @@ begin
     end;
 
     if Messages = nil then
-      Exit(BuildErrorResponse(AMessage.Id, JSONRPC_INTERNAL_ERROR,
+      Exit(TJSONRPCReply.Failure(AMessage.Id, JSONRPC_INTERNAL_ERROR,
         'Prompt handler for "' + PromptName + '" returned no messages'));
   finally
     OwnedEmpty.Free;
