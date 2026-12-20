@@ -102,13 +102,16 @@ result after the merge.
   `main`, then open the changed page(s) on the
   [deployed documentation site](https://frostney.github.io/pascal-mcp-sdk/)
   and confirm the rendered content and interactive guides work cleanly.
-- **Protocol, fixture, or deployment-guide changes**: Because `ci.yml`
-  runs the wider build, test, and `mcpsmoke` matrix rather than `interop`
-  or `conformance`, re-run `npm run interop` and
-  `node tools/conformance/run.mjs build/mcpconformance` on `main` when
-  concurrent commits landed before merge (or confirm the merged tree
-  matches the verified PR head verbatim), and verify any changed live
-  deployment target where authorized.
+- **Protocol, transport, library, fixture, or deployment-guide changes**:
+  Because `ci.yml` runs the wider build, test, and `mcpsmoke` matrix
+  rather than `interop` or `conformance`, when concurrent commits landed
+  before merge check out the exact merge commit on `main`, rebuild the
+  fixtures (`lwpt install --frozen && lwpt build`), and re-run both
+  batteries (`cd tools/interop-ts && npm ci && npm run interop` and
+  `node tools/conformance/run.mjs build/mcpconformance`), or confirm the
+  merged tree matches the verified PR head verbatim when no concurrent
+  commit landed; verify any changed live deployment target where
+  authorized.
 - **Governance- or CI-only changes outside `website/**` and `docs/**`**:
   Confirm the merged files and passing `ci.yml` on `main`.
 
