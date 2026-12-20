@@ -7,9 +7,15 @@ can answer input requests with data you supply.
 ## Install the test framework
 
 The SDK ships `MCP.Testing`. The example below also uses
-`TestingPascalLibrary` from LWPT. If your tests picked it up through an
-older SDK, declare it directly before upgrading. Server applications
-that do not use this framework need no changes.
+`TestingPascalLibrary` from LWPT. Applications that do not use this
+framework need no changes.
+
+SDK 4.0.0 and 4.0.1 already supply `testing` at 0.10.1. Skip the next
+manifest entry while using either release. When upgrading to a revision
+that declares `testing` under `[dev-dependencies]`, update the SDK
+requirement and add the entry below **in the same edit**. Run
+`lwpt install` once after both changes. Installing the new pin with the
+older SDK would request two incompatible versions.
 
 With LWPT 0.12.1, add this entry to your project's `lwpt.toml`. Reuse
 the existing section if you already have one.
