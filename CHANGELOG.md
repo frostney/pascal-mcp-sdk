@@ -1,6 +1,31 @@
 # Changelog
 
 All notable changes to pascal-mcp-sdk are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are generated from Conventional Commits by git-cliff.
+## [5.0.0] - 2026-12-20
+
+### Breaking Changes
+
+- keep the testing package out of SDK consumers (#176)
+
+### Documentation
+
+- add Live verifier section for interop, conformance, docs site, and deployments to DoD (#177)
+- add interactive MCP examples and Docker deployment guides (#173)
+
+### Internal
+
+- upgrade the LWPT CLI and testing package to 0.12.1 (#175)
+- isolate stdio fixtures across concurrent SDK checkouts (#172)
+
+### New Features
+
+- register tools from annotated records on FPC 3.3.1 (#179)
+
+### Performance
+
+- reuse HTTP workers and separate request and stream limits (#178)
+- serialize image replies once and carry JSON-RPC status through dispatch (#174)
+
 ## [4.0.1] - 2026-12-16
 
 ### Bug Fixes

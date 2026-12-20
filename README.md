@@ -9,13 +9,16 @@ plain FPC. Call `greet` from Claude Code, Codex, Grok Bot, Antigravity or T3 Cod
 
 ## Install
 
-SDK 4.0.1 supports FPC 3.2.2, 3.2.4 and
+SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and
 [3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
 
-In an existing [lwpt](https://github.com/frostney/lwpt) project, add the SDK.
+Already using 4.x? Follow the [upgrade steps](docs/guides/shipping.md#upgrading-from-4x)
+before changing test dependencies.
+
+To add the SDK to a [lwpt](https://github.com/frostney/lwpt) project, run
 
 ```sh
-lwpt add frostney/pascal-mcp-sdk@^4.0
+lwpt add frostney/pascal-mcp-sdk@^5.0
 ```
 
 ## Register a tool

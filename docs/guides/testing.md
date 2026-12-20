@@ -10,17 +10,17 @@ The SDK ships `MCP.Testing`. The example below also uses
 `TestingPascalLibrary` from LWPT. Applications that do not use this
 framework need no changes.
 
-SDK 4.0.0 and 4.0.1 already supply `testing` at 0.10.1. Skip the next
-manifest entry while using either release. When upgrading to a revision
-that declares `testing` under `[dev-dependencies]`, update the SDK
-requirement and add the entry below **in the same edit**. Run
-`lwpt install` once after both changes. Installing the new pin with the
-older SDK would request two incompatible versions.
+If you rely on the copy of `testing` from SDK 4.0.0 or 4.0.1,
+change the SDK requirement and add `testing` **in the same edit**.
+Those releases require 0.10.1. Adding 0.12.1 first creates a conflict.
 
-With LWPT 0.12.1, add this entry to your project's `lwpt.toml`. Reuse
-the existing section if you already have one.
+With LWPT 0.12.1, put these entries in `lwpt.toml`. Reuse existing
+sections and keep any other dependencies.
 
 ```toml
+[dependencies]
+pascal-mcp-sdk = "frostney/pascal-mcp-sdk@^5.0"
+
 [dev-dependencies]
 testing = { source = "frostney/lwpt", version = "0.12.1", include = ["packages/testing/**"], exclude = ["**/*.Test.pas"] }
 ```
