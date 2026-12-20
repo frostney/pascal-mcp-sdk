@@ -795,6 +795,41 @@ requests ([ADR-0001](../adr/0001-sans-io-core.md#amendment-2026-11-27-93)).
 The stdio loop's poll reads what is waiting on a plain file input, and
 the HTTP binding's reports a closed or reset connection.
 
+#### Building JSON-RPC replies
+
+All six helpers return a `TJSONRPCReply`. They borrow the request or
+its ID. The record owns the serialized line and keeps no JSON pointers.
+
+```pascal
+// MCP.JSONRPC
+class function TJSONRPCReply.Success(AId: TJSONData;
+  AResult: TJSONObject): TJSONRPCReply;
+class function TJSONRPCReply.Failure(AId: TJSONData; ACode: Integer;
+  const AMessage: string; AData: TJSONData = nil): TJSONRPCReply;
+
+// MCP.Protocol
+function InvalidMessageReply(const AMessage: TJSONRPCMessage): TJSONRPCReply;
+function MissingCapabilityReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName: string;
+  const ANames: array of string): TJSONRPCReply;
+function MissingMemberReply(const AMessage: TJSONRPCMessage;
+  const ASubjectKind, ASubjectName, ACapability, AMember: string): TJSONRPCReply;
+
+// MCP.Errors
+function ProtocolErrorOutcome(const AMessage: TJSONRPCMessage;
+  AError: EMCPProtocolError; out ALogLine: string): TJSONRPCReply;
+```
+
+- `Success` consumes `AResult`. `Failure` consumes `AData` when supplied.
+- `InvalidMessageReply` uses the parser's error, with `-32602` for an
+  invalid request ID on `events/stream` or `subscriptions/listen`.
+- `MissingCapabilityReply` and `MissingMemberReply` build `-32021` with
+  the missing capabilities or member in `data.requiredCapabilities`.
+- `ProtocolErrorOutcome` borrows the exception and takes its data.
+  If the data for `-32021` no longer validates, the exception keeps
+  the data, the reply carries `-32603` and `ALogLine` explains why.
+  Otherwise `ALogLine` is empty.
+
 ### Long-lived requests
 
 `MCP.Streams` holds a request that keeps writing after its handler
