@@ -16,11 +16,11 @@ Use `fpjson`, `MCP.Protocol`, `MCP.Schema` and `MCP.Server`. The handler
 receives a validated JSON object.
 
 ```pascal
-function Search(Args: TJSONObject;
-  const Ctx: TMCPRequestContext): TMCPToolResult;
+function Search(AArgs: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
 begin
-  Result := MCPTextResult(Args.Get('query', '') + ' / ' +
-    Args.Find('limit').AsString);
+  Result := MCPTextResult(AArgs.Get('query', '') + ' / ' +
+    AArgs.Find('limit').AsString);
 end;
 
 // In the server setup
@@ -47,10 +47,10 @@ type
     property limit: TLimit read FLimit write FLimit default 20;
   end;
 
-function Search(Args: TMCPArgs;
-  const Ctx: TMCPRequestContext): TMCPToolResult;
+function Search(AArgs: TMCPArgs;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
 begin
-  with Args as TSearchArgs do
+  with AArgs as TSearchArgs do
     Result := MCPTextResult(query + ' / ' + IntToStr(limit));
 end;
 
@@ -75,9 +75,9 @@ type
   end;
   {$RTTI INHERIT}
 
-function Search(const Args: TSearchArgs): string;
+function Search(const AArgs: TSearchArgs): string;
 begin
-  Result := Args.query + ' / ' + IntToStr(Args.limit);
+  Result := AArgs.query + ' / ' + IntToStr(AArgs.limit);
 end;
 
 var

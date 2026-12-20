@@ -38,6 +38,10 @@ for mode in checked optimized; do
   compiler "${flags[@]}" -FU"$out" -o"$out/records$exe" \
     source/units/MCP.RecordSchema.Test.pas
   "$out/records$exe"
+  if [[ "$os" == linux ]]; then
+    echo "Record suite under LC_ALL=C ($mode)"
+    LC_ALL=C "$out/records$exe"
+  fi
 
   compiler "${flags[@]}" -FU"$out" -o"$out/mcprecords$exe" \
     source/apps/mcprecords.pas

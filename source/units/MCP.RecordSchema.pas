@@ -336,8 +336,6 @@ type
 
   TMCPRecordInfo = class
   public
-    TypeName: string;
-    TypeInfoPtr: PTypeInfo;
     RecSize: SizeInt;
     IsStrict: Boolean;
     Fields: array of TMCPFieldDesc;
@@ -1146,8 +1144,6 @@ begin
 
   Result := TMCPRecordInfo.Create;
   try
-    Result.TypeName := TypeName;
-    Result.TypeInfoPtr := ATypeInfo;
     Result.RecSize := TD^.RecSize;
     Result.IsStrict := HasStrictAttribute(RT) and AForInput;
     if Result.IsStrict then

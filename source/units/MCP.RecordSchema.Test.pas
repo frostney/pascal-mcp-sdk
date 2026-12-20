@@ -1448,17 +1448,17 @@ begin
     Tools := MCPTools(Server);
     // Let the record binder handle defaults and invalid inputs directly.
     Tools.RegisterText<TManagedArgs>('bind', 'Bind arguments',
-      function(const Args: TManagedArgs): string
+      function(const AArgs: TManagedArgs): string
       begin
         Inc(Calls);
-        Result := Args.title + ':' + IntToStr(Length(Args.tags)) +
-          ':' + IntToStr(Args.limit);
+        Result := AArgs.title + ':' + IntToStr(Length(AArgs.tags)) +
+          ':' + IntToStr(AArgs.limit);
       end).ApplicationValidated;
     Tools.RegisterText<TStrictRootArgs>('strict', 'Strict parent',
-      function(const Args: TStrictRootArgs): string
+      function(const AArgs: TStrictRootArgs): string
       begin
         Inc(Calls);
-        Result := Args.query;
+        Result := AArgs.query;
       end);
     CheckRun('bind', ParseObj('{"title":"hello","tags":["a","b"]}'),
       'hello:2:5', False);

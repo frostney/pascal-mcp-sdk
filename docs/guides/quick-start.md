@@ -109,9 +109,9 @@ type
   end;
   {$RTTI INHERIT}
 
-function Greet(const Args: TGreetArgs): string;
+function Greet(const AArgs: TGreetArgs): string;
 begin
-  Result := 'Hello, ' + Args.name + '!';
+  Result := 'Hello, ' + AArgs.name + '!';
 end;
 
 var

@@ -141,7 +141,8 @@ The checks a PR needs to merge are listed in
   For the optional record API the same action runs the unit suite and
   the `mcprecords` example in checked and optimized builds on Linux x64,
   macOS arm64 and Windows x64. Post-merge CI adds Linux arm64, macOS
-  x64 and Windows x86. The Linux 3.2.x jobs check the diagnostic when a
+  x64 and Windows x86. Linux repeats both record suites under
+  `LC_ALL=C`. The 3.2.x Linux jobs check the diagnostic when a
   consumer imports `MCP.RecordSchema` on an older compiler.
   The `linux-x64` job also runs `lwpt format --check` and
   `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`

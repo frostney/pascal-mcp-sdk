@@ -55,28 +55,28 @@ const
     (title: 'Building a compiler'; kind: book; score: 71)
   );
 
-function Matches(const Hit: THit; const Args: TSearchArgs): Boolean;
+function Matches(const AHit: THit; const AArgs: TSearchArgs): Boolean;
 begin
-  Result := (Args.query = '') or
-    (Pos(LowerCase(Args.query), LowerCase(Hit.title)) > 0);
-  if Result and Args.filter.HasValue then
-    with Args.filter.Value do
-      Result := (Hit.score >= minScore) and
-        (not kind.HasValue or (Hit.kind = kind.Value));
+  Result := (AArgs.query = '') or
+    (Pos(LowerCase(AArgs.query), LowerCase(AHit.title)) > 0);
+  if Result and AArgs.filter.HasValue then
+    with AArgs.filter.Value do
+      Result := (AHit.score >= minScore) and
+        (not kind.HasValue or (AHit.kind = kind.Value));
 end;
 
-function Search(const Args: TSearchArgs): TPage;
+function Search(const AArgs: TSearchArgs): TPage;
 var
   Hit: THit;
   Count: Integer;
 begin
   Result := Default(TPage);
   for Hit in Catalog do
-    if Matches(Hit, Args) then
+    if Matches(Hit, AArgs) then
     begin
       Inc(Result.total);
       Count := Length(Result.items);
-      if Count < Args.limit then
+      if Count < AArgs.limit then
       begin
         SetLength(Result.items, Count + 1);
         Result.items[Count] := Hit;
@@ -84,11 +84,11 @@ begin
     end;
 end;
 
-function Summarize(const Args: TSearchArgs; const Page: TPage;
-  const Ctx: TMCPRequestContext): string;
+function Summarize(const AArgs: TSearchArgs; const APage: TPage;
+  const ACtx: TMCPRequestContext): string;
 begin
-  Result := Format('Showing %d of %d for "%s"', [Length(Page.items),
-    Page.total, Args.query]);
+  Result := Format('Showing %d of %d for "%s"', [Length(APage.items),
+    APage.total, AArgs.query]);
 end;
 
 var

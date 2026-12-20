@@ -90,17 +90,17 @@ argument for an output type. Free the returned `TJSONObject`.
 ## Callbacks and results
 
 Use a named function, a method or an inline function. The first
-parameter is `const Args: TArgs`. An optional second parameter,
-`const Ctx: TMCPRequestContext`, gives access to progress and
+parameter is `const AArgs: TArgs`. An optional second parameter,
+`const ACtx: TMCPRequestContext`, gives access to progress and
 cancellation. For example, the [catalog server](../../source/apps/mcprecords.pas)
 registers a typed page and a summary.
 
 ```pascal
-function Summarize(const Args: TSearchArgs; const Page: TPage;
-  const Ctx: TMCPRequestContext): string;
+function Summarize(const AArgs: TSearchArgs; const APage: TPage;
+  const ACtx: TMCPRequestContext): string;
 begin
-  Result := Format('Showing %d of %d for "%s"', [Length(Page.items),
-    Page.total, Args.query]);
+  Result := Format('Showing %d of %d for "%s"', [Length(APage.items),
+    APage.total, AArgs.query]);
 end;
 
 // In the server setup
