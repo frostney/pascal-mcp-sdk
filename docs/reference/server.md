@@ -1000,8 +1000,24 @@ property Port: Word;
 property Address: string;              // default 127.0.0.1
 property EndpointPath: string;         // default '/mcp'
 property MaxBodyBytes: Integer;        // default 4 MiB
-property AllowedOrigins: TStringList;  // exact-match additions
+property MaxConcurrentRequests: Integer; // default 0
+property MaxOpenStreams: Integer;        // default 0
+property AllowedOrigins: TStringList;    // exact-match additions
 ```
+
+Set either limit before `Run`. Zero leaves that limit off. A negative
+value raises `EMCPHTTPTransport`.
+
+- `MaxConcurrentRequests` counts ordinary requests, including calls that
+  send progress over SSE. Each call takes one slot.
+- `MaxOpenStreams` counts `events/stream` and `subscriptions/listen`
+  together. `MCPIsPushStreamMethod` in `MCP.Protocol` identifies these
+  two methods. The separate `MCPSetMaxListeners` limit still applies.
+
+After checking the body and headers, a full group rejects a request
+before dispatch with HTTP 503 and JSON-RPC error `-32603` (`Server busy`).
+A slot lasts through the response, including a failed write. Notifications
+use neither group. The listener and the host can still limit connections.
 
 Deployment posture — loopback default, Origin allowlist, no TLS/auth,
 modern era only — is covered in

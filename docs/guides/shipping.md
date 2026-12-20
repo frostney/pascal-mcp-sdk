@@ -62,6 +62,19 @@ You own the process and must provide TLS and authentication beyond
 loopback. See [HTTP deployment](deployment.md) for the program, container,
 proxy settings and compatibility check.
 
+To limit concurrent work, configure the transport before `Run`.
+For example, allow 64 requests and 16 long-lived streams at once.
+
+```pascal
+Transport.MaxConcurrentRequests := 64;
+Transport.MaxOpenStreams := 16;
+```
+
+Both limits default to zero (off). A full group returns HTTP 503.
+A tool reporting progress uses one request slot. See the
+[HTTP reference](../reference/server.md#streamable-http-transport)
+for the stream methods and when slots are released.
+
 ## Library versioning
 
 `lwpt add frostney/pascal-mcp-sdk@^4.0` selects compatible 4.x
