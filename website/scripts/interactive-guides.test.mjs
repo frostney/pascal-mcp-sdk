@@ -16,7 +16,7 @@ import {
   parseJsonDocument,
 } from '../lib/json-tree.mjs';
 import { rehypeJsonCapture, rehypeJsonWrap } from '../lib/rehype-json-viewer.mjs';
-import { rehypeQuickStartTabs } from '../lib/rehype-quick-start-tabs.mjs';
+import { rehypeGuideTabs } from '../lib/rehype-guide-tabs.mjs';
 import { isRepoOnlyDoc } from '../lib/remark-repo-links.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -296,7 +296,7 @@ describe('rehype build plugins', () => {
     assert.equal(tree.children[2].tagName, 'pre');
   });
 
-  test('rehypeQuickStartTabs throws if a required section or choice heading is missing', () => {
+  test('rehypeGuideTabs throws if a required section or choice heading is missing', () => {
     const badTree = {
       type: 'root',
       children: [
@@ -305,7 +305,7 @@ describe('rehype build plugins', () => {
       ],
     };
     assert.throws(
-      () => rehypeQuickStartTabs()(badTree, { path: '/repo/docs/guides/quick-start.md' }),
+      () => rehypeGuideTabs()(badTree, { path: '/repo/docs/guides/quick-start.md' }),
       /expected H3 headings/,
     );
   });
@@ -357,7 +357,7 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
-  test('Back, Forward and reload restore both Quick Start choices', async () => {
+  test('Back, Forward and reload restore all Quick Start choices', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await wireRoutes(context);
     const page = await context.newPage();
@@ -369,9 +369,10 @@ describe('exported site interactive UI (Playwright)', () => {
         assert.equal(new URL(page.url()).hash, hash);
         const active = page.locator('[data-choice-tabs] [role="tab"][aria-selected="true"]');
         assert.deepEqual(await active.evaluateAll((tabs) =>
-          tabs.map((tab) => tab.dataset.choiceTrigger)), [tool, tool, client], hash);
+          tabs.map((tab) => tab.dataset.choiceTrigger)), [tool, 'records', tool, client], hash);
       };
       await select('plain-fpc');
+      await select('records');
       await select('t3-code');
       await expectChoices('#t3-code', 'plain-fpc', 't3-code');
       await follow('build-with-lwpt');
@@ -408,6 +409,75 @@ describe('exported site interactive UI (Playwright)', () => {
       await expectChoices('#grok-bot', 'plain-fpc', 'grok-bot');
     } finally {
       await context.close();
+    }
+  });
+
+  test('Scrolling through a record example keeps its heading in the table of contents', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1000, height: 547 },
+      reducedMotion: 'reduce',
+    });
+    try {
+      await wireRoutes(context);
+      const page = await context.newPage();
+      await page.goto(`${siteUrl}/docs/guides/schemas/`, { waitUntil: 'networkidle' });
+      await page.getByRole('tab', { name: 'Annotated records', exact: true }).click();
+      const heading = page.locator('#search-with-records');
+      const selected = page.locator('a[data-active="true"][href="#search-with-records"]').first();
+      await heading.evaluate((h) => window.scrollBy(0, h.getBoundingClientRect().top - 110));
+      await selected.waitFor({ state: 'attached', timeout: 5000 });
+      // The heading moves above the viewport. Wait for a real intersection
+      // transition before checking the fallback title in the mobile bar.
+      await heading.evaluate((h) => new Promise((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          if (entry.isIntersecting) return;
+          observer.disconnect();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+        observer.observe(h);
+        window.scrollBy(0, h.getBoundingClientRect().bottom + 10);
+      }));
+      assert.equal(await selected.count(), 1);
+      assert.ok(await page.getByRole('button', { name: /Search with records/ }).isVisible());
+      assert.equal(await page.getByRole('heading', { name: /Search with the builder/ }).count(), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Record examples open by URL and preserve the build and client choices', async () => {
+    for (const javaScriptEnabled of [true, false]) {
+      const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 360, height: 800 } });
+      try {
+        await wireRoutes(context);
+        const page = await context.newPage();
+        await page.goto(`${siteUrl}/docs/guides/quick-start/#annotated-records`, { waitUntil: 'networkidle' });
+        const record = page.locator('[data-choice-tabs="server-style"] [data-choice-value="records"]');
+        assert.ok(await record.isVisible());
+        assert.match(await record.innerText(), /RegisterText<TGreetArgs>/);
+        if (javaScriptEnabled) {
+          await page.getByRole('tab', { name: 'Plain FPC', exact: true }).first().click();
+          await page.getByRole('tab', { name: 'T3 Code', exact: true }).click();
+          assert.ok(await record.isVisible());
+          await page.getByRole('tab', { name: 'Schema builder', exact: true }).click();
+          assert.ok(page.url().endsWith('#schema-builder'));
+          assert.equal(await page.locator('[data-choice-trigger="plain-fpc"][aria-selected="true"]').count(), 2);
+          assert.ok(await page.locator('[data-choice-trigger="t3-code"][aria-selected="true"]').isVisible());
+        }
+        await page.goto(`${siteUrl}/docs/guides/schemas/#search-with-records`, { waitUntil: 'networkidle' });
+        const group = page.locator('[data-choice-tabs="schema-style"]');
+        assert.ok(await group.locator('[data-choice-value="records"]').isVisible());
+        if (javaScriptEnabled) {
+          await group.getByRole('tab', { name: 'TMCPArgs' }).click();
+          assert.match(await group.innerText(), /class\(TMCPArgs\)/);
+          await page.reload({ waitUntil: 'networkidle' });
+          assert.ok(await group.locator('[data-choice-value="class"]').isVisible());
+        } else {
+          assert.equal(await group.locator('.choice-tabs-panel:visible').count(), 3);
+        }
+      } finally {
+        await context.close();
+      }
     }
   });
 
@@ -754,6 +824,8 @@ describe('exported site interactive UI (Playwright)', () => {
     for (const expected of [
       'Install with lwpt',
       'Install with plain FPC',
+      'Schema builder',
+      'Annotated records',
       'Build with lwpt',
       'Build with plain FPC',
       'Claude Code',

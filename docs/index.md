@@ -18,6 +18,7 @@ one of five MCP clients. New to MCP? The
 ## Reference
 
 - [Server API](reference/server.md) — registrations, options and lifecycle.
+- [Record tools](reference/record-tools.md) — derive tool schemas from annotated records.
 - [Results and content](reference/results.md) — helpers for building responses.
 - [Client requests](reference/client-requests.md) — ask for input, sampling or roots.
 - [Test client](reference/test-client.md) — exercise handlers in process.

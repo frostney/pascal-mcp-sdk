@@ -23,7 +23,7 @@ html {
   overflow-wrap: anywhere;
 }
 
-/* Quick Start choice panels: keep each panel's H3 heading compact and
+/* Guide choice panels: keep each panel's H3 heading compact and
    accent-linked to its active tab so every option keeps its own direct
    anchor link and clear visual relation without excess vertical space. */
 .choice-tabs-panel > h3[data-choice-tab-heading] {
@@ -90,6 +90,23 @@ html {
 .json-viewer-tree[data-hidden='true'],
 .json-viewer-raw[data-hidden='true'] {
   display: none;
+}
+
+/* When no heading intersects the viewport, the table of contents picks
+   the nearest one. A display:none heading reports top = 0 and wins even
+   when its tab is inactive. Keep just that heading offscreen and hidden. */
+@media (scripting: enabled) {
+  .choice-tabs-panel[data-hidden='true'] {
+    display: block;
+    position: fixed;
+    top: -200vh;
+    inset-inline: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .choice-tabs-panel[data-hidden='true'] > :not(h3) {
+    display: none;
+  }
 }
 
 /* Static / no-JS fallback: hide interactive-only controls and reveal

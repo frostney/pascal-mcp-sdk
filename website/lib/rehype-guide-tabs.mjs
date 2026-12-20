@@ -1,13 +1,5 @@
-// Build-time rehype plugin that enhances the three choice sections of
-// docs/guides/quick-start.md (Install, Build, Register) with accessible
-// <ChoiceTabsProvider> / <ChoiceTabs> / <ChoiceTab> components while
-// keeping docs/guides/quick-start.md as plain GitHub Markdown (preserving
-// headings, anchors, TOC, search, raw Markdown exports, and static/no-JS
-// fallback).
-//
-// Runs AFTER the fumadocs rehype preset so heading ids, syntax
-// highlighting, TOC extraction, and JSON viewer wrapping have already
-// completed.
+// Turn selected guide sections into accessible tabs after Fumadocs assigns
+// heading IDs. The source, search index, TOC and Markdown exports stay plain.
 
 const QUICK_START_GROUPS = new Map([
   [
@@ -19,6 +11,18 @@ const QUICK_START_GROUPS = new Map([
       tabs: [
         { headingId: 'install-with-lwpt', value: 'lwpt', label: 'lwpt', icon: 'package' },
         { headingId: 'install-with-plain-fpc', value: 'plain-fpc', label: 'Plain FPC', icon: 'wrench' },
+      ],
+    },
+  ],
+  [
+    'write-your-own-server',
+    {
+      groupKey: 'server-style',
+      sync: false,
+      ariaLabel: 'Choose server code',
+      tabs: [
+        { headingId: 'schema-builder', value: 'builder', label: 'Schema builder', icon: 'wrench' },
+        { headingId: 'annotated-records', value: 'records', label: 'Annotated records', icon: 'file' },
       ],
     },
   ],
@@ -51,6 +55,22 @@ const QUICK_START_GROUPS = new Map([
   ],
 ]);
 
+const SCHEMA_GROUPS = new Map([
+  [
+    'choose-a-schema-style',
+    {
+      groupKey: 'schema-style',
+      sync: false,
+      ariaLabel: 'Choose schema style',
+      tabs: [
+        { headingId: 'search-with-the-builder', value: 'builder', label: 'Builder', icon: 'wrench' },
+        { headingId: 'search-with-a-class', value: 'class', label: 'TMCPArgs', icon: 'layers' },
+        { headingId: 'search-with-records', value: 'records', label: 'Annotated records', icon: 'file' },
+      ],
+    },
+  ],
+]);
+
 function isHeading(node, tagName) {
   return node?.type === 'element' && node.tagName === tagName;
 }
@@ -60,14 +80,12 @@ function headingId(node) {
   return typeof id === 'string' ? id : undefined;
 }
 
-function isQuickStart(file) {
-  const rawPath = String(file?.path ?? file?.history?.[0] ?? '').replace(/\\/g, '/');
-  return rawPath.endsWith('/docs/guides/quick-start.md') || rawPath === 'docs/guides/quick-start.md';
-}
-
-export function rehypeQuickStartTabs() {
+export function rehypeGuideTabs() {
   return (tree, file) => {
-    if (!isQuickStart(file)) return;
+    const path = String(file?.path ?? file?.history?.[0] ?? '').replace(/\\/g, '/');
+    const guide = path.match(/(?:^|\/)docs\/guides\/(quick-start|schemas)\.md$/);
+    if (!guide) return;
+    const groups = guide[1] === 'quick-start' ? QUICK_START_GROUPS : SCHEMA_GROUPS;
     const children = tree.children;
     if (!Array.isArray(children)) return;
 
@@ -86,7 +104,7 @@ export function rehypeQuickStartTabs() {
       }
 
       const sectionId = headingId(node);
-      const spec = sectionId ? QUICK_START_GROUPS.get(sectionId) : undefined;
+      const spec = sectionId ? groups.get(sectionId) : undefined;
       if (!spec) {
         output.push(node);
         i += 1;
@@ -107,7 +125,7 @@ export function rehypeQuickStartTabs() {
       const firstH3 = sectionNodes.findIndex((n) => isHeading(n, 'h3'));
       if (firstH3 < 0) {
         throw new Error(
-          `rehypeQuickStartTabs: section "#${sectionId}" in docs/guides/quick-start.md has no H3 choice headings`,
+          `rehypeGuideTabs: section "#${sectionId}" in ${path} has no H3 choice headings`,
         );
       }
 
@@ -134,7 +152,7 @@ export function rehypeQuickStartTabs() {
         actualIds.some((id, idx) => id !== expectedIds[idx])
       ) {
         throw new Error(
-          `rehypeQuickStartTabs: section "#${sectionId}" expected H3 headings [${expectedIds.join(', ')}], ` +
+          `rehypeGuideTabs: section "#${sectionId}" expected H3 headings [${expectedIds.join(', ')}], ` +
             `found [${actualIds.join(', ')}]`,
         );
       }
@@ -182,10 +200,10 @@ export function rehypeQuickStartTabs() {
       });
     }
 
-    for (const expectedSection of QUICK_START_GROUPS.keys()) {
+    for (const expectedSection of groups.keys()) {
       if (!matchedSections.has(expectedSection)) {
         throw new Error(
-          `rehypeQuickStartTabs: missing section "#${expectedSection}" in docs/guides/quick-start.md`,
+          `rehypeGuideTabs: missing section "#${expectedSection}" in ${path}`,
         );
       }
     }

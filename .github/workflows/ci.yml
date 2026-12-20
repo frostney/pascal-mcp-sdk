@@ -171,7 +171,14 @@ jobs:
           rm -rf build-nolwpt && mkdir build-nolwpt
           fpc @lwpt.cfg -FEbuild-nolwpt source/apps/mcpdemo.pas
           test -x build-nolwpt/mcpdemo
+          if fpc @lwpt.cfg -FUbuild-nolwpt source/apps/mcprecords.pas > build-nolwpt/records.log 2>&1; then
+            echo "Record tools unexpectedly compiled on FPC 3.2.x" >&2
+            exit 1
+          fi
+          grep -F 'MCP.RecordSchema requires Free Pascal 3.3.1' build-nolwpt/records.log
 
       - name: Test FPC 3.3.1 in development and release modes
-        if: matrix.name == 'linux-x64'
+        if: matrix.name != 'linux-x64-fpc-3.2.4'
         uses: ./.github/actions/test-fpc-331
+        with:
+          platform: ${{ matrix.name }}

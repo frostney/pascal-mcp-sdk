@@ -47,7 +47,7 @@ export function getMDXComponents(components?: MDXComponents) {
     TerminalCast,
     // Injected by rehype-json-viewer for valid fenced json examples.
     JsonViewer,
-    // Injected by rehype-quick-start-tabs for Quick Start choice groups.
+    // Injected by rehype-guide-tabs for guide choice groups.
     ChoiceTabsProvider,
     ChoiceTabs,
     ChoiceTab,

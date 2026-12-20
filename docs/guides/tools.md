@@ -14,12 +14,14 @@ Server.RegisterTool('greet', 'Greet someone by name',
 Mix [schema styles](schemas.md) on one server. Use a fluent builder,
 a `TMCPArgs` descendant, a JSON string or a `TJSONObject` definition
 with `name`, `description` and `inputSchema`. Each accepts a function
-or an `of object` method. Register before creating the first session.
-Late registrations raise `EMCPServer`.
+or an `of object` method. On FPC `3.3.1+17`,
+[record tools](../reference/record-tools.md) also accept inline functions.
+Register before creating the first session. Late registrations raise
+`EMCPServer`.
 
 ## Handlers
 
-The [Quick Start](quick-start.md) handler reads a `TJSONObject`.
+The [schema builder example](quick-start.md#schema-builder) passes a `TJSONObject`.
 
 ```pascal
 function Greet(AArguments: TJSONObject;
@@ -60,8 +62,9 @@ Choose a [result helper](../reference/results.md) for the content you return.
 The SDK checks raw arguments against the [enforced subset](schemas.md#the-enforced-subset)
 and typed arguments as it binds them. Both paths check integer ranges,
 including nested properties and array items. Omitted optional arguments
-receive declared defaults. Unknown properties do not cause a validation
-error. Invalid values return `isError` before dispatch.
+receive declared defaults. Extra keys are ignored by default.
+Mark an input record with [`MCPStrict`](../reference/record-tools.md#declare-fields)
+to reject them on that type. Invalid values return `isError` before dispatch.
 
 Unsupported raw input keywords fail startup unless you mark the tool
 `.ApplicationValidated`. You then own input validation and defaults.

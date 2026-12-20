@@ -138,7 +138,12 @@ The checks a PR needs to merge are listed in
   pins both the action commit and compiler build, verifies `3.3.1+17`,
   runs the unit suites and smoke-tests all apps in development and
   release mode. Update both pins and the expected identity together.
-  The same check runs after merge.
+  For the optional record API the same action runs the unit suite and
+  the `mcprecords` example in checked and optimized builds on Linux x64,
+  macOS arm64 and Windows x64. Post-merge CI adds Linux arm64, macOS
+  x64 and Windows x86. Linux repeats both record suites under
+  `LC_ALL=C`. The 3.2.x Linux jobs check the diagnostic when a
+  consumer imports `MCP.RecordSchema` on an older compiler.
   The `linux-x64` job also runs `lwpt format --check` and
   `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`
   to check the updater can read the current manifest and handle CLI
@@ -149,6 +154,7 @@ The checks a PR needs to merge are listed in
   routines in Server and Content, free routines in Apps, Events, Skills,
   Subscriptions, Tasks and Testing, plus those six units’ public
   methods and properties. Testing members belong in `test-client.md`.
+  Record helpers and methods belong in `record-tools.md`.
   Each extension has its own section starting with
   `From` and the unit name in backticks in `server.md`. A mention in
   another section does not count.
@@ -339,9 +345,10 @@ record: landing page + docs site in one deployment, `basePath`
     site theme; headless Chromium via playwright). No mermaid JS
     ships to the client, and the same fences render natively on
     GitHub.
-  - The Quick Start groups the Markdown subsections for Install, Build
-    and client registration into tabs. Keep their heading IDs stable so
-    direct links select the right panel. Install and Build share a choice.
+  - `rehype-guide-tabs` groups Markdown subsections on Quick Start and
+    Schemas into tabs. Keep their heading IDs stable so direct links
+    select the correct panel. Install and Build share a choice. The
+    example, client and schema-style tabs work independently.
   - JSON fences keep their highlighted source and gain a collapsible
     view. Use one JSON value or one message per line. Markdown exports
     keep the fences, and readers without JavaScript see the source and

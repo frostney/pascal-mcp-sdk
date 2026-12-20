@@ -5,7 +5,7 @@
 // and page event listeners (no global mutable stores or duplicate listeners).
 // Inactive panels stay mounted and use CSS display:none (no aria-hidden) so
 // heading anchors, TOC, search, and @media (scripting: none) remain accessible.
-import { Bot, Code2, Layers, Orbit, Package, Terminal, Wrench } from 'lucide-react';
+import { Bot, Code2, FileText, Layers, Orbit, Package, Terminal, Wrench } from 'lucide-react';
 import {
   type ComponentType,
   createContext,
@@ -36,6 +36,7 @@ const ICONS: Record<string, ComponentType<{ className?: string; 'aria-hidden'?: 
   wrench: Wrench,
   terminal: Terminal,
   code: Code2,
+  file: FileText,
   bot: Bot,
   orbit: Orbit,
   layers: Layers,

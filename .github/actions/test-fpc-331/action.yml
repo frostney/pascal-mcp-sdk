@@ -1,5 +1,9 @@
 name: Test FPC 3.3.1
-description: Build and exercise the SDK with a pinned development compiler on Linux x64.
+description: Check record tools on each target and run the full SDK on Linux x64.
+inputs:
+  platform:
+    description: SDK matrix name
+    required: true
 runs:
   using: composite
   steps:
@@ -8,14 +12,20 @@ runs:
         # Nested actions can receive an empty github.action_repository.
         repository: frostney/fpc-toolchain
         version: 3.3.1-b17
-    - name: Verify the compiler and run both build modes
+        targets: ${{ inputs.platform == 'win32' && 'i386-win32' || '' }}
+    - name: Test record tools with checks and optimizations
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        # The stable compiler can export its own config and unit paths.
+        unset PPC_CONFIG_PATH LWPT_FPC LWPT_INSTANTFPC LWPT_FPC_UNIT_PATHS
+        bash .github/scripts/test-records.sh "$PLATFORM"
+    - name: Run the full SDK in development and release modes
+      if: inputs.platform == 'linux-x64'
       shell: bash
       run: |
-        # The preceding stable compiler exports its own configuration path.
         unset PPC_CONFIG_PATH
-        actual=$(fpc @lwpt.cfg -iW)
-        echo "Free Pascal $actual"
-        test "$actual" = '3.3.1+17'
         lwpt build --clean --no-cache
         lwpt test --no-cache
         ./build/mcpsmoke

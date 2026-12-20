@@ -1,20 +1,120 @@
 # Schemas
 
-Use `ObjectSchema` to describe JSON arguments, `TMCPArgs` for a typed
-Pascal handler or [raw JSON](#raw-schemas) for a schema you already have.
+Describe a tool with the [builder](#the-fluent-builder), a
+[typed class](#typed-argument-classes), an
+[annotated record](#search-with-records) or a [raw schema](#raw-schemas).
+
+## Choose a schema style
+
+Each example registers `search` with a required `query` and an optional
+`limit` from 1 to 200. Omit `limit` to get 20. Use the declarations
+before the program body and the registration inside the server setup.
+
+### Search with the builder
+
+Use `fpjson`, `MCP.Protocol`, `MCP.Schema` and `MCP.Server`. The handler
+receives a validated JSON object.
+
+```pascal
+function Search(AArgs: TJSONObject;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  Result := MCPTextResult(AArgs.Get('query', '') + ' / ' +
+    AArgs.Find('limit').AsString);
+end;
+
+// In the server setup
+Server.RegisterTool('search', 'Search the catalog',
+  ObjectSchema.AddString('query')
+    .AddInteger('limit').WithMinimum(1).WithMaximum(200).WithDefault(20),
+  Search);
+```
+
+### Search with a class
+
+Use `SysUtils`, `MCP.Protocol`, `MCP.Schema` and `MCP.Server`. The SDK
+reads published properties and owns the argument instance.
+
+```pascal
+type
+  TLimit = 1..200;
+  TSearchArgs = class(TMCPArgs)
+  private
+    FQuery: string;
+    FLimit: TLimit;
+  published
+    property query: string read FQuery write FQuery;
+    property limit: TLimit read FLimit write FLimit default 20;
+  end;
+
+function Search(AArgs: TMCPArgs;
+  const ACtx: TMCPRequestContext): TMCPToolResult;
+begin
+  with AArgs as TSearchArgs do
+    Result := MCPTextResult(query + ' / ' + IntToStr(limit));
+end;
+
+// In the server setup
+Server.RegisterTool('search', 'Search the catalog', TSearchArgs, Search);
+```
+
+### Search with records
+
+Use `SysUtils`, `MCP.RecordSchema` and `MCP.Server` with SDK 5 and
+FPC `3.3.1+17`. The handler reads named fields directly.
+
+```pascal
+type
+  TLimit = 1..200;
+  {$RTTI EXPLICIT FIELDS([vcPublic])}
+  TSearchArgs = record
+  public
+    query: string;
+    [MCPDefault(20)]
+    limit: TLimit;
+  end;
+  {$RTTI INHERIT}
+
+function Search(const AArgs: TSearchArgs): string;
+begin
+  Result := AArgs.query + ' / ' + IntToStr(AArgs.limit);
+end;
+
+var
+  Tools: TMCPTools;
+
+// In the server setup
+Tools := MCPTools(Server);
+Tools.RegisterText<TSearchArgs>('search', 'Search the catalog', Search);
+```
+
+## Nested records and typed results
+
+Run [mcprecords.pas](../../source/apps/mcprecords.pas) from an SDK
+checkout with FPC `3.3.1+17`.
+
+```sh
+mkdir -p build
+fpc @lwpt.cfg -FUbuild -FEbuild source/apps/mcprecords.pas
+```
+
+Register `build/mcprecords` with your [client](quick-start.md#register-the-server-with-an-mcp-client).
+Call `rich_search` with these arguments.
+
+```json
+{"query":"Pascal","filter":{"minScore":90}}
+```
+
+The response contains `Learning Pascal` with score 96 and the summary
+`Showing 1 of 1 for "Pascal"`. Omit `filter` to get both Pascal titles.
+Try `minScroe` to see how `[MCPStrict]` catches a typo inside the filter.
+
+See [Record tools](../reference/record-tools.md) for aliases, exact
+unsigned defaults, HTTP headers, optional fields and callbacks.
 
 ## The fluent builder
 
 Each `Add*` call adds a property and returns the builder.
-
-```pascal
-Server.RegisterTool('search', 'Search the product catalog',
-  ObjectSchema
-    .AddString('query', 'Search terms')
-    .AddInteger('limit', 'Maximum results', False)
-    .WithMinimum(1).WithMaximum(200),
-  SearchHandler);
-```
 
 | Method | Property |
 | --- | --- |
@@ -60,7 +160,8 @@ Derive a class from `TMCPArgs`. The SDK reads its published properties
 through RTTI and passes a populated instance to your handler. FPC 3.2.2
 exposes the field names needed here on published class properties.
 Missing required or mistyped arguments produce `isError` before dispatch.
-Unknown keys are ignored.
+Typed classes ignore extra keys. For stricter inputs, use
+`[MCPStrict]` on a [record](../reference/record-tools.md#declare-fields).
 
 ```pascal
 type

@@ -9,7 +9,7 @@ import { remarkTermLinks } from './remark-term-links.mjs';
 import { remarkCasts } from './remark-casts.mjs';
 import { rehypeMermaidDual } from './rehype-mermaid-dual.mjs';
 import { rehypeJsonCapture, rehypeJsonWrap } from './rehype-json-viewer.mjs';
-import { rehypeQuickStartTabs } from './rehype-quick-start-tabs.mjs';
+import { rehypeGuideTabs } from './rehype-guide-tabs.mjs';
 import type { PluggableList } from 'unified';
 
 const docs = defineDocs({
@@ -52,14 +52,14 @@ const docs = defineDocs({
       // build time, ahead of the preset's rehypeCode so Shiki never
       // sees them. Valid JSON fences are captured before rehypeCode and
       // wrapped in <JsonViewer> afterward (preserving Shiki's <pre> for
-      // Raw JSON and no-JS fallback). Quick Start choice sections are
+      // Raw JSON and no-JS fallback). Guide choice sections are
       // grouped into <ChoiceTabs> after heading ids and TOC extraction.
       rehypePlugins: (preset) => [
         ...(rehypeMermaidDual as PluggableList),
         rehypeJsonCapture,
         ...preset,
         rehypeJsonWrap,
-        rehypeQuickStartTabs,
+        rehypeGuideTabs,
       ],
       // remarkRepoLinks maps images to the site's copy of docs/images/.
       remarkImageOptions: false,

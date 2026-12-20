@@ -45,7 +45,13 @@ git clone --depth 1 --branch 4.0.1 https://github.com/frostney/pascal-mcp-sdk.gi
 
 ## Write your own server
 
-Save this as `source/greeting.pas`, replacing the file if lwpt created it.
+Save one version as `source/greeting.pas`, replacing the file if lwpt
+created it. Keep stdout free for the protocol. Use `MCPLogToStderr`
+for diagnostics.
+
+### Schema builder
+
+This version works on all supported compilers.
 
 ```pascal
 program greeting;
@@ -77,7 +83,54 @@ end.
 ```
 
 `AddString` makes `name` required. The SDK checks it before calling `Greet`.
-Keep stdout free for the protocol. Use `MCPLogToStderr` for diagnostics.
+
+### Annotated records
+
+Use SDK 5 and FPC `3.3.1+17`. Until 5.0.0 is published, follow
+[Install with plain FPC](#install-with-plain-fpc) with `--branch main`.
+
+The field name and its Pascal type define
+the input schema. Enable field RTTI before declaring the record.
+
+```pascal
+program greeting;
+
+{$mode delphi} {$H+}
+
+uses
+  MCP.RecordSchema, MCP.Server, MCP.Transport.Stdio;
+
+type
+  {$RTTI EXPLICIT FIELDS([vcPublic])}
+  TGreetArgs = record
+  public
+    [MCPDescription('Who to greet')]
+    name: string;
+  end;
+  {$RTTI INHERIT}
+
+function Greet(const AArgs: TGreetArgs): string;
+begin
+  Result := 'Hello, ' + AArgs.name + '!';
+end;
+
+var
+  Server: TMCPServer;
+  Tools: TMCPTools;
+begin
+  Server := TMCPServer.Create('greeting', '1.0.0');
+  try
+    Tools := MCPTools(Server);
+    Tools.RegisterText<TGreetArgs>('greet', 'Greet someone by name', Greet);
+    RunMCPStdioServer(Server);
+  finally
+    Server.Free;
+  end;
+end.
+```
+
+The SDK requires `name` before it calls `Greet`. For defaults, nested
+inputs and typed results, see [Schemas](schemas.md#search-with-records).
 
 ## Build
 
