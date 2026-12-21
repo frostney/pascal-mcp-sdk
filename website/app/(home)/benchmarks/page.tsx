@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { Download } from 'lucide-react';
-import { basePath, benchmarksRoute, siteUrl } from '@/lib/shared';
-import { repeats } from './cases';
+import { basePath, benchmarkCsv, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig } from '@/lib/shared';
+import { builds, repeats } from './cases';
 import { Explorer } from './chart';
 import { measurements } from './measurements';
 import styles from './benchmarks.module.css';
@@ -9,22 +10,23 @@ import styles from './benchmarks.module.css';
 export const metadata: Metadata = {
   title: 'MCP server benchmarks',
   description:
-    'Compare Pascal MCP SDK 6.0.0 on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup time, tool calls, HTTP and memory on macOS and Linux.',
-  alternates: { canonical: `${siteUrl}${benchmarksRoute}/` },
+    `Compare Pascal MCP SDK ${benchmarkEdition} on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup time, tool calls, HTTP and memory on macOS and Linux.`,
+  alternates: { canonical: benchmarksUrl },
 };
 
 export default function BenchmarksPage() {
-  const { results, csvName } = measurements();
+  const results = measurements();
+  const source = `https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${benchmarkEdition}`;
   return (
     <div className={styles.page}>
-      <p className={styles.edition}>Pascal MCP SDK 6.0.0 · 21 December 2026</p>
+      <p className={styles.edition}>Pascal MCP SDK {benchmarkEdition} · 21 December 2026</p>
       <h1>MCP server benchmarks</h1>
       <div className={styles.intro}>
         <p>
           Compare two Free Pascal builds with TypeScript, Python, Go and Rust.
           Each machine ran all six servers with the same client and inputs.
         </p>
-        <a href={`${basePath}/${csvName}`} download>
+        <a href={`${basePath}${benchmarkCsv}`} download>
           <Download size={16} aria-hidden="true" />
           Download all runs (CSV)
         </a>
@@ -52,16 +54,16 @@ export default function BenchmarksPage() {
             before timing. It checked responses throughout the run.
           </p>
           <p>
-            Pascal used <a href="https://github.com/frostney/pascal-mcp-sdk/tree/6.0.0">SDK 6.0.0</a> with
-            FPC 3.2.4 and <a href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18">3.3.1+18</a>,
+            Pascal used <a href={source}>SDK {benchmarkEdition}</a> with {builds.pascal324[1]}
+            {' '}and <a href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18">{builds.pascal331[1]}</a>,
             both compiled with
             {' '}<code>-O3 -dPRODUCTION -CX -XX -Xs</code>. We kept <code>-O3</code> to match
-            earlier measurements. The SDK shipping guide uses <code>-O4</code>.
+            earlier measurements. The SDK <Link href={`${docsRoute}/guides/shipping`}>shipping guide</Link> uses <code>-O4</code>.
           </p>
           <p>
-            The other servers used TypeScript
-            SDK 2.5.0 on Node.js 26.13.0, Python SDK 2.3.0 on Python 3.13.18,
-            Go SDK 1.9.1 with Go 1.27.5 and rmcp 3.15.0 with Rust 1.100.1 in release mode.
+            The other servers used TypeScript {builds.typescript[1]} on Node.js 26.13.0,
+            Python {builds.python[1]} on Python 3.13.18, Go {builds.go[1]} with Go 1.27.5
+            and {builds.rust[1]} with Rust 1.100.1 in release mode.
           </p>
           <p>
             The TypeScript HTTP handler reused server instances. The Rust handler checked

@@ -378,11 +378,14 @@ record: landing page + docs site in one deployment, `basePath`
   served, its Mermaid fences rendered to SVG and its casts have their
   player, recording and reserved size, and its page actions, JSON-LD, sitemap entry,
   `llms.txt` entry and Markdown copy name its own URL, with only
-  absolute URLs in `llms.txt`, `llms-full.txt` and the copies. No ADR
-  reaches the export.
+  absolute URLs in `llms.txt`, `llms-full.txt` and the copies. The check
+  also covers the benchmark page's canonical URL, sitemap entry and
+  links to the page and CSV in `llms.txt`. No ADR reaches the export.
 - **Interaction tests** run after the static export. From `website/`,
   run `npm run build` and then `npm test` to check keyboard navigation,
   direct links, search, JSON copying and phone layouts in Chromium.
+  Benchmark tests compare chart values with the CSV and check that
+  the startup chart remains readable if scripts fail to load.
 - **Deployment** is `.github/workflows/pages.yml` (official
   `configure-pages` / `upload-pages-artifact` / `deploy-pages`
   actions): pushes to `main` touching `website/**` or `docs/**`

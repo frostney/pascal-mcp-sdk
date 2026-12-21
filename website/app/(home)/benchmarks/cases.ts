@@ -52,6 +52,11 @@ export type System = keyof typeof systems;
 export type Build = keyof typeof builds;
 export type Metric = 'p50' | 'p95' | 'p99' | 'rps' | 'rss' | 'peak';
 
+export const choices: Record<Mode, Metric[]> = {
+  cold: ['p50'], warm: ['p50', 'p95', 'p99'], ramp: ['rps', 'p50', 'p95', 'p99', 'peak'],
+  rate: ['p99', 'p50', 'p95', 'peak'], memory: ['peak', 'rss'],
+};
+
 export const policies = { default: 'Allow reuse', fresh: 'Always open new' };
 export const repeats = 6;
 
@@ -59,19 +64,24 @@ export function isHttp(mode: string) {
   return mode === 'ramp' || mode === 'rate';
 }
 
-export function isLaunch(mode: Mode, task: string) {
-  return mode === 'cold' || (mode === 'memory' && (task === 'startup' || task === 'loaded'));
+const memoryLaunch = { startup: 'greet', loaded: 'full' } as const;
+
+export function launchTask(mode: Mode, task: string) {
+  if (mode === 'cold') return task;
+  if (mode === 'memory' && Object.hasOwn(memoryLaunch, task)) {
+    return memoryLaunch[task as keyof typeof memoryLaunch];
+  }
 }
 
 export function runCount(mode: Mode, task: string) {
-  if (!isLaunch(mode, task)) return repeats;
-  return task === 'startup' || task === 'greet' ? 24 : 12;
+  const launch = launchTask(mode, task);
+  if (!launch) return repeats;
+  return launch === 'greet' ? 24 : 12;
 }
 
 export function groupId(system: System, mode: Mode, test: string, policy: string) {
-  if (mode === 'memory' && isLaunch(mode, test)) {
-    return [system, 'cold', test === 'startup' ? 'greet' : 'full', '', ''].join('/');
-  }
+  const launch = launchTask(mode, test);
+  if (launch) return [system, 'cold', launch, '', ''].join('/');
   const [task, load = ''] = test.split('/');
   const source = mode === 'memory' ? 'warm' : mode;
   return [system, source, task, load ? policy : '', load].join('/');

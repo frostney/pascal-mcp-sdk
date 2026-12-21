@@ -43,7 +43,7 @@
   outline-offset: 3px;
 }
 
-.edition, .caption, .platforms, .note, .fallback {
+.caption, .platforms, .note, .fallback {
   color: var(--muted);
   line-height: 1.55;
 }
@@ -58,6 +58,7 @@
 
 .edition {
   font-weight: 550;
+  line-height: 1.55;
   color: var(--ink);
 }
 
@@ -95,8 +96,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .75rem 1.25rem;
 }
+
+.platforms { gap: .75rem 1.25rem; }
+.heading, .modes { gap: .25rem; }
 
 .platforms, .heading {
   justify-content: space-between;
@@ -114,10 +117,13 @@
   font-weight: 550;
   font-size: .9rem;
   min-height: 2.25rem;
-  border-radius: .4rem;
-  padding: .35rem 1rem;
   cursor: pointer;
   color: var(--muted);
+}
+
+.os button {
+  border-radius: .4rem;
+  padding: .35rem 1rem;
 }
 
 .os button[aria-pressed='true'] {
@@ -126,13 +132,11 @@
 }
 
 .modes {
-  gap: .25rem;
   margin-top: .75rem;
   border-bottom: 1px solid var(--color-fd-border);
 }
 
 .modes button {
-  border-radius: 0;
   padding: .6rem .875rem;
   border-bottom: 2px solid transparent;
 }
@@ -178,7 +182,6 @@
 }
 
 .heading {
-  gap: .25rem;
   margin-bottom: .85rem;
 }
 
@@ -362,19 +365,6 @@
   .connections :is(th, td) { overflow-wrap: anywhere; max-width: 25vw; }
 }
 
-.fallback { display: none; }
-
-/* The static export cannot know which comparison a shared URL selects. */
-@media (scripting: enabled) {
-  .explorer[data-pending='true'] { visibility: hidden; }
-  .explorer[data-pending='true']::before {
-    content: 'Loading comparison…';
-    position: absolute;
-    visibility: visible;
-  }
-}
-
-@media (scripting: none) {
-  .os, .filters, .modes { display: none; }
-  .fallback { display: block; margin-top: .75rem; }
-}
+/* Leave the labeled static chart readable even if the scripts fail to load. */
+.explorer[data-pending='true'] :is(.os, .filters, .modes) { display: none; }
+.fallback { margin-bottom: .75rem; }

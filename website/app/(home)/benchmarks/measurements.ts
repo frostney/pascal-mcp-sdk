@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { builds, systems, tests, groupId, isHttp, policies, runCount, type Build, type System, type Metric } from './cases';
+import { benchmarkCsv } from '@/lib/shared';
+import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System, type Metric } from './cases';
 
 // One row per process. Only the summaries are sent to the interactive chart.
-const csvName = 'benchmarks/6.0.0.csv';
 // The CSV has a fixed order. Each numeric column is populated only for the runs that measure it.
 const fields = {
   run: 'all', ok: 'all', failed: 'all', warmup_failed: 'all', first_ms: 'cold',
@@ -43,7 +43,7 @@ function readNumbers(cells: string[], mode: string, key: string) {
 }
 
 function parseFile() {
-  const [header, ...lines] = readFileSync(join(process.cwd(), 'public', csvName), 'utf8').trim().split(/\r?\n/);
+  const [header, ...lines] = readFileSync(join(process.cwd(), 'public', benchmarkCsv), 'utf8').trim().split(/\r?\n/);
   if (header !== columns) throw new Error('Unexpected benchmark CSV header');
   const groups = new Map<string, Run[]>();
   for (const line of lines) {
@@ -79,16 +79,16 @@ function distribution(runs: Run[], metric: Metric) {
 
 function summarize(id: Build, runs: Run[], mode: keyof typeof tests) {
   const sum = (key: keyof Run) => runs.reduce((total, r) => total + r[key], 0);
+  // The Memory view reuses measurements from the two stdio modes.
+  const metrics = isHttp(mode) ? choices[mode] : [...choices[mode], ...choices.memory];
+  const values: Partial<Record<Metric, ReturnType<typeof distribution>>> = {};
+  for (const metric of metrics) values[metric] = distribution(runs, metric);
   return {
     id,
     ok: sum('ok'),
     failed: sum('failed'),
     reuse: sum('acquired') ? 100 * sum('reused') / sum('acquired') : null,
-    p50: distribution(runs, 'p50'),
-    peak: distribution(runs, 'peak'),
-    ...(mode !== 'cold' && { p95: distribution(runs, 'p95'), p99: distribution(runs, 'p99') }),
-    ...(mode === 'ramp' && { rps: distribution(runs, 'rps') }),
-    ...(!isHttp(mode) && { rss: distribution(runs, 'rss') }),
+    ...values,
   };
 }
 
@@ -116,5 +116,5 @@ export function measurements() {
     }
   }
   if (groups.size) throw new Error('Unrecognized benchmark runs');
-  return { results, csvName };
+  return results;
 }

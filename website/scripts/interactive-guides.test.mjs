@@ -348,8 +348,19 @@ describe('exported site interactive UI (Playwright)', () => {
         assert.equal(Number(ok) + Number(failed), expected[mode], [platform, build, mode, task, run].join('/'));
       }
       assert.equal(await page.getByRole('main').count(), 1);
+      const status = page.locator('main [aria-live="polite"]');
+      const workload = page.getByRole('combobox', { name: 'Workload', exact: true });
+      const connections = page.getByRole('combobox', { name: 'Connections', exact: true });
+      const metricChoice = page.getByRole('combobox', { name: 'Metric', exact: true });
+      const measure = name => page.getByRole('button', {name, exact: true}).click();
+      const valuesOnChart = () => page.locator('[data-server] strong').evaluateAll(cells =>
+        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
+      const assertValue = (displayed, expected) => {
+        const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
+        assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
+      };
       for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
-        await page.getByRole('button', { name: os, exact: true }).click();
+        await measure(os);
         const values = rows.filter(row =>
           row.platform === platform && row.build === 'pascal324' && row.mode === 'cold' && row.task === 'greet'
         ).map(row => Number(row.first_ms)).sort((a,b) => a - b);
@@ -357,46 +368,77 @@ describe('exported site interactive UI (Playwright)', () => {
         const cell = page.locator('[data-server="pascal324"] strong');
         const median = (values[11] + values[12]) / 2;
         const displayed = parseFloat((await cell.innerText()).replaceAll(',', ''));
-        const precision = median >= 100 ? 1 : median >= 10 ? 0.1 : median >= 1 ? 0.01 : 0.001;
-        assert.ok(Math.abs(displayed - median) <= precision / 2 + 1e-9);
+        assertValue(displayed, median);
       }
 
-      for (const choice of ['Tool calls', 'Memory', 'HTTP load', 'HTTP latency']) {
-        await page.getByRole('button', { name: choice, exact: true }).click();
-        assert.equal(await page.locator('[data-server]').count(), 6);
-      }
-      await page.getByRole('combobox', { name: 'Workload', exact: true }).selectOption('greet/1000');
-      await page.getByRole('combobox', { name: 'Connections', exact: true }).selectOption('fresh');
-      await page.getByRole('combobox', { name: 'Metric', exact: true }).selectOption('p95');
-      const status = page.locator('main [aria-live="polite"]');
+      await measure('Tool calls');
+      await workload.selectOption('large');
+      const times = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
+        r.mode === 'warm' && r.task === 'large').map(r => Number(r.p50_ms)).sort((a, b) => a - b);
+      assert.equal(times.length, 6);
+      const result = page.locator('[data-server="pascal324"]');
+      assertValue(parseFloat(await result.locator('strong').innerText()), (times[2] + times[3]) / 2);
+      const range = (await result.locator(':scope > span').textContent()).match(/[\d.]+/g).map(Number);
+      assert.equal(range.length, 2);
+      assertValue(range[0], times[0]);
+      assertValue(range[1], times[5]);
+      const durations = await valuesOnChart();
+      assert.equal(durations.length, 6);
+      assert.deepEqual(durations, [...durations].sort((a, b) => a - b));
+      await measure('Memory');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await measure('HTTP load');
+      const rates = await valuesOnChart();
+      assert.equal(rates.length, 6);
+      assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
+      const rps = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
+        r.mode === 'ramp' && r.task === 'greet' && r.load === '32' && r.policy === 'default')
+        .map(r => Number(r.ok) / Number(r.seconds)).sort((a, b) => a - b);
+      assert.equal(rps.length, 6);
+      assertValue(parseFloat((await result.locator('strong').innerText()).replaceAll(',', '')), (rps[2] + rps[3]) / 2);
+      await measure('HTTP latency');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await workload.selectOption('greet/1000');
+      await connections.selectOption('fresh');
+      await metricChoice.selectOption('p95');
       assert.equal(await status.textContent(),
         'Linux · HTTP latency · 1,000 greetings/s · 95th percentile · Always open new');
       await page.reload({ waitUntil: 'networkidle' });
-      assert.equal(await page.getByRole('combobox', { name: 'Workload', exact: true }).inputValue(), 'greet/1000');
-      assert.equal(await page.getByRole('combobox', { name: 'Connections', exact: true }).inputValue(), 'fresh');
+      assert.equal(await workload.inputValue(), 'greet/1000');
+      assert.equal(await connections.inputValue(), 'fresh');
       assert.equal(await page.getByRole('button', {name: 'Linux', exact: true}).getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.getByRole('combobox', { name: 'Metric', exact: true }).inputValue(), 'p95');
+      assert.equal(await metricChoice.inputValue(), 'p95');
       assert.deepEqual(await page.locator('main tbody tr td:last-child').allTextContents(), Array(6).fill('0%'));
-      await page.setViewportSize({ width: 320, height: 720 });
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-      const row = await page.locator('li[data-server]').first().ariaSnapshot();
-      assert.equal(row.match(/Range/g)?.length, 1);
+      for (const width of [769, 768, 767, 320]) {
+        await page.setViewportSize({ width, height: 720 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        const row = await page.locator('li[data-server]').first().ariaSnapshot();
+        assert.equal(row.match(/Range/g)?.length, 1);
+      }
       for (const [mode, task, metric, title] of [
         ['Tool calls', 'sequence', 'p95', '95th percentile response time'],
         ['HTTP load', 'greet/32', 'rps', 'Successful calls per second'],
         ['Memory', 'startup', 'rss', 'Memory after first greeting'],
         ['Memory', 'large', 'peak', 'Peak resident memory'],
       ]) {
-        await page.getByRole('button', { name: mode, exact: true }).click();
-        await page.getByRole('combobox', { name: 'Workload', exact: true }).selectOption(task);
-        await page.getByRole('combobox', { name: 'Metric', exact: true }).selectOption(metric);
+        await measure(mode);
+        await workload.selectOption(task);
+        await metricChoice.selectOption(metric);
         assert.ok(await page.getByRole('heading', { name: title }).isVisible());
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       }
-      await page.getByRole('button', { name: 'Tool calls', exact: true }).click();
-      assert.equal(await page.getByRole('combobox', { name: 'Workload' }).inputValue(), 'large');
-      await page.getByRole('button', { name: 'Memory', exact: true }).click();
-      assert.equal(await page.getByRole('combobox', { name: 'Workload' }).inputValue(), 'large');
+      await measure('Tool calls');
+      assert.equal(await workload.inputValue(), 'large');
+      await measure('Memory');
+      assert.equal(await workload.inputValue(), 'large');
+      assert.ok(!new URL(page.url()).searchParams.has('connections'));
+      await measure('HTTP load');
+      assert.equal(await connections.inputValue(), 'default');
+      await page.goto(siteUrl + '/benchmarks/?os=bad&view=bogus&task=zzz&metric=rps&connections=fresh',
+        { waitUntil: 'networkidle' });
+      assert.equal(await status.textContent(), 'macOS · Startup · One tool');
+      await measure('HTTP latency');
+      assert.equal(await connections.inputValue(), 'default');
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
@@ -436,20 +478,23 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
-  test('The benchmark download and startup chart work without JavaScript', async () => {
-    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
-    await wireRoutes(context);
-    try {
-      const page = await context.newPage();
-      await page.goto(siteUrl + '/benchmarks/');
-      assert.equal(await page.locator('[data-server]:visible').count(), 6);
-      assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
-      assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
-      assert.ok(await page.getByText(/With JavaScript off/).isVisible());
-    } finally {
-      await context.close();
-    }
-  });
+  for (const javaScriptEnabled of [false, true]) {
+    test('Benchmark startup chart and download work with ' + (javaScriptEnabled ? 'failed scripts' : 'JavaScript off'), async () => {
+      const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 390, height: 844 } });
+      await wireRoutes(context);
+      try {
+        const page = await context.newPage();
+        if (javaScriptEnabled) await page.route('**/*.js', route => route.abort());
+        await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
+        assert.equal(await page.locator('[data-server]:visible').count(), 6);
+        assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
+        assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
+        assert.ok(await page.getByText(/startup on macOS/i).isVisible());
+      } finally {
+        await context.close();
+      }
+    });
+  }
 
   test('Copy Markdown and Open use the deployed project path exactly once', async () => {
     const context = await browser.newContext();

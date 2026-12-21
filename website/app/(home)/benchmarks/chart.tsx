@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
-  builds, groupId, isHttp, isLaunch, modes, policies, repeats, runCount, systems, tests,
+  builds, choices, groupId, isHttp, launchTask, modes, policies, repeats, runCount, systems, tests,
   type Metric, type Mode, type System,
 } from './cases';
 import type { Results, Summary } from './measurements';
@@ -11,10 +11,6 @@ import styles from './benchmarks.module.css';
 const metrics: Record<Metric, string> = {
   p50: 'Median', p95: '95th percentile', p99: '99th percentile',
   rps: 'Throughput', rss: 'After discovery', peak: 'Peak memory',
-};
-const choices: Record<Mode, Metric[]> = {
-  cold: ['p50'], warm: ['p50', 'p95', 'p99'], ramp: ['rps', 'p50', 'p95', 'p99', 'peak'],
-  rate: ['p99', 'p50', 'p95', 'peak'], memory: ['peak', 'rss'],
 };
 
 const tasks = {
@@ -36,7 +32,7 @@ const description: Record<string, string> = {
 };
 
 type Selection = { system: System; mode: Mode; task: string; metric: Metric; fresh: boolean };
-type PlottedRow = Summary & { value: Summary['p50'] };
+type PlottedRow = Summary & { value: NonNullable<Summary[Metric]> };
 const initial: Selection = { system: 'macos', mode: 'cold', task: 'greet', metric: 'p50', fresh: false };
 
 function selectMode(mode: Mode) {
@@ -53,7 +49,7 @@ function readSelection(): Selection {
   const metric = params.get('metric') as Metric;
   return { system, mode, task: Object.hasOwn(tasks[mode], task) ? task : first.task,
     metric: choices[mode].includes(metric) ? metric : first.metric,
-    fresh: params.get('connections') === 'fresh' };
+    fresh: isHttp(mode) && params.get('connections') === 'fresh' };
 }
 
 function format(value: number) {
@@ -153,10 +149,11 @@ function Connections({ rows }: { rows: Summary[] }) {
 }
 
 function taskNote(mode: Mode, task: string, metric: Metric) {
-  if (isLaunch(mode, task)) {
+  const launch = launchTask(mode, task);
+  if (launch) {
     const count = runCount(mode, task);
     const start = mode === 'cold' ? 'Start a new process, discover the server, list its tools and get the first greeting over stdio. ' : '';
-    return start + `${count} launches per build` + (task === 'loaded' || task === 'full'
+    return start + `${count} launches per build` + (launch === 'full'
       ? ', including loading the catalog, event logs and PNGs.' : ' with just the greeting tool.');
   }
   if (mode === 'memory' && metric === 'rss') {
@@ -173,11 +170,12 @@ export function Explorer({ results }: { results: Results }) {
   const { system, mode, task, metric, fresh } = current;
   const host = systems[system];
   const workloads: Record<string, string> = tasks[mode];
-  const launch = isLaunch(mode, task);
+  const launch = Boolean(launchTask(mode, task));
   const http = isHttp(mode);
   const policy = fresh ? 'fresh' : 'default';
   const metricLabel = (m: Metric) => m === 'rss' && launch ? 'After first greeting' : metrics[m];
-  const summary = [host.name, modes[mode], workloads[task], metricLabel(metric)];
+  const summary = [host.name, modes[mode], workloads[task]];
+  if (choices[mode].length > 1) summary.push(metricLabel(metric));
   if (http) summary.push(policies[policy]);
   const rows = results[groupId(system, mode, task, policy)].map((row) => {
     const value = row[metric];
@@ -185,7 +183,7 @@ export function Explorer({ results }: { results: Results }) {
     return { ...row, value };
   }).sort((a, b) => (metric === 'rps' ? -1 : 1) * (a.value.median - b.value.median));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const restore = () => {
       window.clearTimeout(pendingLink.current);
       setSelection(readSelection());
@@ -200,6 +198,7 @@ export function Explorer({ results }: { results: Results }) {
 
   function choose(change: Partial<Selection>) {
     const next = { ...current, ...change };
+    if (!isHttp(next.mode)) next.fresh = false;
     setSelection(next);
     const previous = window.location.href;
     const url = new URL(previous);
@@ -207,21 +206,22 @@ export function Explorer({ results }: { results: Results }) {
     url.searchParams.set('view', next.mode);
     url.searchParams.set('task', next.task);
     url.searchParams.set('metric', next.metric);
-    if (next.fresh && isHttp(next.mode)) url.searchParams.set('connections', 'fresh');
+    if (next.fresh) url.searchParams.set('connections', 'fresh');
     else url.searchParams.delete('connections');
 
-    // WebKit can reject rapid history writes (https://bugs.webkit.org/show_bug.cgi?id=156115).
-    // Retry only the latest choice, backing off for up to 31 seconds.
+    // WebKit rate-limits history updates by design (https://bugs.webkit.org/show_bug.cgi?id=156115).
+    // Retry only the latest choice for up to 31 seconds if a write throws or has no effect.
     window.clearTimeout(pendingLink.current);
     function saveLink(delay: number) {
       if (window.location.href !== previous) return;
       try {
         window.history.replaceState(window.history.state, '', url);
+        if (window.location.href === url.href) return;
       } catch (error) {
         if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
-        if (delay <= 16_000) {
-          pendingLink.current = window.setTimeout(() => saveLink(delay * 2), delay);
-        }
+      }
+      if (delay <= 16_000) {
+        pendingLink.current = window.setTimeout(() => saveLink(delay * 2), delay);
       }
     }
     if (url.href !== previous) saveLink(1000);
@@ -229,6 +229,12 @@ export function Explorer({ results }: { results: Results }) {
 
   return (
     <div className={styles.explorer} data-pending={selection === null}>
+      {selection === null && (
+        <p className={styles.fallback}>
+          Default view · Startup on macOS. The CSV includes all comparisons.
+          JavaScript enables shared views and filters.
+        </p>
+      )}
       <div className={styles.platforms}>
         <div className={styles.os} role="group" aria-label="Operating system">
           {(Object.keys(systems) as System[]).map((key) => (
@@ -291,7 +297,6 @@ export function Explorer({ results }: { results: Results }) {
           </p>
         </>
       )}
-      <p className={styles.fallback}>With JavaScript off, this chart shows startup on macOS. The CSV includes both machines and every workload.</p>
     </div>
   );
 }

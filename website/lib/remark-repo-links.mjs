@@ -49,6 +49,9 @@ function pageRoute(file, docsRoot) {
 }
 
 function mapHref(href, filePath) {
+  // Same-site links also work on GitHub. In the site, let Next add the base path.
+  const siteUrl = siteOrigin + basePath;
+  if (href.startsWith(siteUrl + '/')) return href.slice(siteUrl.length);
   // A network-path reference (//host/path) names another site: link
   // it over HTTPS, as the Markdown copies need an absolute URL.
   if (href.startsWith('//')) return `https:${href}`;
