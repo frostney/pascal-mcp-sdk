@@ -330,8 +330,8 @@ record: landing page + docs site in one deployment, `basePath`
   `cases.ts` defines the builds, workloads and run counts.
   `measurements.ts` checks the columns, values and coverage at build
   time and rejects missing or unexpected runs. For a new edition, keep
-  the old CSV available, point the loader at the new file and update
-  the cases, methods, date and tests together.
+  the old CSV available, set `benchmarkEdition` in `website/lib/shared.ts`
+  and update the cases, methods, date and tests together.
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading
@@ -339,11 +339,12 @@ record: landing page + docs site in one deployment, `basePath`
   - `remark-casts` turns links to `.cast` files into the terminal
     player. It runs before `remark-repo-links`, which would otherwise
     route a `.cast` path as a page.
-  - `remark-repo-links` maps repo-relative links — links within
-    `docs/` become site routes, links leaving the rendered set
-    resolve to their GitHub URLs, images under `docs/images/` map to
-    the synced `public/docs-images/` copy, and a broken mapping
-    **fails the build**.
+  - `remark-repo-links` turns links between rendered docs and absolute
+    links to this site into site routes. For a page outside `docs/`,
+    such as Benchmarks, use its full site URL so it works on GitHub too.
+    Relative links to other repository files open on GitHub. Images under
+    `docs/images/` use the synced `public/docs-images/` copy. A broken
+    mapping **fails the build**.
   - `remark-term-links` auto-links the first occurrence per page of
     well-known tooling terms.
   - `rehype-mermaid-dual` renders ```` ```mermaid ```` fences to

@@ -169,7 +169,7 @@
   color: var(--color-fd-foreground);
   background-color: var(--color-fd-background);
   padding: .5rem .6rem;
-  border: 1px solid color-mix(in srgb, var(--muted) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 72%, transparent);
   font-size: .9rem;
   font-weight: 400;
   border-radius: .45rem;

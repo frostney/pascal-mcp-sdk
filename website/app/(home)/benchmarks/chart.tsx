@@ -105,6 +105,7 @@ function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric
                 <i style={{ left: left + '%', width: (position(v.high)-left) + '%' }} />
                 <b style={{ left: position(v.median) + '%' }} />
               </div>
+              <span className="sr-only">Median </span>
               <strong>{format(v.median)} <span className="sr-only">{unit}</span></strong>
               <span className={styles.range}><span className="md:sr-only">Range </span>{format(v.low)}–{format(v.high)} <span className="sr-only">{unit}</span></span>
             </li>

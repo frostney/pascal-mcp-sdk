@@ -1,5 +1,5 @@
-// Automated unit and Playwright browser regression tests for the Quick
-// Start choice tabs and the interactive JSON viewer.
+// Unit and Playwright regression tests for benchmark charts, guide tabs,
+// Markdown exports and the interactive JSON viewer.
 //
 // Run after `npm run build` via:
 //   npm test
@@ -378,7 +378,7 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.equal(times.length, 6);
       const result = page.locator('[data-server="pascal324"]');
       assertValue(parseFloat(await result.locator('strong').innerText()), (times[2] + times[3]) / 2);
-      const range = (await result.locator(':scope > span').textContent()).match(/[\d.]+/g).map(Number);
+      const range = (await result.locator(':scope > span:last-child').textContent()).match(/[\d.]+/g).map(Number);
       assert.equal(range.length, 2);
       assertValue(range[0], times[0]);
       assertValue(range[1], times[5]);
@@ -413,6 +413,7 @@ describe('exported site interactive UI (Playwright)', () => {
         await page.setViewportSize({ width, height: 720 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
         const row = await page.locator('li[data-server]').first().ariaSnapshot();
+        assert.equal(row.match(/Median/g)?.length, 1);
         assert.equal(row.match(/Range/g)?.length, 1);
       }
       for (const [mode, task, metric, title] of [
