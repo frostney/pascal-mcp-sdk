@@ -83,19 +83,22 @@ a supported revision requires a [major release](../internals/releasing.md).
 
 ### Upgrading from 5.x
 
-If you use `MCP.RecordSchema`, [switch to build 18](#switching-from-fpc-331-build-17)
-before upgrading the SDK. The builder and class APIs still work on
-FPC 3.2.2 and 3.2.4.
+On FPC 3.3.1 build 17, [switch to build 18](#switching-from-fpc-331-build-17)
+before upgrading. Record tools require it. You can stay on FPC 3.2.2
+or 3.2.4 for the builder and class APIs.
 
 - With lwpt, set the SDK requirement to `frostney/pascal-mcp-sdk@^6.0`
   in `lwpt.toml`. Run `lwpt install`, then `lwpt build --clean` and your tests.
+  Commit the updated manifest, lockfile, compiler configuration and any
+  tracked modules.
 - With plain FPC, check out the `6.0.0` tag and
   [recompile with `-B`](#building-for-release).
 
 ### Switching from FPC 3.3.1 build 17
 
 Install [build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
-and check that `fpc -iW` prints `3.3.1+18`. Rebuild the project and all
+and check that `fpc -iW` prints `3.3.1+18`. This is the supported 3.3.1
+build for SDK 6.0.0. Rebuild the project and all
 dependencies in a clean directory. Build 18 changed the
 [compiled unit format](https://github.com/frostney/fpc-toolchain/blob/3.3.1-b18/versions/3.3.1/patches/README.md#custom-attributes).
 
@@ -110,14 +113,18 @@ SDK 6 keeps the 4.x tool APIs and protocol versions. It ships
 `MCP.Testing`. Since SDK 5, projects that use LWPT's `testing` package
 must declare it themselves.
 
-With plain FPC, switch your SDK checkout to the `6.0.0` tag.
-For LWPT projects, update the manifest before running the installer.
+On FPC 3.3.1 build 17, [switch to build 18](#switching-from-fpc-331-build-17)
+first. You can keep FPC 3.2.2 or 3.2.4.
+
+With plain FPC, check out the `6.0.0` tag and
+[recompile with `-B`](#building-for-release).
+For lwpt projects, update the manifest before running the installer.
 
 1. In `lwpt.toml`, change the SDK requirement to `frostney/pascal-mcp-sdk@^6.0`.
 2. If your tests import `TestingPascalLibrary`, add the
    [test dependency](testing.md#install-the-test-framework) in the
    **same edit**. Skip this step if you already declare it.
-3. Run `lwpt install`, then `lwpt build` and
+3. Run `lwpt install`, then `lwpt build --clean` and
    `lwpt test`. Commit the updated manifest, lockfile, compiler
    configuration and any tracked modules.
 

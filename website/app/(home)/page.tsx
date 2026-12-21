@@ -144,9 +144,9 @@ export default async function HomePage() {
           <p>
             Add the SDK to an existing lwpt project.{' '}
             Upgrading from{' '}
-            <Link href="/docs/guides/shipping#upgrading-from-5x" className="underline">5.x</Link>
+            <Link href="/docs/guides/shipping#upgrading-from-5x" className="underline">SDK 5.x</Link>
             {' '}or{' '}
-            <Link href="/docs/guides/shipping#upgrading-from-4x" className="underline">4.x</Link>?
+            <Link href="/docs/guides/shipping#upgrading-from-4x" className="underline">SDK 4.x</Link>?
           </p>
           <code className="rounded bg-fd-muted p-2">
             lwpt add{' '}

@@ -32,10 +32,12 @@ natively on Linux, macOS, and Windows instead of cross-compiling.
 
 ## Major-version selectors
 
-The major-version selectors in the installation instructions
-(`@^<major>.0`) are written by hand, so a major release updates each
-of them:
+Set the package version in `lwpt.toml`. Check the full version on the
+homepage, in the README and in the guides. Update both install paths.
 
-- `README.md` (install command)
-- `docs/guides/quick-start.md` and `docs/guides/shipping.md`
-- `website/app/(home)/page.tsx` (install snippet)
+- For lwpt, check the `@^<major>.0` selector in `README.md`,
+  `website/app/(home)/page.tsx` and the Quick Start, Shipping and
+  Testing guides (`docs/guides/testing.md` includes a sample manifest).
+- For plain FPC, check the `--branch <tag>` commands in
+  `docs/guides/quick-start.md` and `docs/guides/deployment.md`, plus
+  the upgrade steps in `docs/guides/shipping.md`.

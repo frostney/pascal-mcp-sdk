@@ -7,7 +7,7 @@ in Delphi mode. Check `fpc -iW` for `3.3.1+18`. On 3.2.2 and 3.2.4 use
 
 [Moving from build 17](../guides/shipping.md#switching-from-fpc-331-build-17)
 requires a clean rebuild. Existing record handlers and decimal string
-defaults still work.
+defaults still work on build 18.
 
 ## Register a tool
 
