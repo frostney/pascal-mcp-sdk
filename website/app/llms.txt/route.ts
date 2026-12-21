@@ -55,7 +55,7 @@ export async function GET() {
     '',
     ...top,
     `- ${link('MCP server benchmarks', benchmarksUrl)}: Compare startup, tool calls, HTTP, streaming and memory on macOS and Linux.`,
-    `- ${link('Benchmark runs (CSV)', absoluteUrl(benchmarkCsv))}: One row per server process.`,
+    `- ${link('Standard runs (CSV)', absoluteUrl(benchmarkCsv))}: Startup, tool calls, HTTP and memory.`,
     `- ${link('Streaming runs (CSV)', absoluteUrl(streamingCsv))}: Progress, concurrent calls and cancellation over HTTP.`,
     `- ${link('All of the documentation in one file', absoluteUrl('/llms-full.txt'))}`,
     '',

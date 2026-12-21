@@ -471,7 +471,7 @@ if (fs.existsSync(llms)) {
         (page) => `${sectionTitle(page.slug)}: ${page.title} -> ${siteOrigin}${page.copyPath}`,
       ),
       `${rootSection}: MCP server benchmarks -> ${benchmarksUrl}`,
-      `${rootSection}: Benchmark runs (CSV) -> ${benchmarksUrl}${edition.version}.csv`,
+      `${rootSection}: Standard runs (CSV) -> ${benchmarksUrl}${edition.version}.csv`,
       `${rootSection}: Streaming runs (CSV) -> ${benchmarksUrl}${edition.version}-streaming.csv`,
       `${rootSection}: All of the documentation in one file -> ${siteUrl}/llms-full.txt`,
     ]),

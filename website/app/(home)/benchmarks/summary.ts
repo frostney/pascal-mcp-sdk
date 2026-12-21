@@ -1,7 +1,8 @@
 import type { Build, Metric } from './cases';
 
 export function distribution(values: number[]) {
-  const v = values.sort((a, b) => a - b);
+  if (!values.length) throw new Error('Cannot summarize an empty set of runs');
+  const v = [...values].sort((a, b) => a - b);
   const mid = Math.floor(v.length / 2);
   const median = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
   return { median, low: v[0], high: v[v.length - 1] };

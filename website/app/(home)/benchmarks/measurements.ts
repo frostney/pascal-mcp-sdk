@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readRuns } from './read-runs';
 import { benchmarkCsv } from '@/lib/shared';
 import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System } from './cases';
 import { distribution, type Results, type Summary } from './summary';
@@ -13,9 +12,6 @@ const fields = {
   seconds: 'http', acquisitions: 'http', reused: 'http', lag_p99_ms: 'rate', scheduled_p99_ms: 'rate',
   rss_kib: 'all', peak_kib: 'all', after_kib: 'repeated', exit_peak_kib: 'repeated',
 } as const;
-const fieldNames = Object.keys(fields) as Array<keyof typeof fields>;
-const columns = ['platform', 'build', 'mode', 'task', 'policy', 'load', ...fieldNames].join(',');
-
 type Run = {
   ok: number;
   failed: number;
@@ -29,34 +25,17 @@ type Run = {
   acquired: number;
 };
 
-function readNumbers(cells: string[], mode: string, key: string) {
-  const required = {all: true, cold: mode === 'cold', repeated: mode !== 'cold', http: isHttp(mode), rate: mode === 'rate'};
-  if (cells.length !== fieldNames.length) throw new Error('Wrong benchmark column count for ' + key);
-  const values = {} as Record<keyof typeof fields, number>;
-  for (const [index, name] of fieldNames.entries()) {
-    const cell = cells[index].trim();
-    const n = Number(cell);
-    if (required[fields[name]] !== (cell !== '') || !Number.isFinite(n) || n < 0) {
-      throw new Error(`Invalid benchmark ${name} for ${key}`);
-    }
-    values[name] = n;
-  }
-  return values;
-}
-
 function parseFile() {
-  const [header, ...lines] = readFileSync(join(process.cwd(), 'public', benchmarkCsv), 'utf8').trim().split(/\r?\n/);
-  if (header !== columns) throw new Error('Unexpected benchmark CSV header');
+  const rows = readRuns(benchmarkCsv, 'benchmark', ['platform', 'build', 'mode', 'task', 'policy', 'load'], fields);
   const groups = new Map<string, Run[]>();
-  for (const line of lines) {
-    const [platform, id, mode, task, policy, load, ...cells] = line.split(',');
+  for (const { categories: [platform, id, mode, task, policy, load], run: values } of rows) {
     const key = [platform, mode, task, policy, load, id].join('/');
     const group = groups.get(key) ?? [];
     const {
       run, ok, failed, warmup_failed: warmupFailed, first_ms: first, p50_ms: p50, p95_ms: p95,
       p99_ms: p99, max_ms: max, seconds, acquisitions: acquired, reused,
       rss_kib: rss, peak_kib: peak, after_kib: after, exit_peak_kib: exitPeak,
-    } = readNumbers(cells, mode, `${key} run ${group.length + 1}`);
+    } = values;
     if (run !== group.length + 1 || !(ok > 0 && peak >= rss && rss > 0) ||
         (mode !== 'cold' && (!after || !exitPeak || peak !== Math.max(rss, after, exitPeak))) ||
         ![ok, failed, warmupFailed, acquired, reused].every(Number.isSafeInteger) ||
@@ -105,6 +84,6 @@ export function measurements() {
       }
     }
   }
-  if (groups.size) throw new Error('Unrecognized benchmark runs');
+  if (groups.size) throw new Error('Unrecognized benchmark runs for ' + [...groups.keys()].join(', '));
   return results;
 }

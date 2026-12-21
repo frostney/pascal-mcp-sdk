@@ -52,6 +52,16 @@ function walkDocs(dir) {
   });
 }
 
+function readCsvRows(file) {
+  const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
+  return lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
+}
+
+function assertValue(displayed, expected) {
+  const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
+  assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
+}
+
 function readJsonFences(relDocPath) {
   const txt = fs.readFileSync(path.join(docsDir, relDocPath), 'utf8');
   return [...txt.matchAll(/^```json\r?\n([\s\S]*?)^```/gm)].map((m) =>
@@ -337,8 +347,7 @@ describe('exported site interactive UI (Playwright)', () => {
       await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
       const download = await page.getByRole('link', { name: /Standard runs/ }).getAttribute('href');
       const file = served(download);
-      const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
-      const rows = lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
+      const rows = readCsvRows(file);
       assert.equal(rows.length, 2 * (24 + 12 + 6 * (6 + 2 * 8)) * 6);
       // Each build must complete the workload sizes described in the methods.
       const warm = { greet: 1000, search: 1000, events: 250, png: 150, large: 60, sequence: 50 };
@@ -355,10 +364,6 @@ describe('exported site interactive UI (Playwright)', () => {
       const measure = name => page.getByRole('button', {name, exact: true}).click();
       const valuesOnChart = () => page.locator('[data-server] strong').evaluateAll(cells =>
         cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
-      const assertValue = (displayed, expected) => {
-        const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
-        assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
-      };
       for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
         await measure(os);
         const values = rows.filter(row =>
@@ -456,8 +461,7 @@ describe('exported site interactive UI (Playwright)', () => {
       await page.goto(siteUrl + '/benchmarks/?view=rate&connections=fresh&os=linux', { waitUntil: 'networkidle' });
       const download = page.getByRole('link', { name: /Streaming runs/ });
       const file = served(await download.getAttribute('href'));
-      const [fields, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
-      const csv = lines.map(line => Object.fromEntries(fields.map((f, i) => [f, line[i]])));
+      const csv = readCsvRows(file);
       assert.equal(csv.length, 2 * 6 * 8 * 6);
       const workload = page.getByRole('combobox', { name: 'Workload', exact: true });
       const metric = page.getByRole('combobox', { name: 'Metric', exact: true });
@@ -467,19 +471,26 @@ describe('exported site interactive UI (Playwright)', () => {
       const cell = page.locator('[data-server="pascal324"] strong');
       const rows = (scenario, clients = '1') => csv.filter(r =>
         r.platform === 'linux' && r.build === 'pascal324' && r.scenario === scenario && r.clients === clients);
-      const compare = async values => {
+      const status = page.locator('main [aria-live="polite"]');
+      const noOverflow = async () => assert.ok(await page.evaluate(() =>
+        document.documentElement.scrollWidth <= window.innerWidth), 'Phone layout fits the screen');
+      const tableCells = async () => (await page.locator('main tbody tr')
+        .filter({ hasText: '3.2.4' }).locator('td').allTextContents()).map(s => Number(s.replaceAll(',', '')));
+      const median = values => {
         assert.equal(values.length, 6);
         values.sort((a, b) => a - b);
-        const median = (values[2] + values[3]) / 2;
-        const printed = parseFloat((await cell.innerText()).replaceAll(',', ''));
-        const unit = median >= 100 ? 1 : median >= 10 ? .1 : median >= 1 ? .01 : .001;
-        assert.ok(Math.abs(median - printed) <= unit / 2 + 1e-9, printed + ' vs ' + median);
+        return (values[2] + values[3]) / 2;
+      };
+      const compare = async values => {
+        assertValue(parseFloat((await cell.innerText()).replaceAll(',', '')), median(values));
       };
       await compare(rows('paced').map(r => Number(r.first_p50_ms)));
       await workload.selectOption('gap');
       await metric.selectOption('p99');
       await compare(rows('paced').map(r => Number(r.gap_p99_ms)));
-      assert.ok(await page.getByText(/Target interval/).isVisible());
+      assert.ok(await page.getByText(/Pause · 20 ms/).isVisible());
+      assert.deepEqual(await tableCells(), ['bunched', 'late'].map(key =>
+        rows('paced').reduce((n, row) => n + Number(row[key]), 0)));
       await workload.selectOption('burst');
       assert.equal(await metric.inputValue(), 'eps');
       // Native selects can truncate their text without reporting scroll overflow.
@@ -492,8 +503,18 @@ describe('exported site interactive UI (Playwright)', () => {
       }), 'Events per second fits at phone width');
       const note = page.locator('main table + p');
       assert.match(await note.innerText(), /Throughput/);
-      await compare(rows('burst', '32').map(r => r.events / r.seconds));
+      await page.setViewportSize({ width: 320, height: 640 });
+      await noOverflow();
+      const rates = await page.locator('[data-server] strong').evaluateAll(cells =>
+        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
+      assert.equal(rates.length, 6);
+      assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
+      const burst = clients => rows('burst', clients).map(r => r.events / r.seconds);
+      await compare(burst('32'));
+      const speeds = await tableCells();
+      for (const [i, n] of ['1', '8', '32'].entries()) assertValue(speeds[i], median(burst(n)));
       await page.getByRole('combobox', { name: 'Clients', exact: true }).selectOption('8');
+      assert.match(await status.textContent(), /Clients · 8/);
       await metric.selectOption('p95');
       assert.match(await note.innerText(), /Stream duration/);
       await metric.selectOption('peak');
@@ -503,8 +524,14 @@ describe('exported site interactive UI (Playwright)', () => {
       await page.getByRole('combobox', { name: 'Open streams', exact: true }).selectOption('0');
       await page.reload({ waitUntil: 'networkidle' });
       assert.equal(await page.getByRole('combobox', { name: 'Open streams', exact: true }).inputValue(), '0');
-      await compare(rows('mixed', '0').map(r => Number(r.p99_ms)));
+      await noOverflow();
+      assert.match(await status.textContent(), /Open streams · 0/);
+      const latencies = await tableCells();
+      const greeting = clients => rows('mixed', clients).map(r => Number(r.p99_ms));
+      await compare(greeting('0'));
+      for (const [i, n] of ['0', '8', '32'].entries()) assertValue(latencies[i], median(greeting(n)));
       await workload.selectOption('cancel');
+      await noOverflow();
       assert.ok(!new URL(page.url()).searchParams.has('clients'));
       await compare(rows('cancel').map(r => Number(r.p50_ms)));
       for (const tr of await page.locator('main tbody tr').all()) {

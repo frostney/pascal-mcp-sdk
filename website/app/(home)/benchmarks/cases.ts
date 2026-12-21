@@ -49,6 +49,14 @@ export const choices: Record<Exclude<Mode, 'stream'>, StandardMetric[]> = {
   rate: ['p99', 'p50', 'p95', 'peak'], memory: ['peak', 'rss'],
 };
 
+export const streamPlan = {
+  pauseMs: 20,
+  paced: { calls: 24, updates: 11 },
+  burst: { calls: 192, updates: 64 },
+  mixed: { greetings: 160, updates: 141 },
+  cancel: { calls: 24, closeAfter: 3, updates: 101 },
+};
+
 export const streaming = {
   first: 'First progress event',
   gap: 'Time between updates',

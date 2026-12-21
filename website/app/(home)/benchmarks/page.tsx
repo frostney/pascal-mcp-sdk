@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
 import { basePath, benchmarkCsv, benchmarkDate, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig, streamingCsv } from '@/lib/shared';
-import { builds, repeats } from './cases';
+import { builds, repeats, streamPlan } from './cases';
 import { Explorer } from './chart';
 import { measurements } from './measurements';
 import styles from './benchmarks.module.css';
@@ -28,10 +28,10 @@ export default function BenchmarksPage() {
         </p>
         <div className={styles.downloads}>
           <a href={`${basePath}${benchmarkCsv}`} download>
-            <Download size={16} aria-hidden="true" /> Standard runs (CSV)
+            <Download size={16} aria-hidden="true" /> <span className="sr-only">Download </span>Standard runs (CSV)
           </a>
           <a href={`${basePath}${streamingCsv}`} download>
-            <Download size={16} aria-hidden="true" /> Streaming runs (CSV)
+            <Download size={16} aria-hidden="true" /> <span className="sr-only">Download </span>Streaming runs (CSV)
           </a>
         </div>
       </div>
@@ -135,18 +135,19 @@ export default function BenchmarksPage() {
             Each build ran {repeats} times per setting after a greeting and a short progress call.
           </p>
           <p>
-            In each of 24 paced calls the handler sent 11 updates with a 20 ms pause after each.
+            In each of {streamPlan.paced.calls} paced calls the handler sent {streamPlan.paced.updates} updates
+            with a {streamPlan.pauseMs} ms pause after each.
             Time to first progress includes connecting. Gaps measure time between arrivals
             and include timer and scheduling delays on both sides.
           </p>
           <p>
-            For throughput, 1, 8 or 32 clients shared 192 calls, each sending 64 updates
-            without a pause. For the greeting test, the client scheduled 160 calls at
-            100 per second with 0, 8 or 32 streams open. Each stream sent 141 updates
-            with 20 ms pauses. Greeting latency starts at the actual send.
+            For throughput, 1, 8 or 32 clients shared {streamPlan.burst.calls} calls, each sending {streamPlan.burst.updates} updates
+            without a pause. For the greeting test, the client scheduled {streamPlan.mixed.greetings} calls at
+            100 per second with 0, 8 or 32 streams open. Each stream sent {streamPlan.mixed.updates} updates
+            with {streamPlan.pauseMs} ms pauses. Greeting latency starts at the actual send.
           </p>
           <p>
-            For cancellation the client closed 24 responses after the third update.
+            For cancellation the client closed {streamPlan.cancel.calls} responses after update {streamPlan.cancel.closeAfter}.
             Each handler reported its exit through a separate pipe. The timer includes
             delivery of that signal. A handler that checks cancellation between updates
             may finish later than one whose sleep can be interrupted. The test measures
@@ -157,10 +158,15 @@ export default function BenchmarksPage() {
           <summary>How do I use the CSVs?</summary>
           <p>
             For <strong>streaming</strong>, group rows by platform, build, scenario and clients.
-            {' '}<code>paced</code> includes first-event times and gaps.
-            For <code>burst</code>, divide <code>events</code> by <code>seconds</code> to get throughput.
-            {' '}<code>mixed</code> measures greetings and lists scheduling delay separately.
-            {' '}<code>cancel</code> measures every handler exit, including calls that ran to completion.
+            In <code>paced</code> and <code>burst</code>, <code>p50_ms</code> measures median stream duration.
+            Paced runs also report first-event times and gaps. <code>bunched</code> counts gaps under 5 ms,
+            and <code>late</code> counts gaps over 40 ms. For burst throughput divide <code>events</code> by <code>seconds</code>.
+          </p>
+          <p>
+            In <code>mixed</code>, <code>clients</code> counts open streams. Latency measures greetings,
+            with scheduling delay listed separately. In <code>cancel</code>, handlers either saw cancellation
+            (<code>cancelled</code>), had delivery interrupted (<code>interrupted</code>) or finished all updates
+            (<code>completed</code>). Timing includes all three outcomes.
             Streaming peak memory is the OS high-water mark at process exit, including startup.
           </p>
           <p>

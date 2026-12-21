@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   builds, choices, groupId, isHttp, launchTask, modes, policies, repeats, runCount, systems, tests,
-  streaming, streamLoads, streamMetrics, type Metric, type Mode, type StreamTest, type System,
+  streaming, streamLoads, streamMetrics, streamPlan, type Metric, type Mode, type StreamTest, type System,
 } from './cases';
 import { format, type Results, type Summary } from './summary';
 import { RunDetails } from './run-details';
@@ -88,8 +88,8 @@ function RangeChart({ rows, current }: { rows: PlottedRow[]; current: Selection 
   const { mode, metric, task } = current;
   const launch = launchTask(mode, task);
   const cadence = mode === 'stream' && task === 'gap';
-  const low = Math.min(cadence ? 20 : Infinity, ...rows.map((row) => row.value.low));
-  const high = Math.max(cadence ? 20 : 0, ...rows.map((row) => row.value.high));
+  const low = Math.min(cadence ? streamPlan.pauseMs : Infinity, ...rows.map((row) => row.value.low));
+  const high = Math.max(cadence ? streamPlan.pauseMs : 0, ...rows.map((row) => row.value.high));
   const log = high / low > 10;
   const start = log ? Math.floor(Math.log10(low)) : 0;
   // Round linear axes out to two significant digits so the middle label
@@ -105,7 +105,7 @@ function RangeChart({ rows, current }: { rows: PlottedRow[]; current: Selection 
     <figure className={styles.figure}>
       <figcaption className={styles.heading}>
         <h2>{title(current)}</h2>
-        <span>{cadence ? 'Target interval · 20 ms' : higher(metric) ? 'Higher is better' : 'Lower is better'}</span>
+        <span>{cadence ? `Pause · ${streamPlan.pauseMs} ms` : higher(metric) ? 'Higher is better' : 'Lower is better'}</span>
       </figcaption>
       <div className={styles.axis} aria-hidden="true">
         <span>Server</span>
@@ -124,7 +124,7 @@ function RangeChart({ rows, current }: { rows: PlottedRow[]; current: Selection 
             <li key={row.id} className={styles.row} data-server={row.id}>
               <div className={styles.label}>{name} <small>{version}</small></div>
               <div className={styles.track} aria-hidden="true">
-                {cadence && <span className={styles.target} style={{ left: position(20) + '%' }} />}
+                {cadence && <span className={styles.target} style={{ left: position(streamPlan.pauseMs) + '%' }} />}
                 <i style={{ left: left + '%', width: (position(v.high)-left) + '%' }} />
                 <b style={{ left: position(v.median) + '%' }} />
               </div>
@@ -139,7 +139,7 @@ function RangeChart({ rows, current }: { rows: PlottedRow[]; current: Selection 
         Each dot marks the median. Lines span the full range across {launch ? 'all launches' : `the ${repeats} runs`}.
         {' '}{log ? 'Log scale. Each tick is 10× the previous value.' : 'Linear scale.'}
         {isHttp(mode) && ' Connection reuse and failures appear below.'}
-        {cadence && ' Vertical marks show the requested 20 ms interval.'}
+        {cadence && ` Vertical marks show the ${streamPlan.pauseMs} ms pause after each update.`}
       </p>
     </figure>
   );
@@ -149,11 +149,11 @@ function taskNote({ mode, task, metric, clients }: Selection) {
   if (mode === 'stream') {
     const notes = {
       first: 'Time from starting a fresh HTTP request to receiving the first complete progress event. Headers and keepalives do not count.',
-      gap: 'The tool pauses for 20 ms after each update. Short gaps can mean several updates reached the client together.',
-      burst: 'Send 64 updates per tool call with no pause. Run 192 calls with ' + (clients === '1' ? 'one client.' : clients + ' clients.'),
+      gap: `The tool pauses for ${streamPlan.pauseMs} ms after each update. Short gaps can mean several updates reached the client together.`,
+      burst: `Send ${streamPlan.burst.updates} updates per tool call with no pause. Run ${streamPlan.burst.calls} calls with ` + (clients === '1' ? 'one client.' : clients + ' clients.'),
       mixed: 'Schedule 100 greetings per second ' + (clients === '0' ? 'with no streams open for a baseline.' :
-        'while ' + clients + ' open streams send updates every 20 ms.'),
-      cancel: 'Close the HTTP response after update 3 of 101. Measure until the client receives the handler’s exit message.',
+        `while ${clients} open streams pause for ${streamPlan.pauseMs} ms after each update.`),
+      cancel: `Close the HTTP response after update ${streamPlan.cancel.closeAfter} of ${streamPlan.cancel.updates}. Measure until the client receives the handler’s exit message.`,
     };
     return notes[task as StreamTest];
   }

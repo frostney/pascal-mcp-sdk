@@ -1,4 +1,4 @@
-import { builds, groupId, isHttp, repeats, streamLoads, type Metric, type Mode, type System } from './cases';
+import { builds, groupId, isHttp, repeats, streamLoads, streamPlan, type Metric, type Mode, type System } from './cases';
 import { format, type Results, type Summary } from './summary';
 import styles from './benchmarks.module.css';
 
@@ -24,8 +24,9 @@ type Props = {
 };
 
 function burstNote(metric: Metric) {
-  if (metric === 'peak') return 'Peak memory includes server startup and all 192 calls.';
-  if (metric === 'eps') return 'Each run delivered 12,288 updates. Throughput includes the time to receive all final replies.';
+  const { calls, updates } = streamPlan.burst;
+  if (metric === 'peak') return `Peak memory includes server startup and all ${calls} calls.`;
+  if (metric === 'eps') return `Each run delivered ${format(calls * updates)} updates. Throughput includes the time to receive all final replies.`;
   return 'Stream duration runs from the start of each call to the arrival of its final reply.';
 }
 
@@ -40,19 +41,21 @@ function details({ current: { mode, system, task, metric }, results, label }: Pr
   }
   if (mode !== 'stream' || task === 'first') return null;
   if (task === 'gap') {
+    const { calls, updates } = streamPlan.paced;
+    const gaps = calls * (updates - 1) * repeats;
     return {
       caption: 'Gaps between consecutive progress events',
       headings: ['Under 5 ms', 'Over 40 ms'],
       values: ({ gaps }) => [gaps!.bunched, gaps!.late],
-      note: 'Each call delivered 11 updates. We checked 1,440 gaps per server across six runs, excluding pauses between calls.',
+      note: `Each call delivered ${updates} updates. We checked ${format(gaps)} gaps per server across ${repeats} runs, excluding pauses between calls.`,
     };
   }
   if (task === 'cancel') {
     return {
-      caption: 'How handlers stopped after 144 disconnects',
+      caption: `How handlers stopped after ${repeats * streamPlan.cancel.calls} disconnects`,
       headings: ['Signal', 'Interrupted', 'Finished'],
       values: ({ exits }) => [exits!.cancelled, exits!.interrupted, exits!.completed],
-      note: 'Signal means the handler observed cancellation. Interrupted includes a failed send or a dropped task. Finished means all 101 updates ran. The client checked a greeting after every exit.',
+      note: `Signal means the handler observed cancellation. Interrupted includes a failed send or a dropped task. Finished means all ${streamPlan.cancel.updates} updates ran. The client checked a greeting after every exit.`,
     };
   }
   const mixed = task === 'mixed';
