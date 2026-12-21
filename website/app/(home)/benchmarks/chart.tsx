@@ -3,18 +3,20 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   builds, choices, groupId, isHttp, launchTask, modes, policies, repeats, runCount, systems, tests,
-  type Metric, type Mode, type System,
+  streaming, streamLoads, streamMetrics, streamPlan, type Metric, type Mode, type StreamTest, type System,
 } from './cases';
-import type { Results, Summary } from './measurements';
+import { format, type Results, type Summary } from './summary';
+import { RunDetails } from './run-details';
 import styles from './benchmarks.module.css';
 
 const metrics: Record<Metric, string> = {
   p50: 'Median', p95: '95th percentile', p99: '99th percentile',
-  rps: 'Throughput', rss: 'After discovery', peak: 'Peak memory',
+  rps: 'Throughput', eps: 'Events per second', rss: 'After discovery', peak: 'Peak memory',
 };
 
 const tasks = {
   ...tests,
+  stream: streaming,
   memory: {
     startup: 'Startup · one tool',
     loaded: 'Startup · seven tools and fixtures',
@@ -31,12 +33,19 @@ const description: Record<string, string> = {
   sequence: 'Request a screenshot, then click twice on a simulated desktop. Each call returns a 289 KiB PNG.',
 };
 
-type Selection = { system: System; mode: Mode; task: string; metric: Metric; fresh: boolean };
+type Selection = { system: System; mode: Mode; task: string; metric: Metric; fresh: boolean; clients: string };
 type PlottedRow = Summary & { value: NonNullable<Summary[Metric]> };
-const initial: Selection = { system: 'macos', mode: 'cold', task: 'greet', metric: 'p50', fresh: false };
+const initial: Selection = { system: 'macos', mode: 'cold', task: 'greet', metric: 'p50', fresh: false, clients: '' };
 
-function selectMode(mode: Mode) {
-  return { mode, task: Object.keys(tasks[mode])[0], metric: choices[mode][0] };
+function metricsFor(mode: Mode, task: string): Metric[] {
+  return mode === 'stream' ? streamMetrics[task as StreamTest] : choices[mode];
+}
+
+function selectMode(mode: Mode, requested = '', clients = '') {
+  const task = Object.hasOwn(tasks[mode], requested) ? requested : Object.keys(tasks[mode])[0];
+  const loads = mode === 'stream' ? streamLoads(task) : [''];
+  return { mode, task, metric: metricsFor(mode, task)[0],
+    clients: loads.includes(clients) ? clients : loads[loads.length - 1] };
 }
 
 function readSelection(): Selection {
@@ -44,30 +53,43 @@ function readSelection(): Selection {
   const system = params.get('os') === 'linux' ? 'linux' : 'macos';
   const view = params.get('view') as Mode;
   const mode = Object.hasOwn(modes, view) ? view : initial.mode;
-  const first = selectMode(mode);
-  const task = params.get('task') ?? '';
+  const first = selectMode(mode, params.get('task') ?? '', params.get('clients') ?? '');
   const metric = params.get('metric') as Metric;
-  return { system, mode, task: Object.hasOwn(tasks[mode], task) ? task : first.task,
-    metric: choices[mode].includes(metric) ? metric : first.metric,
+  return { system, ...first,
+    metric: metricsFor(mode, first.task).includes(metric) ? metric : first.metric,
     fresh: isHttp(mode) && params.get('connections') === 'fresh' };
 }
 
-function format(value: number) {
-  return value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 0 : value >= 10 ? 1 : value >= 1 ? 2 : 3 });
-}
-
-function title(mode: Mode, metric: Metric, launch: boolean) {
+function title({ mode, metric, task }: Selection) {
   if (metric === 'peak') return 'Peak resident memory';
-  if (metric === 'rss') return launch ? 'Memory after first greeting' : 'Memory after discovery';
+  if (metric === 'rss') return launchTask(mode, task) ? 'Memory after first greeting' : 'Memory after discovery';
   if (mode === 'cold') return 'Time to first result';
   if (metric === 'rps') return 'Successful calls per second';
+  if (metric === 'eps') return 'Progress events per second';
+  if (mode === 'stream') {
+    const label = { first: 'time to first event', gap: 'gap between events', burst: 'stream duration',
+      mixed: 'greeting latency', cancel: 'time to handler exit' };
+    return metrics[metric] + ' ' + label[task as StreamTest];
+  }
   return metrics[metric] + ' response time';
 }
 
-function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric: Metric; mode: Mode; launch: boolean }) {
-  const more = metric === 'rps';
-  const low = Math.min(...rows.map((row) => row.value.low));
-  const high = Math.max(...rows.map((row) => row.value.high));
+function higher(metric: Metric) {
+  return metric === 'rps' || metric === 'eps';
+}
+
+function units(metric: Metric) {
+  if (metric === 'eps') return 'events/s';
+  if (metric === 'rps') return 'calls/s';
+  return metric === 'rss' || metric === 'peak' ? 'MiB' : 'ms';
+}
+
+function RangeChart({ rows, current }: { rows: PlottedRow[]; current: Selection }) {
+  const { mode, metric, task } = current;
+  const launch = launchTask(mode, task);
+  const cadence = mode === 'stream' && task === 'gap';
+  const low = Math.min(cadence ? streamPlan.pauseMs : Infinity, ...rows.map((row) => row.value.low));
+  const high = Math.max(cadence ? streamPlan.pauseMs : 0, ...rows.map((row) => row.value.high));
   const log = high / low > 10;
   const start = log ? Math.floor(Math.log10(low)) : 0;
   // Round linear axes out to two significant digits so the middle label
@@ -78,12 +100,12 @@ function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric
   const ticks = log
     ? Array.from({length: end - start + 1}, (_, i) => 10 ** (start + i))
     : [0, end / 2, end];
-  const unit = more ? 'calls/s' : metric === 'rss' || metric === 'peak' ? 'MiB' : 'ms';
+  const unit = units(metric);
   return (
     <figure className={styles.figure}>
       <figcaption className={styles.heading}>
-        <h2>{title(mode, metric, launch)}</h2>
-        <span>{more ? 'Higher' : 'Lower'} is better</span>
+        <h2>{title(current)}</h2>
+        <span>{cadence ? `Pause · ${streamPlan.pauseMs} ms` : higher(metric) ? 'Higher is better' : 'Lower is better'}</span>
       </figcaption>
       <div className={styles.axis} aria-hidden="true">
         <span>Server</span>
@@ -102,6 +124,7 @@ function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric
             <li key={row.id} className={styles.row} data-server={row.id}>
               <div className={styles.label}>{name} <small>{version}</small></div>
               <div className={styles.track} aria-hidden="true">
+                {cadence && <span className={styles.target} style={{ left: position(streamPlan.pauseMs) + '%' }} />}
                 <i style={{ left: left + '%', width: (position(v.high)-left) + '%' }} />
                 <b style={{ left: position(v.median) + '%' }} />
               </div>
@@ -116,40 +139,24 @@ function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric
         Each dot marks the median. Lines span the full range across {launch ? 'all launches' : `the ${repeats} runs`}.
         {' '}{log ? 'Log scale. Each tick is 10× the previous value.' : 'Linear scale.'}
         {isHttp(mode) && ' Connection reuse and failures appear below.'}
+        {cadence && ` Vertical marks show the ${streamPlan.pauseMs} ms pause after each update.`}
       </p>
     </figure>
   );
 }
 
-function percentage(value: number | null) {
-  if (value === null) return '—';
-  if (value > 99.9 && value < 100) return '>99.9%';
-  if (value < 0.1 && value > 0) return '<0.1%';
-  return format(value) + '%';
-}
-
-function Connections({ rows }: { rows: Summary[] }) {
-  return (
-    <table className={styles.connections}>
-      <caption>HTTP requests across {repeats} runs</caption>
-      <thead>
-        <tr><th scope="col">Server</th><th scope="col">Successful</th><th scope="col">Failed</th><th scope="col">Reused</th></tr>
-      </thead>
-      <tbody>
-        {rows.map(({ id, ok, failed, reuse }) => (
-          <tr key={id}>
-            <th scope="row">{builds[id][0]} {id.startsWith('pascal') && <small>{builds[id][1]}</small>}</th>
-            <td>{format(ok)}</td>
-            <td>{format(failed)}</td>
-            <td>{percentage(reuse)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function taskNote(mode: Mode, task: string, metric: Metric) {
+function taskNote({ mode, task, metric, clients }: Selection) {
+  if (mode === 'stream') {
+    const notes = {
+      first: 'Time from starting a fresh HTTP request to receiving the first complete progress event. Headers and keepalives do not count.',
+      gap: `The tool pauses for ${streamPlan.pauseMs} ms after each update. Short gaps can mean several updates reached the client together.`,
+      burst: `Send ${streamPlan.burst.updates} updates per tool call with no pause. Run ${streamPlan.burst.calls} calls with ` + (clients === '1' ? 'one client.' : clients + ' clients.'),
+      mixed: `Schedule ${streamPlan.mixed.ratePerSecond} greetings per second ` + (clients === '0' ? 'with no streams open for a baseline.' :
+        `while ${clients} open streams pause for ${streamPlan.pauseMs} ms after each update.`),
+      cancel: `Close the HTTP response after update ${streamPlan.cancel.closeAfter} of ${streamPlan.cancel.updates}. Measure until the client receives the handler’s exit message.`,
+    };
+    return notes[task as StreamTest];
+  }
   const launch = launchTask(mode, task);
   if (launch) {
     const count = runCount(mode, task);
@@ -168,21 +175,25 @@ export function Explorer({ results }: { results: Results }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const pendingLink = useRef<number | undefined>(undefined);
   const current = selection ?? initial;
-  const { system, mode, task, metric, fresh } = current;
+  const { system, mode, task, metric, fresh, clients } = current;
   const host = systems[system];
   const workloads: Record<string, string> = tasks[mode];
   const launch = Boolean(launchTask(mode, task));
   const http = isHttp(mode);
+  const loads = mode === 'stream' ? streamLoads(task) : [];
+  const loadLabel = task === 'mixed' ? 'Open streams' : 'Clients';
+  const options = metricsFor(mode, task);
   const policy = fresh ? 'fresh' : 'default';
   const metricLabel = (m: Metric) => m === 'rss' && launch ? 'After first greeting' : metrics[m];
   const summary = [host.name, modes[mode], workloads[task]];
-  if (choices[mode].length > 1) summary.push(metricLabel(metric));
+  if (options.length > 1) summary.push(metricLabel(metric));
+  if (loads.length > 1) summary.push(loadLabel + ' · ' + clients);
   if (http) summary.push(policies[policy]);
-  const rows = results[groupId(system, mode, task, policy)].map((row) => {
+  const rows = results[groupId(system, mode, task, clients || policy)].map((row) => {
     const value = row[metric];
     if (!value) throw new Error(`Missing ${metric} for ${mode}/${task}`);
     return { ...row, value };
-  }).sort((a, b) => (metric === 'rps' ? -1 : 1) * (a.value.median - b.value.median));
+  }).sort((a, b) => (higher(metric) ? -1 : 1) * (a.value.median - b.value.median));
 
   useLayoutEffect(() => {
     const restore = () => {
@@ -210,6 +221,9 @@ export function Explorer({ results }: { results: Results }) {
     if (next.fresh) url.searchParams.set('connections', 'fresh');
     else url.searchParams.delete('connections');
 
+    if (next.mode === 'stream' && streamLoads(next.task).length > 1) url.searchParams.set('clients', next.clients);
+    else url.searchParams.delete('clients');
+
     // WebKit rate-limits history updates by design (https://bugs.webkit.org/show_bug.cgi?id=156115).
     // Retry only the latest choice for up to 31 seconds if a write throws or has no effect.
     window.clearTimeout(pendingLink.current);
@@ -232,7 +246,7 @@ export function Explorer({ results }: { results: Results }) {
     <div className={styles.explorer} data-pending={selection === null}>
       {selection === null && (
         <p className={styles.fallback}>
-          Default view · Startup on macOS. The CSV includes all comparisons.
+          Default view · Startup on macOS. Both CSVs include results for macOS and Linux.
           JavaScript enables shared views and filters.
         </p>
       )}
@@ -263,15 +277,26 @@ export function Explorer({ results }: { results: Results }) {
       <div className={styles.filters}>
         <label>
           Workload
-          <select value={task} onChange={e => choose({task: e.target.value})}>
+          <select value={task} onChange={e => {
+            const task = e.target.value;
+            choose(mode === 'stream' ? selectMode(mode, task) : { task });
+          }}>
             {Object.entries(workloads).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
         </label>
-        {choices[mode].length > 1 && (
+        {options.length > 1 && (
           <label>
             Metric
             <select value={metric} onChange={e => choose({metric: e.target.value as Metric})}>
-              {choices[mode].map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}
+              {options.map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}
+            </select>
+          </label>
+        )}
+        {loads.length > 1 && (
+          <label>
+            {loadLabel}
+            <select value={clients} onChange={e => choose({clients: e.target.value})}>
+              {loads.map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
         )}
@@ -287,17 +312,9 @@ export function Explorer({ results }: { results: Results }) {
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {summary.join(' · ')}
       </div>
-      <p className={styles.note}>{taskNote(mode, task, metric)}</p>
-      <RangeChart rows={rows} metric={metric} mode={mode} launch={launch} />
-      {http && (
-        <>
-          <Connections rows={rows} />
-          <p className={styles.caption}>
-            Successful requests exclude warmup. Failures include warmup. Reuse shows how often the client
-            got an existing connection. A server can close each connection even when the client allows reuse.
-          </p>
-        </>
-      )}
+      <p className={styles.note}>{taskNote(current)}</p>
+      <RangeChart rows={rows} current={current} />
+      <RunDetails rows={rows} results={results} current={current} label={title(current) + ' (' + units(metric) + ')'} />
     </div>
   );
 }

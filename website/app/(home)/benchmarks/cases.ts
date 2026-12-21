@@ -1,16 +1,6 @@
-export const systems = {
-  macos: {name: 'macOS', hardware: 'Apple M5 Max · 18 cores · arm64', os: 'macOS 27.0.1'},
-  linux: {name: 'Linux', hardware: 'AMD Ryzen AI Max+ 395 · 16 cores · x86-64', os: 'Linux Mint 22.3'},
-};
+import edition from '@/lib/benchmark.json';
 
-export const builds = {
-  pascal324: ['Pascal', 'FPC 3.2.4'],
-  pascal331: ['Pascal', 'FPC 3.3.1+18'],
-  go: ['Go', 'SDK 1.9.1'],
-  python: ['Python', 'SDK 2.3.0'],
-  rust: ['Rust', 'rmcp 3.15.0'],
-  typescript: ['TypeScript', 'SDK 2.5.0'],
-};
+export const { systems, builds } = edition;
 
 export const tests = {
   cold: {
@@ -44,18 +34,51 @@ export const modes = {
   warm: 'Tool calls',
   ramp: 'HTTP load',
   rate: 'HTTP latency',
+  stream: 'Streaming',
   memory: 'Memory',
 };
 
 export type Mode = keyof typeof modes;
 export type System = keyof typeof systems;
 export type Build = keyof typeof builds;
-export type Metric = 'p50' | 'p95' | 'p99' | 'rps' | 'rss' | 'peak';
+type StandardMetric = 'p50' | 'p95' | 'p99' | 'rps' | 'rss' | 'peak';
+export type Metric = StandardMetric | 'eps';
 
-export const choices: Record<Mode, Metric[]> = {
+export const choices: Record<Exclude<Mode, 'stream'>, StandardMetric[]> = {
   cold: ['p50'], warm: ['p50', 'p95', 'p99'], ramp: ['rps', 'p50', 'p95', 'p99', 'peak'],
   rate: ['p99', 'p50', 'p95', 'peak'], memory: ['peak', 'rss'],
 };
+
+export const streamPlan = {
+  pauseMs: 20,
+  paced: { calls: 24, updates: 11, bunchedMs: 5, lateMs: 40 },
+  burst: { calls: 192, updates: 64 },
+  mixed: { greetings: 160, updates: 141, ratePerSecond: 100 },
+  cancel: { calls: 24, closeAfter: 3, updates: 101 },
+};
+
+export const streaming = {
+  first: 'First progress event',
+  gap: 'Time between updates',
+  burst: 'Concurrent streams',
+  mixed: 'Greetings during streams',
+  cancel: 'Cancellation',
+};
+
+export type StreamTest = keyof typeof streaming;
+export const streamMetrics: Record<StreamTest, Metric[]> = {
+  first: ['p50', 'p95'],
+  gap: ['p50', 'p95', 'p99'],
+  burst: ['eps', 'p50', 'p95', 'p99', 'peak'],
+  mixed: ['p99', 'p50', 'p95', 'peak'],
+  cancel: ['p50', 'p95'],
+};
+
+export function streamLoads(task: string) {
+  if (task === 'burst') return ['1', '8', '32'];
+  if (task === 'mixed') return ['0', '8', '32'];
+  return ['1'];
+}
 
 export const policies = { default: 'Allow reuse', fresh: 'Always open new' };
 export const repeats = 6;
@@ -80,6 +103,7 @@ export function runCount(mode: Mode, task: string) {
 }
 
 export function groupId(system: System, mode: Mode, test: string, policy: string) {
+  if (mode === 'stream') return [system, mode, test, policy].join('/');
   const launch = launchTask(mode, test);
   if (launch) return [system, 'cold', launch, '', ''].join('/');
   const [task, load = ''] = test.split('/');

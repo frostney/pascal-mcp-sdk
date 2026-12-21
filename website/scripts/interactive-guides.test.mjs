@@ -52,6 +52,24 @@ function walkDocs(dir) {
   });
 }
 
+function readCsvRows(file) {
+  const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
+  return lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
+}
+
+function chartNumber(text) {
+  return parseFloat(text.replaceAll(',', ''));
+}
+
+async function valuesOnChart(page) {
+  return (await page.locator('[data-server] strong').allTextContents()).map(chartNumber);
+}
+
+function assertValue(displayed, expected) {
+  const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
+  assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
+}
+
 function readJsonFences(relDocPath) {
   const txt = fs.readFileSync(path.join(docsDir, relDocPath), 'utf8');
   return [...txt.matchAll(/^```json\r?\n([\s\S]*?)^```/gm)].map((m) =>
@@ -335,10 +353,9 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.equal(await link.getAttribute('href'), basePath + '/benchmarks/');
       await link.click();
       await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
-      const download = await page.getByRole('link', { name: /Download all runs/ }).getAttribute('href');
+      const download = await page.getByRole('link', { name: /Standard runs/ }).getAttribute('href');
       const file = served(download);
-      const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
-      const rows = lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
+      const rows = readCsvRows(file);
       assert.equal(rows.length, 2 * (24 + 12 + 6 * (6 + 2 * 8)) * 6);
       // Each build must complete the workload sizes described in the methods.
       const warm = { greet: 1000, search: 1000, events: 250, png: 150, large: 60, sequence: 50 };
@@ -353,12 +370,6 @@ describe('exported site interactive UI (Playwright)', () => {
       const connections = page.getByRole('combobox', { name: 'Connections', exact: true });
       const metricChoice = page.getByRole('combobox', { name: 'Metric', exact: true });
       const measure = name => page.getByRole('button', {name, exact: true}).click();
-      const valuesOnChart = () => page.locator('[data-server] strong').evaluateAll(cells =>
-        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
-      const assertValue = (displayed, expected) => {
-        const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
-        assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
-      };
       for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
         await measure(os);
         const values = rows.filter(row =>
@@ -367,7 +378,7 @@ describe('exported site interactive UI (Playwright)', () => {
         assert.equal(values.length, 24);
         const cell = page.locator('[data-server="pascal324"] strong');
         const median = (values[11] + values[12]) / 2;
-        const displayed = parseFloat((await cell.innerText()).replaceAll(',', ''));
+        const displayed = chartNumber(await cell.innerText());
         assertValue(displayed, median);
       }
 
@@ -382,20 +393,20 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.equal(range.length, 2);
       assertValue(range[0], times[0]);
       assertValue(range[1], times[5]);
-      const durations = await valuesOnChart();
+      const durations = await valuesOnChart(page);
       assert.equal(durations.length, 6);
       assert.deepEqual(durations, [...durations].sort((a, b) => a - b));
       await measure('Memory');
       assert.equal(await page.locator('[data-server]').count(), 6);
       await measure('HTTP load');
-      const rates = await valuesOnChart();
+      const rates = await valuesOnChart(page);
       assert.equal(rates.length, 6);
       assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
       const rps = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
         r.mode === 'ramp' && r.task === 'greet' && r.load === '32' && r.policy === 'default')
         .map(r => Number(r.ok) / Number(r.seconds)).sort((a, b) => a - b);
       assert.equal(rps.length, 6);
-      assertValue(parseFloat((await result.locator('strong').innerText()).replaceAll(',', '')), (rps[2] + rps[3]) / 2);
+      assertValue(chartNumber(await result.locator('strong').innerText()), (rps[2] + rps[3]) / 2);
       await measure('HTTP latency');
       assert.equal(await page.locator('[data-server]').count(), 6);
       await workload.selectOption('greet/1000');
@@ -446,6 +457,113 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
+  test('Streaming charts use the selected workload, concurrency and CSV, including after reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(siteUrl + '/benchmarks/?view=rate&connections=fresh&os=linux', { waitUntil: 'networkidle' });
+      const download = page.getByRole('link', { name: /Streaming runs/ });
+      const file = served(await download.getAttribute('href'));
+      const csv = readCsvRows(file);
+      assert.equal(csv.length, 2 * 6 * 8 * 6);
+      const workload = page.getByRole('combobox', { name: 'Workload', exact: true });
+      const metric = page.getByRole('combobox', { name: 'Metric', exact: true });
+      await page.getByRole('button', { name: 'Streaming', exact: true }).click();
+      assert.equal(await workload.inputValue(), 'first');
+      assert.ok(!new URL(page.url()).searchParams.has('connections'));
+      const cell = page.locator('[data-server="pascal324"] strong');
+      const rows = (scenario, clients = '1') => csv.filter(r =>
+        r.platform === 'linux' && r.build === 'pascal324' && r.scenario === scenario && r.clients === clients);
+      const status = page.locator('main [aria-live="polite"]');
+      const noOverflow = async () => assert.ok(await page.evaluate(() =>
+        document.documentElement.scrollWidth <= window.innerWidth), 'Phone layout fits the screen');
+      const tableCells = async () => (await page.locator('main tbody tr')
+        .filter({ hasText: '3.2.4' }).locator('td').allTextContents()).map(s => Number(s.replaceAll(',', '')));
+      const median = values => {
+        assert.equal(values.length, 6);
+        values.sort((a, b) => a - b);
+        return (values[2] + values[3]) / 2;
+      };
+      const compare = async values => {
+        assertValue(chartNumber(await cell.innerText()), median(values));
+      };
+      await compare(rows('paced').map(r => Number(r.first_p50_ms)));
+      await page.getByRole('button', { name: 'macOS', exact: true }).click();
+      const mac = csv.filter(r => r.platform === 'macos' && r.build === 'go' && r.scenario === 'paced')
+        .map(r => Number(r.first_p50_ms));
+      const result = page.locator('[data-server="go"]');
+      assertValue(chartNumber(await result.locator('strong').innerText()), median(mac));
+      const range = (await result.locator(':scope > span:last-child').textContent()).match(/[\d.]+/g).map(Number);
+      assert.equal(range.length, 2);
+      assertValue(range[0], Math.min(...mac));
+      assertValue(range[1], Math.max(...mac));
+      await page.getByRole('button', { name: 'Linux', exact: true }).click();
+      await workload.selectOption('gap');
+      await metric.selectOption('p99');
+      await compare(rows('paced').map(r => Number(r.gap_p99_ms)));
+      assert.ok(await page.getByText(/Pause · 20 ms/).isVisible());
+      assert.deepEqual(await tableCells(), ['bunched', 'late'].map(key =>
+        rows('paced').reduce((n, row) => n + Number(row[key]), 0)));
+      await workload.selectOption('burst');
+      assert.equal(await metric.inputValue(), 'eps');
+      // Native selects can truncate their text without reporting scroll overflow.
+      assert.ok(await metric.evaluate(select => {
+        const width = select.offsetWidth;
+        select.style.width = 'max-content';
+        const natural = select.offsetWidth;
+        select.style.removeProperty('width');
+        return width >= natural;
+      }), 'Events per second fits at phone width');
+      const note = page.locator('main table + p');
+      assert.match(await note.innerText(), /Throughput/);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await noOverflow();
+      const rates = await valuesOnChart(page);
+      assert.equal(rates.length, 6);
+      assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
+      const burst = clients => rows('burst', clients).map(r => r.events / r.seconds);
+      await compare(burst('32'));
+      const speeds = await tableCells();
+      for (const [i, n] of ['1', '8', '32'].entries()) assertValue(speeds[i], median(burst(n)));
+      await page.getByRole('combobox', { name: 'Clients', exact: true }).selectOption('8');
+      assert.match(await status.textContent(), /Clients · 8/);
+      await metric.selectOption('p95');
+      assert.match(await note.innerText(), /Stream duration/);
+      await metric.selectOption('peak');
+      assert.match(await note.innerText(), /Peak memory/);
+      await compare(rows('burst', '8').map(r => r.peak_kib / 1024));
+      await workload.selectOption('mixed');
+      await page.getByRole('combobox', { name: 'Open streams', exact: true }).selectOption('0');
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.getByRole('combobox', { name: 'Open streams', exact: true }).inputValue(), '0');
+      await noOverflow();
+      assert.match(await status.textContent(), /Open streams · 0/);
+      const latencies = await tableCells();
+      const greeting = clients => rows('mixed', clients).map(r => Number(r.p99_ms));
+      await compare(greeting('0'));
+      for (const [i, n] of ['0', '8', '32'].entries()) assertValue(latencies[i], median(greeting(n)));
+      await workload.selectOption('cancel');
+      await noOverflow();
+      assert.ok(!new URL(page.url()).searchParams.has('clients'));
+      await compare(rows('cancel').map(r => Number(r.p50_ms)));
+      assert.deepEqual((await page.locator('main thead th').allTextContents()).slice(-3),
+        ['Cancelled', 'Interrupted', 'Completed']);
+      for (const tr of await page.locator('main tbody tr').all()) {
+        const values = await tr.locator('td').allTextContents();
+        assert.equal(values.map(Number).reduce((a, b) => a + b), 144);
+      }
+      await page.goto(siteUrl + '/benchmarks/?view=stream&task=gap&metric=eps&clients=32', { waitUntil: 'networkidle' });
+      assert.equal(await metric.inputValue(), 'p50');
+      assert.equal(await page.getByRole('combobox').count(), 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('Benchmark links catch up to the last choice when the browser limits history updates', async () => {
     const context = await browser.newContext();
     await wireRoutes(context);
@@ -489,7 +607,8 @@ describe('exported site interactive UI (Playwright)', () => {
         await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
         assert.equal(await page.locator('[data-server]:visible').count(), 6);
         assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
-        assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
+        assert.ok(await page.getByRole('link', { name: /Standard runs/ }).isVisible());
+        assert.ok(await page.getByRole('link', { name: /Streaming runs/ }).isVisible());
         assert.ok(await page.getByText(/startup on macOS/i).isVisible());
       } finally {
         await context.close();

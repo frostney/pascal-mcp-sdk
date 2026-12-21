@@ -325,13 +325,15 @@ record: landing page + docs site in one deployment, `basePath`
 - **The site renders `docs/` directly.** `website/lib/source.ts` excludes
   the repository's ADRs. The homepage and benchmark explorer live in
   `website/app/(home)/`.
-- **Benchmarks** use one row per server process in
-  `website/public/benchmarks/6.0.0.csv`. In `app/(home)/benchmarks/`,
-  `cases.ts` defines the builds, workloads and run counts.
-  `measurements.ts` checks the columns, values and coverage at build
-  time and rejects missing or unexpected runs. For a new edition, keep
-  the old CSV available, set `benchmarkEdition` in `website/lib/shared.ts`
-  and update the cases, methods, date and tests together.
+- **Benchmarks** use one row per server process. For a new edition, add
+  `<version>.csv` and `<version>-streaming.csv` to `website/public/benchmarks/`.
+  Keep earlier downloads available. Update the version, date, machines and
+  builds in `website/lib/benchmark.json`. In `app/(home)/benchmarks/`,
+  `cases.ts` defines the workloads and run counts. The two measurement
+  readers check columns, values and coverage at build time. When changing
+  streaming workloads, check `stream-measurements.ts`, the notes in
+  `chart.tsx` and `run-details.tsx`, the methods in `page.tsx` and the
+  interaction tests together.
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading
@@ -381,11 +383,12 @@ record: landing page + docs site in one deployment, `basePath`
   `llms.txt` entry and Markdown copy name its own URL, with only
   absolute URLs in `llms.txt`, `llms-full.txt` and the copies. The check
   also covers the benchmark page's canonical URL, sitemap entry and
-  links to the page and CSV in `llms.txt`. No ADR reaches the export.
+  links to the page and both CSVs in `llms.txt`. It compares both exported
+  downloads byte for byte with their source files. No ADR reaches the export.
 - **Interaction tests** run after the static export. From `website/`,
   run `npm run build` and then `npm test` to check keyboard navigation,
   direct links, search, JSON copying and phone layouts in Chromium.
-  Benchmark tests compare chart values with the CSV and check that
+  Benchmark tests compare chart and table values with the CSVs and check that
   the startup chart remains readable if scripts fail to load.
 - **Deployment** is `.github/workflows/pages.yml` (official
   `configure-pages` / `upload-pages-artifact` / `deploy-pages`

@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readRuns } from './read-runs';
 import { benchmarkCsv } from '@/lib/shared';
-import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System, type Metric } from './cases';
+import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System } from './cases';
+import { distribution, sum, type Results, type Summary } from './summary';
 
 // One row per process. Only the summaries are sent to the interactive chart.
 // The CSV has a fixed order. Each numeric column is populated only for the runs that measure it.
@@ -11,9 +11,6 @@ const fields = {
   seconds: 'http', acquisitions: 'http', reused: 'http', lag_p99_ms: 'rate', scheduled_p99_ms: 'rate',
   rss_kib: 'all', peak_kib: 'all', after_kib: 'repeated', exit_peak_kib: 'repeated',
 } as const;
-const fieldNames = Object.keys(fields) as Array<keyof typeof fields>;
-const columns = ['platform', 'build', 'mode', 'task', 'policy', 'load', ...fieldNames].join(',');
-
 type Run = {
   ok: number;
   failed: number;
@@ -27,34 +24,17 @@ type Run = {
   acquired: number;
 };
 
-function readNumbers(cells: string[], mode: string, key: string) {
-  const required = {all: true, cold: mode === 'cold', repeated: mode !== 'cold', http: isHttp(mode), rate: mode === 'rate'};
-  if (cells.length !== fieldNames.length) throw new Error('Wrong benchmark column count for ' + key);
-  const values = {} as Record<keyof typeof fields, number>;
-  for (const [index, name] of fieldNames.entries()) {
-    const cell = cells[index].trim();
-    const n = Number(cell);
-    if (required[fields[name]] !== (cell !== '') || !Number.isFinite(n) || n < 0) {
-      throw new Error(`Invalid benchmark ${name} for ${key}`);
-    }
-    values[name] = n;
-  }
-  return values;
-}
-
 function parseFile() {
-  const [header, ...lines] = readFileSync(join(process.cwd(), 'public', benchmarkCsv), 'utf8').trim().split(/\r?\n/);
-  if (header !== columns) throw new Error('Unexpected benchmark CSV header');
+  const rows = readRuns(benchmarkCsv, 'benchmark', ['platform', 'build', 'mode', 'task', 'policy', 'load'], fields);
   const groups = new Map<string, Run[]>();
-  for (const line of lines) {
-    const [platform, id, mode, task, policy, load, ...cells] = line.split(',');
+  for (const { categories: [platform, id, mode, task, policy, load], run: values } of rows) {
     const key = [platform, mode, task, policy, load, id].join('/');
     const group = groups.get(key) ?? [];
     const {
       run, ok, failed, warmup_failed: warmupFailed, first_ms: first, p50_ms: p50, p95_ms: p95,
       p99_ms: p99, max_ms: max, seconds, acquisitions: acquired, reused,
       rss_kib: rss, peak_kib: peak, after_kib: after, exit_peak_kib: exitPeak,
-    } = readNumbers(cells, mode, `${key} run ${group.length + 1}`);
+    } = values;
     if (run !== group.length + 1 || !(ok > 0 && peak >= rss && rss > 0) ||
         (mode !== 'cold' && (!after || !exitPeak || peak !== Math.max(rss, after, exitPeak))) ||
         ![ok, failed, warmupFailed, acquired, reused].every(Number.isSafeInteger) ||
@@ -70,30 +50,17 @@ function parseFile() {
   return groups;
 }
 
-function distribution(runs: Run[], metric: Metric) {
-  const v = runs.map((run) => run[metric]).sort((a, b) => a - b);
-  const mid = Math.floor(v.length / 2);
-  const median = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
-  return { median, low: v[0], high: v[v.length - 1] };
-}
-
-function summarize(id: Build, runs: Run[], mode: keyof typeof tests) {
-  const sum = (key: keyof Run) => runs.reduce((total, r) => total + r[key], 0);
+function summarize(id: Build, runs: Run[], mode: keyof typeof tests): Summary {
   // The Memory view reuses measurements from the two stdio modes.
   const metrics = isHttp(mode) ? choices[mode] : [...choices[mode], ...choices.memory];
-  const values: Partial<Record<Metric, ReturnType<typeof distribution>>> = {};
-  for (const metric of metrics) values[metric] = distribution(runs, metric);
-  return {
-    id,
-    ok: sum('ok'),
-    failed: sum('failed'),
-    reuse: sum('acquired') ? 100 * sum('reused') / sum('acquired') : null,
-    ...values,
-  };
+  const row: Summary = { id };
+  for (const metric of metrics) row[metric] = distribution(runs.map((run) => run[metric]));
+  if (isHttp(mode)) {
+    row.http = { ok: sum(runs, 'ok'), failed: sum(runs, 'failed'),
+      reuse: sum(runs, 'acquired') ? 100 * sum(runs, 'reused') / sum(runs, 'acquired') : null };
+  }
+  return row;
 }
-
-export type Summary = ReturnType<typeof summarize>;
-export type Results = Record<string, Summary[]>;
 
 export function measurements() {
   const groups = parseFile();
@@ -115,6 +82,6 @@ export function measurements() {
       }
     }
   }
-  if (groups.size) throw new Error('Unrecognized benchmark runs');
+  if (groups.size) throw new Error('Unrecognized benchmark runs for ' + [...groups.keys()].join(', '));
   return results;
 }
