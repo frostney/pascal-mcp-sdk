@@ -151,7 +151,7 @@ function taskNote({ mode, task, metric, clients }: Selection) {
       first: 'Time from starting a fresh HTTP request to receiving the first complete progress event. Headers and keepalives do not count.',
       gap: `The tool pauses for ${streamPlan.pauseMs} ms after each update. Short gaps can mean several updates reached the client together.`,
       burst: `Send ${streamPlan.burst.updates} updates per tool call with no pause. Run ${streamPlan.burst.calls} calls with ` + (clients === '1' ? 'one client.' : clients + ' clients.'),
-      mixed: 'Schedule 100 greetings per second ' + (clients === '0' ? 'with no streams open for a baseline.' :
+      mixed: `Schedule ${streamPlan.mixed.ratePerSecond} greetings per second ` + (clients === '0' ? 'with no streams open for a baseline.' :
         `while ${clients} open streams pause for ${streamPlan.pauseMs} ms after each update.`),
       cancel: `Close the HTTP response after update ${streamPlan.cancel.closeAfter} of ${streamPlan.cancel.updates}. Measure until the client receives the handler’s exit message.`,
     };

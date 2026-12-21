@@ -45,7 +45,7 @@ function details({ current: { mode, system, task, metric }, results, label }: Pr
     const gaps = calls * (updates - 1) * repeats;
     return {
       caption: 'Gaps between consecutive progress events',
-      headings: ['Under 5 ms', 'Over 40 ms'],
+      headings: [`Under ${streamPlan.paced.bunchedMs} ms`, `Over ${streamPlan.paced.lateMs} ms`],
       values: ({ gaps }) => [gaps!.bunched, gaps!.late],
       note: `Each call delivered ${updates} updates. We checked ${format(gaps)} gaps per server across ${repeats} runs, excluding pauses between calls.`,
     };
@@ -53,16 +53,16 @@ function details({ current: { mode, system, task, metric }, results, label }: Pr
   if (task === 'cancel') {
     return {
       caption: `How handlers stopped after ${repeats * streamPlan.cancel.calls} disconnects`,
-      headings: ['Signal', 'Interrupted', 'Finished'],
+      headings: ['Cancelled', 'Interrupted', 'Completed'],
       values: ({ exits }) => [exits!.cancelled, exits!.interrupted, exits!.completed],
-      note: `Signal means the handler observed cancellation. Interrupted includes a failed send or a dropped task. Finished means all ${streamPlan.cancel.updates} updates ran. The client checked a greeting after every exit.`,
+      note: `Cancelled means the handler observed cancellation. Interrupted includes a failed send or a dropped task. Completed means all ${streamPlan.cancel.updates} updates ran. The client checked a greeting after every exit.`,
     };
   }
   const mixed = task === 'mixed';
   const loads = streamLoads(task);
   return {
     caption: label + (mixed ? ' by open stream count' : ' by client count'),
-    headings: loads,
+    headings: loads.map(n => `${n} ${mixed ? 'streams' : n === '1' ? 'client' : 'clients'}`),
     values: ({ id }) => loads.map(n => {
       const group = results[groupId(system, 'stream', task, n)];
       return group.find(row => row.id === id)![metric]!.median;

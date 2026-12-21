@@ -1,8 +1,7 @@
 import { readRuns } from './read-runs';
 import { benchmarkCsv } from '@/lib/shared';
 import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System } from './cases';
-import { distribution, type Results, type Summary } from './summary';
-import { streamMeasurements } from './stream-measurements';
+import { distribution, sum, type Results, type Summary } from './summary';
 
 // One row per process. Only the summaries are sent to the interactive chart.
 // The CSV has a fixed order. Each numeric column is populated only for the runs that measure it.
@@ -52,21 +51,20 @@ function parseFile() {
 }
 
 function summarize(id: Build, runs: Run[], mode: keyof typeof tests): Summary {
-  const sum = (key: keyof Run) => runs.reduce((total, r) => total + r[key], 0);
   // The Memory view reuses measurements from the two stdio modes.
   const metrics = isHttp(mode) ? choices[mode] : [...choices[mode], ...choices.memory];
   const row: Summary = { id };
   for (const metric of metrics) row[metric] = distribution(runs.map((run) => run[metric]));
   if (isHttp(mode)) {
-    row.http = { ok: sum('ok'), failed: sum('failed'),
-      reuse: sum('acquired') ? 100 * sum('reused') / sum('acquired') : null };
+    row.http = { ok: sum(runs, 'ok'), failed: sum(runs, 'failed'),
+      reuse: sum(runs, 'acquired') ? 100 * sum(runs, 'reused') / sum(runs, 'acquired') : null };
   }
   return row;
 }
 
 export function measurements() {
   const groups = parseFile();
-  const results: Results = streamMeasurements();
+  const results: Results = {};
   for (const system of Object.keys(systems) as System[]) {
     for (const mode of Object.keys(tests) as (keyof typeof tests)[]) {
       for (const test of Object.keys(tests[mode])) {

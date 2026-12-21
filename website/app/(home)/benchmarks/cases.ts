@@ -51,9 +51,9 @@ export const choices: Record<Exclude<Mode, 'stream'>, StandardMetric[]> = {
 
 export const streamPlan = {
   pauseMs: 20,
-  paced: { calls: 24, updates: 11 },
+  paced: { calls: 24, updates: 11, bunchedMs: 5, lateMs: 40 },
   burst: { calls: 192, updates: 64 },
-  mixed: { greetings: 160, updates: 141 },
+  mixed: { greetings: 160, updates: 141, ratePerSecond: 100 },
   cancel: { calls: 24, closeAfter: 3, updates: 101 },
 };
 

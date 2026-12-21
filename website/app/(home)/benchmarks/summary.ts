@@ -16,6 +16,10 @@ export type Summary = Partial<Record<Metric, ReturnType<typeof distribution>>> &
 };
 export type Results = Record<string, Summary[]>;
 
+export function sum<K extends string>(runs: Record<K, number>[], key: K) {
+  return runs.reduce((total, run) => total + run[key], 0);
+}
+
 export function format(value: number) {
   return value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 0 : value >= 10 ? 1 : value >= 1 ? 2 : 3 });
 }

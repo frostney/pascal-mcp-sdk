@@ -57,6 +57,14 @@ function readCsvRows(file) {
   return lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
 }
 
+function chartNumber(text) {
+  return parseFloat(text.replaceAll(',', ''));
+}
+
+async function valuesOnChart(page) {
+  return (await page.locator('[data-server] strong').allTextContents()).map(chartNumber);
+}
+
 function assertValue(displayed, expected) {
   const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
   assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
@@ -362,8 +370,6 @@ describe('exported site interactive UI (Playwright)', () => {
       const connections = page.getByRole('combobox', { name: 'Connections', exact: true });
       const metricChoice = page.getByRole('combobox', { name: 'Metric', exact: true });
       const measure = name => page.getByRole('button', {name, exact: true}).click();
-      const valuesOnChart = () => page.locator('[data-server] strong').evaluateAll(cells =>
-        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
       for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
         await measure(os);
         const values = rows.filter(row =>
@@ -372,7 +378,7 @@ describe('exported site interactive UI (Playwright)', () => {
         assert.equal(values.length, 24);
         const cell = page.locator('[data-server="pascal324"] strong');
         const median = (values[11] + values[12]) / 2;
-        const displayed = parseFloat((await cell.innerText()).replaceAll(',', ''));
+        const displayed = chartNumber(await cell.innerText());
         assertValue(displayed, median);
       }
 
@@ -387,20 +393,20 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.equal(range.length, 2);
       assertValue(range[0], times[0]);
       assertValue(range[1], times[5]);
-      const durations = await valuesOnChart();
+      const durations = await valuesOnChart(page);
       assert.equal(durations.length, 6);
       assert.deepEqual(durations, [...durations].sort((a, b) => a - b));
       await measure('Memory');
       assert.equal(await page.locator('[data-server]').count(), 6);
       await measure('HTTP load');
-      const rates = await valuesOnChart();
+      const rates = await valuesOnChart(page);
       assert.equal(rates.length, 6);
       assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
       const rps = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
         r.mode === 'ramp' && r.task === 'greet' && r.load === '32' && r.policy === 'default')
         .map(r => Number(r.ok) / Number(r.seconds)).sort((a, b) => a - b);
       assert.equal(rps.length, 6);
-      assertValue(parseFloat((await result.locator('strong').innerText()).replaceAll(',', '')), (rps[2] + rps[3]) / 2);
+      assertValue(chartNumber(await result.locator('strong').innerText()), (rps[2] + rps[3]) / 2);
       await measure('HTTP latency');
       assert.equal(await page.locator('[data-server]').count(), 6);
       await workload.selectOption('greet/1000');
@@ -482,9 +488,19 @@ describe('exported site interactive UI (Playwright)', () => {
         return (values[2] + values[3]) / 2;
       };
       const compare = async values => {
-        assertValue(parseFloat((await cell.innerText()).replaceAll(',', '')), median(values));
+        assertValue(chartNumber(await cell.innerText()), median(values));
       };
       await compare(rows('paced').map(r => Number(r.first_p50_ms)));
+      await page.getByRole('button', { name: 'macOS', exact: true }).click();
+      const mac = csv.filter(r => r.platform === 'macos' && r.build === 'go' && r.scenario === 'paced')
+        .map(r => Number(r.first_p50_ms));
+      const result = page.locator('[data-server="go"]');
+      assertValue(chartNumber(await result.locator('strong').innerText()), median(mac));
+      const range = (await result.locator(':scope > span:last-child').textContent()).match(/[\d.]+/g).map(Number);
+      assert.equal(range.length, 2);
+      assertValue(range[0], Math.min(...mac));
+      assertValue(range[1], Math.max(...mac));
+      await page.getByRole('button', { name: 'Linux', exact: true }).click();
       await workload.selectOption('gap');
       await metric.selectOption('p99');
       await compare(rows('paced').map(r => Number(r.gap_p99_ms)));
@@ -505,8 +521,7 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.match(await note.innerText(), /Throughput/);
       await page.setViewportSize({ width: 320, height: 640 });
       await noOverflow();
-      const rates = await page.locator('[data-server] strong').evaluateAll(cells =>
-        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
+      const rates = await valuesOnChart(page);
       assert.equal(rates.length, 6);
       assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
       const burst = clients => rows('burst', clients).map(r => r.events / r.seconds);
@@ -534,6 +549,8 @@ describe('exported site interactive UI (Playwright)', () => {
       await noOverflow();
       assert.ok(!new URL(page.url()).searchParams.has('clients'));
       await compare(rows('cancel').map(r => Number(r.p50_ms)));
+      assert.deepEqual((await page.locator('main thead th').allTextContents()).slice(-3),
+        ['Cancelled', 'Interrupted', 'Completed']);
       for (const tr of await page.locator('main tbody tr').all()) {
         const values = await tr.locator('td').allTextContents();
         assert.equal(values.map(Number).reduce((a, b) => a + b), 144);

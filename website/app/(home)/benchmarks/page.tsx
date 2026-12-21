@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
 import { basePath, benchmarkCsv, benchmarkDate, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig, streamingCsv } from '@/lib/shared';
-import { builds, repeats, streamPlan } from './cases';
+import { builds, repeats, streamLoads, streamPlan } from './cases';
 import { Explorer } from './chart';
 import { measurements } from './measurements';
+import { streamMeasurements } from './stream-measurements';
 import styles from './benchmarks.module.css';
 
 export const metadata: Metadata = {
@@ -15,7 +16,8 @@ export const metadata: Metadata = {
 };
 
 export default function BenchmarksPage() {
-  const results = measurements();
+  const results = { ...measurements(), ...streamMeasurements() };
+  const loads = new Intl.ListFormat('en', { type: 'disjunction' });
   const source = `https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${benchmarkEdition}`;
   return (
     <div className={styles.page}>
@@ -141,15 +143,16 @@ export default function BenchmarksPage() {
             and include timer and scheduling delays on both sides.
           </p>
           <p>
-            For throughput, 1, 8 or 32 clients shared {streamPlan.burst.calls} calls, each sending {streamPlan.burst.updates} updates
+            For throughput, {loads.format(streamLoads('burst'))} clients shared {streamPlan.burst.calls} calls, each sending {streamPlan.burst.updates} updates
             without a pause. For the greeting test, the client scheduled {streamPlan.mixed.greetings} calls at
-            100 per second with 0, 8 or 32 streams open. Each stream sent {streamPlan.mixed.updates} updates
+            {streamPlan.mixed.ratePerSecond} per second with {loads.format(streamLoads('mixed'))} streams open. Each stream sent {streamPlan.mixed.updates} updates
             with {streamPlan.pauseMs} ms pauses. Greeting latency starts at the actual send.
           </p>
           <p>
-            For cancellation the client closed {streamPlan.cancel.calls} responses after update {streamPlan.cancel.closeAfter}.
+            For cancellation the tool paused {streamPlan.pauseMs} ms after each update.
+            The client closed {streamPlan.cancel.calls} responses after update {streamPlan.cancel.closeAfter}.
             Each handler reported its exit through a separate pipe. The timer includes
-            delivery of that signal. A handler that checks cancellation between updates
+            delivery of the exit message. A handler that checks cancellation between updates
             may finish later than one whose sleep can be interrupted. The test measures
             handler exit. It cannot tell when the OS freed the socket or memory.
           </p>
@@ -159,8 +162,8 @@ export default function BenchmarksPage() {
           <p>
             For <strong>streaming</strong>, group rows by platform, build, scenario and clients.
             In <code>paced</code> and <code>burst</code>, <code>p50_ms</code> measures median stream duration.
-            Paced runs also report first-event times and gaps. <code>bunched</code> counts gaps under 5 ms,
-            and <code>late</code> counts gaps over 40 ms. For burst throughput divide <code>events</code> by <code>seconds</code>.
+            Paced runs also report first-event times and gaps. <code>bunched</code> counts gaps under {streamPlan.paced.bunchedMs} ms,
+            and <code>late</code> counts gaps over {streamPlan.paced.lateMs} ms. For burst throughput divide <code>events</code> by <code>seconds</code>.
           </p>
           <p>
             In <code>mixed</code>, <code>clients</code> counts open streams. Latency measures greetings,

@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isHttp } from './cases';
 
 // Both exports use a fixed set of unquoted labels followed by numeric columns.
-// Empty values are allowed only for metrics that the scenario did not measure.
+// The third label names the mode or scenario. Only standard runs have repeated and HTTP fields.
 export function readRuns<K extends string>(
   file: string, label: string, labels: string[], fields: Record<K, string>,
 ) {
@@ -20,7 +21,7 @@ export function readRuns<K extends string>(
       const text = cells[i + labels.length].trim();
       const needed = fields[name] === 'all' || fields[name] === mode ||
         (fields[name] === 'repeated' && mode !== 'cold') ||
-        (fields[name] === 'http' && (mode === 'rate' || mode === 'ramp'));
+        (fields[name] === 'http' && isHttp(mode));
       const n = Number(text);
       if (needed !== (text !== '') || !Number.isFinite(n) || n < 0) {
         throw new Error(`Invalid ${label} ${name} in ${at}`);

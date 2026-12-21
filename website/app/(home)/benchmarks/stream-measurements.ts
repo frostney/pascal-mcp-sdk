@@ -1,7 +1,7 @@
 import { readRuns } from './read-runs';
 import { streamingCsv } from '@/lib/shared';
 import { builds, groupId, repeats, streamPlan, streaming, streamLoads, systems, type Build, type StreamTest, type System } from './cases';
-import { distribution, type Results, type Summary } from './summary';
+import { distribution, sum, type Results, type Summary } from './summary';
 
 // First event and gap measurements come from the same paced streams.
 const fields = {
@@ -53,16 +53,15 @@ function parseFile() {
 }
 
 function summarize(id: Build, runs: Run[], task: StreamTest): Summary {
-  const sum = (key: keyof Run) => runs.reduce((total, r) => total + r[key], 0);
   const range = (key: keyof Run) => distribution(runs.map(r => r[key]));
   if (task === 'first') return { id, p50: range('first_p50_ms'), p95: range('first_p95_ms') };
   if (task === 'gap') {
     return { id, p50: range('gap_p50_ms'), p95: range('gap_p95_ms'), p99: range('gap_p99_ms'),
-      gaps: { bunched: sum('bunched'), late: sum('late') } };
+      gaps: { bunched: sum(runs, 'bunched'), late: sum(runs, 'late') } };
   }
   const row: Summary = { id, p50: range('p50_ms'), p95: range('p95_ms') };
   if (task === 'cancel') {
-    row.exits = { cancelled: sum('cancelled'), interrupted: sum('interrupted'), completed: sum('completed') };
+    row.exits = { cancelled: sum(runs, 'cancelled'), interrupted: sum(runs, 'interrupted'), completed: sum(runs, 'completed') };
   } else {
     row.p99 = range('p99_ms');
     row.peak = distribution(runs.map(r => r.peak_kib / 1024));

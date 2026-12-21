@@ -21,7 +21,7 @@ import { visit } from 'unist-util-visit';
 import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
 import { parseJsonDocument } from '../lib/json-tree.mjs';
-import edition from '../lib/benchmark.json' with { type: 'json' };
+const edition = JSON.parse(fs.readFileSync(new URL('../lib/benchmark.json', import.meta.url), 'utf8'));
 
 // Mirrors basePath, siteUrl, benchmarksRoute and docsContentRoute in lib/shared.ts.
 const basePath = '/pascal-mcp-sdk';
