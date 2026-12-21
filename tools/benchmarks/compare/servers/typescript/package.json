@@ -1,0 +1,11 @@
+{
+  "name": "bench-typescript",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "4.3.6"
+  }
+}

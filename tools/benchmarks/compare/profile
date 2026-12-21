@@ -1,0 +1,16 @@
+set -euo pipefail
+umask 077
+if [ ! -f ../inputs.json ] || [ ! -d sdk/source/units ]; then
+  echo "Start from a fresh stage with bash run.sh." >&2
+  exit 2
+fi
+export BENCH="$PWD"
+mkdir -p "$BENCH"/{home,bin,dl,tmp,toolchains,logs}
+export GOTOOLCHAIN=local CARGO_TARGET_DIR="$BENCH/tmp/ctarget"
+export UV_CACHE_DIR="$BENCH/tmp/uv" UV_PYTHON_INSTALL_DIR="$BENCH/toolchains/python" UV_LINK_MODE=copy UV_NO_PROGRESS=1
+if [ "$(uname -s)" = Linux ]; then
+  export HOME="$BENCH/home" XDG_CACHE_HOME="$BENCH/home/cache" XDG_CONFIG_HOME="$BENCH/home/config" TMPDIR="$BENCH/tmp"
+  export PATH="$BENCH/toolchains/rust/bin:$BENCH/toolchains/go/bin:$BENCH/b18/bin:$PATH"
+else
+  export PATH="$BENCH/toolchains/node/bin:$PATH"
+fi

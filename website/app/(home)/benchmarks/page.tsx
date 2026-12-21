@@ -24,7 +24,10 @@ export default function BenchmarksPage() {
       <div className={styles.intro}>
         <p>
           Compare two Free Pascal builds with TypeScript, Python, Go and Rust.
-          Each machine ran all six servers with the same client and inputs.
+          All six used the same client and inputs on each machine.{' '}
+          <a href={`https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${gitConfig.branch}/tools/benchmarks`}>
+            Run the benchmarks
+          </a>{' '}locally.
         </p>
         <a href={`${basePath}${benchmarkCsv}`} download>
           <Download size={16} aria-hidden="true" />

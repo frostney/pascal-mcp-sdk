@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+. ./profile
+for tool in node npm go rustc cargo uv; do
+  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 2; }
+done
+check_version() {
+  case "$1" in
+    *"$2"*) printf '%s\n' "$1" ;;
+    *) printf 'Expected %s, found %s\n' "$2" "$1" >&2; exit 2 ;;
+  esac
+}
+check_version "$(node -v)" v26.13.0
+check_version "$(go version)" 'go1.27.5 '
+check_version "$(rustc -V)" 'rustc 1.100.1 '
+(cd servers/go && go build -buildvcs=false -mod=readonly -trimpath -ldflags="-s -w" -o "$BENCH/bin/bench_go" .)
+(cd servers/typescript && npm ci --no-audit --no-fund && node -p "require('./node_modules/@modelcontextprotocol/server/package.json').version")
+(cd servers/python && uv sync --frozen --python 3.13.18 && .venv/bin/python -c "import importlib.metadata as im,sys; assert sys.version_info[:3]==(3,13,18); assert im.version('mcp')=='2.3.0';print(sys.version)")
+(cd servers/rust && cargo build -j 6 --release --locked && cp "$CARGO_TARGET_DIR/release/bench-rust" "$BENCH/bin/bench_rust")
+echo PEERS_READY

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+. ./profile
+test "$(uname -sm)" = 'Linux x86_64'
+test "$(pwd)" = "$BENCH" && test -f ../inputs.json
+env_json_get() { python3 -c 'import sys,json;print(json.load(open("protocol/ENVIRONMENT.json"))[sys.argv[1]])' "$1"; }
+log_info() { echo "$@"; }
+log_err() { echo "$@" >&2; }
+CURL_BIN="$(command -v curl)"
+TAR_BIN="$(command -v tar)"
+SHA256SUM_BIN="$(command -v sha256sum)"
+"$CURL_BIN" -fsSL https://raw.githubusercontent.com/frostney/fpc-toolchain/a343f7fbc25068322f9cb2486c76b175096f9f2a/scripts/install.sh -o "$BENCH/dl/install.sh"
+printf '%s  %s\n' 86d9349fbd5d2355d54700a0479cbaf6eab8022c31a35e63a965118839dc78f0 "$BENCH/dl/install.sh" | "$SHA256SUM_BIN" -c -
+bash "$BENCH/dl/install.sh" --root "$BENCH/b18" --sums-sha256 "$(cat b18-sums.sha)" 3.3.1-b18
+install_fpc_release_manual() {
+  local ver="$1"
+  local url="$2"
+  local expected_sha="$3"
+  local prefix="$4"
+
+  local archive="${BENCH}/dl/fpc-${ver}.x86_64-linux.tar"
+  local stage="${BENCH}/tmp/fpc-${ver}-unpack"
+  local parts="${stage}/parts"
+
+  log_info "Downloading and validating FPC ${ver} release..."
+  "${CURL_BIN}" -fsSL -o "$archive" "$url"
+  printf '%s  %s\n' "$expected_sha" "$archive" | "${SHA256SUM_BIN}" -c -
+
+  mkdir -m 0700 -p "$parts" "$prefix"
+
+  "${TAR_BIN}" -xf "$archive" -C "$stage" "fpc-${ver}.x86_64-linux/binary.x86_64-linux.tar"
+  "${TAR_BIN}" -xf "${stage}/fpc-${ver}.x86_64-linux/binary.x86_64-linux.tar" -C "$parts"
+
+  if [[ ! -f "${parts}/base.x86_64-linux.tar.gz" ]]; then
+    log_err "Unexpected FPC ${ver} binary archive layout (missing base.x86_64-linux.tar.gz)."
+    exit 1
+  fi
+
+  local part
+  for part in "${parts}"/*.tar.gz; do
+    "${TAR_BIN}" -xzf "$part" -C "$prefix"
+  done
+
+  if [[ ! -x "${prefix}/lib/fpc/${ver}/ppcx64" ]]; then
+    log_err "FPC ${ver} manual extraction missing ${prefix}/lib/fpc/${ver}/ppcx64"
+    exit 1
+  fi
+
+  ln -sf "../lib/fpc/${ver}/ppcx64" "${prefix}/bin/ppcx64"
+  "${prefix}/bin/fpcmkcfg" \
+    -d "basepath=${prefix}/lib/fpc/\$fpcversion" \
+    -o "${prefix}/fpc.cfg" >/dev/null
+
+  rm -rf "$stage" "$archive"
+}
+# Extract the release directly to avoid writing a user-wide FPC configuration.
+install_fpc_release_manual \
+  "3.2.4" \
+  "https://downloads.freepascal.org/fpc/dist/3.2.4/x86_64-linux/fpc-3.2.4.x86_64-linux.tar" \
+  "$(env_json_get fpc_324_archive_sha256)" \
+  "${BENCH}/toolchains/fpc-3.2.4"
+
+# Go
+GO_SHA="$(env_json_get go_archive_sha256)"
+GO_TAR="${BENCH}/dl/go1.27.5.linux-amd64.tar.gz"
+log_info "Downloading and validating Go 1.27.5..."
+"${CURL_BIN}" -fsSL -o "$GO_TAR" "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz"
+printf '%s  %s\n' "$GO_SHA" "$GO_TAR" | "${SHA256SUM_BIN}" -c -
+"${TAR_BIN}" -xzf "$GO_TAR" -C "${BENCH}/toolchains"
+rm -f "$GO_TAR"
+
+# Rust (standalone archive unpacked inside isolated HOME/XDG/TMPDIR)
+RUST_SHA="$(env_json_get rust_archive_sha256)"
+RUST_TAR="${BENCH}/dl/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+RUST_STAGE="${BENCH}/tmp/rust-unpack"
+log_info "Downloading and validating Rust 1.100.1..."
+"${CURL_BIN}" -fsSL -o "$RUST_TAR" "https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+printf '%s  %s\n' "$RUST_SHA" "$RUST_TAR" | "${SHA256SUM_BIN}" -c -
+mkdir -m 0700 -p "$RUST_STAGE"
+"${TAR_BIN}" -xJf "$RUST_TAR" -C "$RUST_STAGE"
+"${RUST_STAGE}/rust-1.100.1-x86_64-unknown-linux-gnu/install.sh" \
+  --prefix="${BENCH}/toolchains/rust" \
+  --disable-ldconfig \
+  --without=rust-docs,rust-docs-json-preview,clippy-preview,rustfmt-preview,rust-analyzer-preview \
+  >/dev/null
+rm -rf "$RUST_STAGE" "$RUST_TAR"
+
+go version; rustc -V; cargo -V; node -v
+command -v uv; command -v npm

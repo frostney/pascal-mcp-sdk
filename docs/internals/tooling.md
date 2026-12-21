@@ -51,11 +51,9 @@ lwpt duplication       # CI gate: clones vs the [duplication] ceiling
 Runtime: **FPC-shipped packages only — RTL, fpjson, fcl-base
 (`base64`), and fcl-web confined to `MCP.Transport.HTTP`. Nothing
 else** ([ADR-0003](https://github.com/frostney/pascal-mcp-sdk/blob/main/docs/adr/0003-zero-third-party-runtime-dependencies.md)).
-This is a hard constraint (AGENTS.md); it is what makes the library
-trivially vendorable and the no-lwpt path a one-liner. Dev-time: lwpt's `testing` package only.
-Any other dev-time package, such as duetto's `cli` should an app ever
-need real flag parsing (`mcpdemo`/`mcpsmoke` deliberately have none),
-is a future decision: it needs maintainer approval and an ADR first.
+SDK tests use lwpt's `testing` package. The [server benchmarks](#server-benchmarks)
+keep their own tools and lockfiles outside the SDK build. Adding a dependency
+requires maintainer approval and a recorded decision.
 
 ## Hooks — lefthook
 
@@ -313,6 +311,13 @@ is an expected skip (#139), since the suite skips it whatever the
 server does.
 Only the HTTP binding is covered: the stdio binding is not exercised
 here.
+
+## Server benchmarks
+
+[Run the benchmarks locally](https://github.com/frostney/pascal-mcp-sdk/tree/main/tools/benchmarks)
+against a release tag with one Pascal compiler or all six builds.
+The scripts stage the SDK outside the checkout. For a website update,
+use the full results from both machines. Keep the raw traces local.
 
 ## Website — website/
 

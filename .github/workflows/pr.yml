@@ -112,6 +112,10 @@ jobs:
         if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt agents --check
 
+      - name: Check benchmark staging and CSV export offline
+        if: matrix.name == 'linux-x64'
+        run: python3 -B -m unittest discover -s tools/benchmarks
+
       - name: Check independent CLI and testing pins
         if: matrix.name == 'linux-x64'
         run: bash .github/scripts/test-lwpt-version.sh
