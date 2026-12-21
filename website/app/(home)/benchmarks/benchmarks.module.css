@@ -45,8 +45,11 @@
 
 .edition, .caption, .platforms, .note, .fallback {
   color: var(--muted);
-  font-size: .875rem;
   line-height: 1.55;
+}
+
+.edition, .platforms, .note, .fallback {
+  font-size: .875rem;
 }
 
 .edition, .label small, .row strong, .range, .connections {
@@ -319,7 +322,7 @@
   cursor: pointer;
 }
 
-@media (max-width: 48rem) {
+@media (width < 48rem) {
   .page { padding-inline: .875rem; }
   .platforms span { font-size: .8rem; }
   .modes { border: 0; margin-top: 1rem; }
@@ -339,7 +342,6 @@
   .axis, .row { grid-template-columns: 6.5rem 1fr 4.25rem; gap: .55rem; }
   .axis > :last-child { display: none; }
   .range { grid-column: 2 / -1; font-size: .75rem; }
-  .range::before { content: 'Range '; }
   .label small { display: block; font-size: .757rem; }
   .row { min-height: 4.125rem; row-gap: 0; padding: .35rem 0; }
   .label { grid-row: 1 / 3; }
@@ -353,16 +355,24 @@
   .label { grid-row: auto; }
   .label small { display: inline; }
   .track, .scale { grid-column: 1 / -1; grid-row: 2; }
-  .scale { margin: .7rem 1rem .2rem; }
-  .track { margin: .5rem 1rem .4rem; }
+  .scale { margin: .7rem .6rem .2rem; }
+  .track { margin: .5rem .6rem .4rem; }
   .range { grid-column: 1 / -1; font-size: .73rem; }
-  .scale { margin-inline: .6rem; }
-  .track { margin-inline: .6rem; }
   .connections { font-size: .735rem; }
   .connections :is(th, td) { overflow-wrap: anywhere; max-width: 25vw; }
 }
 
 .fallback { display: none; }
+
+/* The static export cannot know which comparison a shared URL selects. */
+@media (scripting: enabled) {
+  .explorer[data-pending='true'] { visibility: hidden; }
+  .explorer[data-pending='true']::before {
+    content: 'Loading comparison…';
+    position: absolute;
+    visibility: visible;
+  }
+}
 
 @media (scripting: none) {
   .os, .filters, .modes { display: none; }

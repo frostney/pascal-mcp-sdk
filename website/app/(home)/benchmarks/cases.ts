@@ -52,8 +52,24 @@ export type System = keyof typeof systems;
 export type Build = keyof typeof builds;
 export type Metric = 'p50' | 'p95' | 'p99' | 'rps' | 'rss' | 'peak';
 
+export const policies = { default: 'Allow reuse', fresh: 'Always open new' };
+export const repeats = 6;
+
+export function isHttp(mode: string) {
+  return mode === 'ramp' || mode === 'rate';
+}
+
+export function isLaunch(mode: Mode, task: string) {
+  return mode === 'cold' || (mode === 'memory' && (task === 'startup' || task === 'loaded'));
+}
+
+export function runCount(mode: Mode, task: string) {
+  if (!isLaunch(mode, task)) return repeats;
+  return task === 'startup' || task === 'greet' ? 24 : 12;
+}
+
 export function groupId(system: System, mode: Mode, test: string, policy: string) {
-  if (mode === 'memory' && (test === 'startup' || test === 'loaded')) {
+  if (mode === 'memory' && isLaunch(mode, test)) {
     return [system, 'cold', test === 'startup' ? 'greet' : 'full', '', ''].join('/');
   }
   const [task, load = ''] = test.split('/');

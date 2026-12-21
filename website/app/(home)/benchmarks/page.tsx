@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Download } from 'lucide-react';
-import { basePath, siteUrl } from '@/lib/shared';
+import { basePath, benchmarksRoute, siteUrl } from '@/lib/shared';
+import { repeats } from './cases';
 import { Explorer } from './chart';
 import { measurements } from './measurements';
 import styles from './benchmarks.module.css';
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
   title: 'MCP server benchmarks',
   description:
     'Compare Pascal MCP SDK 6.0.0 on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup time, tool calls, HTTP and memory on macOS and Linux.',
-  alternates: { canonical: `${siteUrl}/benchmarks/` },
+  alternates: { canonical: `${siteUrl}${benchmarksRoute}/` },
 };
 
 export default function BenchmarksPage() {
@@ -54,7 +55,11 @@ export default function BenchmarksPage() {
             Pascal used <a href="https://github.com/frostney/pascal-mcp-sdk/tree/6.0.0">SDK 6.0.0</a> with
             FPC 3.2.4 and <a href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18">3.3.1+18</a>,
             both compiled with
-            {' '}<code>-O3 -dPRODUCTION -CX -XX -Xs</code>. The other servers used TypeScript
+            {' '}<code>-O3 -dPRODUCTION -CX -XX -Xs</code>. We kept <code>-O3</code> to match
+            earlier measurements. The SDK shipping guide uses <code>-O4</code>.
+          </p>
+          <p>
+            The other servers used TypeScript
             SDK 2.5.0 on Node.js 26.13.0, Python SDK 2.3.0 on Python 3.13.18,
             Go SDK 1.9.1 with Go 1.27.5 and rmcp 3.15.0 with Rust 1.100.1 in release mode.
           </p>
@@ -72,7 +77,7 @@ export default function BenchmarksPage() {
             and the tool list. Files could already be in the operating system cache.
           </p>
           <p>
-            Tool calls used six processes per build and workload. Each process handled
+            Tool calls used {repeats} processes per build and workload. Each process handled
             1,000 greetings or searches, 250 recording analyses, 150 medium images,
             60 large images or 50 three-call sequences after warmup. Sequence time adds
             the three round trips. All warm stdio tests loaded the seven tools and fixtures.
@@ -87,7 +92,7 @@ export default function BenchmarksPage() {
           <p>
             For repeated calls, we sorted successful timings in each run and used the
             observation at zero-based index <code>floor(p × (n − 1))</code> for percentile
-            {' '}<code>p</code>. The dot shows the median of the six run values.
+            {' '}<code>p</code>. The dot shows the median of the {repeats} run values.
             For launch measurements it shows the median across all launches. We average the two middle values for
             an even number of runs.
           </p>
@@ -103,7 +108,7 @@ export default function BenchmarksPage() {
             On macOS we also spaced out batches to let client ports free up.
           </p>
           <p>
-            Each build ran six batches per setting. Throughput divides successful calls
+            Each build ran {repeats} batches per setting. Throughput divides successful calls
             by elapsed time including the last replies. These short batches measure bursts.
             The client also spends time checking each reply between requests.
           </p>
@@ -126,7 +131,9 @@ export default function BenchmarksPage() {
           </p>
           <p>
             Times are in milliseconds and memory is in KiB. Divide by 1,024 for MiB.
-            For repeated calls, <code>peak_kib</code> is the largest of the initial
+            For startup, <code>peak_kib</code> is the larger of the reading after the
+            first greeting and the OS high-water mark at exit.
+            For repeated calls, it is the largest of the initial
             reading (<code>rss_kib</code>), the last reading (<code>after_kib</code>) and
             the OS high-water mark (<code>exit_peak_kib</code>).
             For HTTP reuse, divide the sum of <code>reused</code> by the sum of

@@ -4,7 +4,7 @@ import { codeToHtml } from 'shiki';
 import { LogoMark } from '@/components/logo';
 import { TerminalCast } from '@/components/terminal-cast';
 import { castSize, docsCast } from '@/lib/remark-casts.mjs';
-import { basePath, gitConfig, siteUrl } from '@/lib/shared';
+import { basePath, benchmarksRoute, gitConfig, siteUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
   title: { absolute: 'pascal-mcp-sdk — Build an MCP server in Pascal' },
@@ -97,7 +97,7 @@ export default async function HomePage() {
           <Link href="/docs" className="rounded-full border px-5 py-2.5 font-medium">
             Documentation
           </Link>
-          <Link href="/benchmarks" className="rounded-full border px-5 py-2.5 font-medium">
+          <Link href={benchmarksRoute} className="rounded-full border px-5 py-2.5 font-medium">
             Benchmarks
           </Link>
           <a

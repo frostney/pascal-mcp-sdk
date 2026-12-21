@@ -1,6 +1,6 @@
 import type { Node, Root } from 'fumadocs-core/page-tree';
 import { absoluteUrl, getPageMarkdownUrl, pageDescription, source } from '@/lib/source';
-import { appName, description } from '@/lib/shared';
+import { appName, benchmarksRoute, description } from '@/lib/shared';
 
 export const revalidate = false;
 
@@ -54,6 +54,7 @@ export async function GET() {
     `## ${String(tree.name)}`,
     '',
     ...top,
+    `- ${link('MCP server benchmarks', absoluteUrl(benchmarksRoute + '/'))}`,
     `- ${link('All of the documentation in one file', absoluteUrl('/llms-full.txt'))}`,
     '',
     ...sections,

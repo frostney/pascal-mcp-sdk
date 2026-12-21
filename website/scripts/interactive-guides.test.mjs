@@ -337,21 +337,22 @@ describe('exported site interactive UI (Playwright)', () => {
       await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
       const download = await page.getByRole('link', { name: /Download all runs/ }).getAttribute('href');
       const file = served(download);
-      const [, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => line.split(','));
+      const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
+      const rows = lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
       assert.equal(rows.length, 2 * (24 + 12 + 6 * (6 + 2 * 8)) * 6);
       // Each build must complete the workload sizes described in the methods.
       const warm = { greet: 1000, search: 1000, events: 250, png: 150, large: 60, sequence: 50 };
       const ramp = { greet: 5000, search: 3000, events: 1000, png: 500 };
-      for (const [platform, build, mode, task, , load, run, ok, failed] of rows) {
+      for (const {platform, build, mode, task, load, run, ok, failed} of rows) {
         const expected = { cold: 1, warm: warm[task], ramp: ramp[task], rate: Number(load) * 5 };
         assert.equal(Number(ok) + Number(failed), expected[mode], [platform, build, mode, task, run].join('/'));
       }
       assert.equal(await page.getByRole('main').count(), 1);
       for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
         await page.getByRole('button', { name: os, exact: true }).click();
-        const values = rows.filter(([system, build, mode, task]) =>
-          system === platform && build === 'pascal324' && mode === 'cold' && task === 'greet'
-        ).map(row => Number(row[10])).sort((a,b) => a - b);
+        const values = rows.filter(row =>
+          row.platform === platform && row.build === 'pascal324' && row.mode === 'cold' && row.task === 'greet'
+        ).map(row => Number(row.first_ms)).sort((a,b) => a - b);
         assert.equal(values.length, 24);
         const cell = page.locator('[data-server="pascal324"] strong');
         const median = (values[11] + values[12]) / 2;
@@ -367,6 +368,9 @@ describe('exported site interactive UI (Playwright)', () => {
       await page.getByRole('combobox', { name: 'Workload', exact: true }).selectOption('greet/1000');
       await page.getByRole('combobox', { name: 'Connections', exact: true }).selectOption('fresh');
       await page.getByRole('combobox', { name: 'Metric', exact: true }).selectOption('p95');
+      const status = page.locator('main [aria-live="polite"]');
+      assert.equal(await status.textContent(),
+        'Linux · HTTP latency · 1,000 greetings/s · 95th percentile · Always open new');
       await page.reload({ waitUntil: 'networkidle' });
       assert.equal(await page.getByRole('combobox', { name: 'Workload', exact: true }).inputValue(), 'greet/1000');
       assert.equal(await page.getByRole('combobox', { name: 'Connections', exact: true }).inputValue(), 'fresh');
@@ -375,6 +379,8 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.deepEqual(await page.locator('main tbody tr td:last-child').allTextContents(), Array(6).fill('0%'));
       await page.setViewportSize({ width: 320, height: 720 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const row = await page.locator('li[data-server]').first().ariaSnapshot();
+      assert.equal(row.match(/Range/g)?.length, 1);
       for (const [mode, task, metric, title] of [
         ['Tool calls', 'sequence', 'p95', '95th percentile response time'],
         ['HTTP load', 'greet/32', 'rps', 'Successful calls per second'],

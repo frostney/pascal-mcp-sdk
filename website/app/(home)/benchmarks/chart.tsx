@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { builds, groupId, modes, systems, tests, type Metric, type Mode, type System } from './cases';
+import {
+  builds, groupId, isHttp, isLaunch, modes, policies, repeats, runCount, systems, tests,
+  type Metric, type Mode, type System,
+} from './cases';
 import type { Results, Summary } from './measurements';
 import styles from './benchmarks.module.css';
 
@@ -33,6 +36,7 @@ const description: Record<string, string> = {
 };
 
 type Selection = { system: System; mode: Mode; task: string; metric: Metric; fresh: boolean };
+type PlottedRow = Summary & { value: Summary['p50'] };
 const initial: Selection = { system: 'macos', mode: 'cold', task: 'greet', metric: 'p50', fresh: false };
 
 function selectMode(mode: Mode) {
@@ -64,10 +68,10 @@ function title(mode: Mode, metric: Metric, launch: boolean) {
   return metrics[metric] + ' response time';
 }
 
-function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: Metric; mode: Mode; launch: boolean }) {
+function RangeChart({ rows, metric, mode, launch }: { rows: PlottedRow[]; metric: Metric; mode: Mode; launch: boolean }) {
   const more = metric === 'rps';
-  const low = Math.min(...rows.map((row) => row[metric].low));
-  const high = Math.max(...rows.map((row) => row[metric].high));
+  const low = Math.min(...rows.map((row) => row.value.low));
+  const high = Math.max(...rows.map((row) => row.value.high));
   const log = high / low > 10;
   const start = log ? Math.floor(Math.log10(low)) : 0;
   // Round linear axes out to two significant digits so the middle label
@@ -79,7 +83,6 @@ function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: M
     ? Array.from({length: end - start + 1}, (_, i) => 10 ** (start + i))
     : [0, end / 2, end];
   const unit = more ? 'calls/s' : metric === 'rss' || metric === 'peak' ? 'MiB' : 'ms';
-  const http = mode === 'ramp' || mode === 'rate';
   return (
     <figure className={styles.figure}>
       <figcaption className={styles.heading}>
@@ -96,7 +99,7 @@ function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: M
       </div>
       <ol>
         {rows.map((row) => {
-          const v = row[metric];
+          const v = row.value;
           const left = position(v.low);
           const [name, version] = builds[row.id];
           return (
@@ -107,15 +110,15 @@ function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: M
                 <b style={{ left: position(v.median) + '%' }} />
               </div>
               <strong>{format(v.median)} <span className="sr-only">{unit}</span></strong>
-              <span className={styles.range}><span className="sr-only">Range </span>{format(v.low)}–{format(v.high)} <span className="sr-only">{unit}</span></span>
+              <span className={styles.range}><span className="md:sr-only">Range </span>{format(v.low)}–{format(v.high)} <span className="sr-only">{unit}</span></span>
             </li>
           );
         })}
       </ol>
       <p className={styles.caption}>
-        Each dot marks the median. Lines span the full range across {launch ? 'all launches' : 'the six runs'}.
+        Each dot marks the median. Lines span the full range across {launch ? 'all launches' : `the ${repeats} runs`}.
         {' '}{log ? 'Log scale. Each tick is 10× the previous value.' : 'Linear scale.'}
-        {http && ' Connection reuse and failures appear below.'}
+        {isHttp(mode) && ' Connection reuse and failures appear below.'}
       </p>
     </figure>
   );
@@ -131,7 +134,7 @@ function percentage(value: number | null) {
 function Connections({ rows }: { rows: Summary[] }) {
   return (
     <table className={styles.connections}>
-      <caption>HTTP requests across six runs</caption>
+      <caption>HTTP requests across {repeats} runs</caption>
       <thead>
         <tr><th scope="col">Server</th><th scope="col">Successful</th><th scope="col">Failed</th><th scope="col">Reused</th></tr>
       </thead>
@@ -150,13 +153,11 @@ function Connections({ rows }: { rows: Summary[] }) {
 }
 
 function taskNote(mode: Mode, task: string, metric: Metric) {
-  if (mode === 'memory' && (task === 'startup' || task === 'loaded')) {
-    return task === 'startup' ? '24 launches with just the greeting tool.' :
-      '12 launches with the catalog, event logs, PNGs and all seven tools.';
-  }
-  if (mode === 'cold') {
-    return 'Start a new process, discover the server, list its tools and get the first greeting over stdio. ' +
-      (task === 'greet' ? '24 launches per build.' : '12 launches per build, including loading the catalog, event logs and PNGs.');
+  if (isLaunch(mode, task)) {
+    const count = runCount(mode, task);
+    const start = mode === 'cold' ? 'Start a new process, discover the server, list its tools and get the first greeting over stdio. ' : '';
+    return start + `${count} launches per build` + (task === 'loaded' || task === 'full'
+      ? ', including loading the catalog, event logs and PNGs.' : ' with just the greeting tool.');
   }
   if (mode === 'memory' && metric === 'rss') {
     return 'All seven tools are loaded. The client has listed them over stdio and has yet to call the selected tool.';
@@ -166,16 +167,23 @@ function taskNote(mode: Mode, task: string, metric: Metric) {
 }
 
 export function Explorer({ results }: { results: Results }) {
-  const [selection, setSelection] = useState(initial);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const pendingLink = useRef<number | undefined>(undefined);
-  const { system, mode, task, metric, fresh } = selection;
+  const current = selection ?? initial;
+  const { system, mode, task, metric, fresh } = current;
   const host = systems[system];
-  const launch = mode === 'cold' || (mode === 'memory' && (task === 'startup' || task === 'loaded'));
-  const http = mode === 'ramp' || mode === 'rate';
+  const workloads: Record<string, string> = tasks[mode];
+  const launch = isLaunch(mode, task);
+  const http = isHttp(mode);
   const policy = fresh ? 'fresh' : 'default';
-  const rows = [...results[groupId(system, mode, task, policy)]].sort((a, b) =>
-    (metric === 'rps' ? -1 : 1) * (a[metric].median - b[metric].median)
-  );
+  const metricLabel = (m: Metric) => m === 'rss' && launch ? 'After first greeting' : metrics[m];
+  const summary = [host.name, modes[mode], workloads[task], metricLabel(metric)];
+  if (http) summary.push(policies[policy]);
+  const rows = results[groupId(system, mode, task, policy)].map((row) => {
+    const value = row[metric];
+    if (!value) throw new Error(`Missing ${metric} for ${mode}/${task}`);
+    return { ...row, value };
+  }).sort((a, b) => (metric === 'rps' ? -1 : 1) * (a.value.median - b.value.median));
 
   useEffect(() => {
     const restore = () => {
@@ -191,7 +199,7 @@ export function Explorer({ results }: { results: Results }) {
   }, []);
 
   function choose(change: Partial<Selection>) {
-    const next = { ...selection, ...change };
+    const next = { ...current, ...change };
     setSelection(next);
     const previous = window.location.href;
     const url = new URL(previous);
@@ -199,11 +207,11 @@ export function Explorer({ results }: { results: Results }) {
     url.searchParams.set('view', next.mode);
     url.searchParams.set('task', next.task);
     url.searchParams.set('metric', next.metric);
-    if (next.fresh && (next.mode === 'rate' || next.mode === 'ramp')) url.searchParams.set('connections', 'fresh');
+    if (next.fresh && isHttp(next.mode)) url.searchParams.set('connections', 'fresh');
     else url.searchParams.delete('connections');
 
-    // WebKit can reject rapid history writes. Keep the chart responsive and
-    // retry only the latest choice, backing off for up to 31 seconds.
+    // WebKit can reject rapid history writes (https://bugs.webkit.org/show_bug.cgi?id=156115).
+    // Retry only the latest choice, backing off for up to 31 seconds.
     window.clearTimeout(pendingLink.current);
     function saveLink(delay: number) {
       if (window.location.href !== previous) return;
@@ -220,7 +228,7 @@ export function Explorer({ results }: { results: Results }) {
   }
 
   return (
-    <div className={styles.explorer}>
+    <div className={styles.explorer} data-pending={selection === null}>
       <div className={styles.platforms}>
         <div className={styles.os} role="group" aria-label="Operating system">
           {(Object.keys(systems) as System[]).map((key) => (
@@ -249,14 +257,14 @@ export function Explorer({ results }: { results: Results }) {
         <label>
           Workload
           <select value={task} onChange={e => choose({task: e.target.value})}>
-            {Object.entries(tasks[mode]).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+            {Object.entries(workloads).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
         </label>
         {choices[mode].length > 1 && (
           <label>
             Metric
             <select value={metric} onChange={e => choose({metric: e.target.value as Metric})}>
-              {choices[mode].map((m) => <option key={m} value={m}>{m === 'rss' && launch ? 'After first greeting' : metrics[m]}</option>)}
+              {choices[mode].map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}
             </select>
           </label>
         )}
@@ -264,17 +272,16 @@ export function Explorer({ results }: { results: Results }) {
           <label>
             Connections
             <select value={policy} onChange={e => choose({fresh: e.target.value === 'fresh'})}>
-              <option value="default">Allow reuse</option>
-              <option value="fresh">Always open new</option>
+              {Object.entries(policies).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select>
           </label>
         )}
       </div>
-      <div aria-live="polite" aria-atomic="true">
-        <span className="sr-only">{host.name} · {modes[mode]} · {task} {http && policy}</span>
-        <p className={styles.note}>{taskNote(mode, task, metric)}</p>
-        <RangeChart rows={rows} metric={metric} mode={mode} launch={launch} />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {summary.join(' · ')}
       </div>
+      <p className={styles.note}>{taskNote(mode, task, metric)}</p>
+      <RangeChart rows={rows} metric={metric} mode={mode} launch={launch} />
       {http && (
         <>
           <Connections rows={rows} />

@@ -322,10 +322,16 @@ The project site (<https://frostney.github.io/pascal-mcp-sdk/>) is a
 record: landing page + docs site in one deployment, `basePath`
 `/pascal-mcp-sdk`, built-in search, **no analytics**.
 
-- **The site renders the repository's `docs/` tree directly** — no
-  curated second copy; only landing-page content and glue live under
-  `website/`. Repo-only records under `docs/` (the ADRs) are excluded
-  in `website/lib/source.ts`.
+- **The site renders `docs/` directly.** `website/lib/source.ts` excludes
+  the repository's ADRs. The homepage and benchmark explorer live in
+  `website/app/(home)/`.
+- **Benchmarks** use one row per server process in
+  `website/public/benchmarks/6.0.0.csv`. In `app/(home)/benchmarks/`,
+  `cases.ts` defines the builds, workloads and run counts.
+  `measurements.ts` checks the columns, values and coverage at build
+  time and rejects missing or unexpected runs. For a new edition, keep
+  the old CSV available, point the loader at the new file and update
+  the cases, methods, date and tests together.
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading
