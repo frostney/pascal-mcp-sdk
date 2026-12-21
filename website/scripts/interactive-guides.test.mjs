@@ -447,7 +447,7 @@ describe('exported site interactive UI (Playwright)', () => {
   });
 
   test('Streaming charts use the selected workload, concurrency and CSV, including after reload', async () => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
     await wireRoutes(context);
     const page = await context.newPage();
     const errors = [];
@@ -482,9 +482,22 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.ok(await page.getByText(/Target interval/).isVisible());
       await workload.selectOption('burst');
       assert.equal(await metric.inputValue(), 'eps');
+      // Native selects can truncate their text without reporting scroll overflow.
+      assert.ok(await metric.evaluate(select => {
+        const width = select.offsetWidth;
+        select.style.width = 'max-content';
+        const natural = select.offsetWidth;
+        select.style.removeProperty('width');
+        return width >= natural;
+      }), 'Events per second fits at phone width');
+      const note = page.locator('main table + p');
+      assert.match(await note.innerText(), /Throughput/);
       await compare(rows('burst', '32').map(r => r.events / r.seconds));
       await page.getByRole('combobox', { name: 'Clients', exact: true }).selectOption('8');
+      await metric.selectOption('p95');
+      assert.match(await note.innerText(), /Stream duration/);
       await metric.selectOption('peak');
+      assert.match(await note.innerText(), /Peak memory/);
       await compare(rows('burst', '8').map(r => r.peak_kib / 1024));
       await workload.selectOption('mixed');
       await page.getByRole('combobox', { name: 'Open streams', exact: true }).selectOption('0');

@@ -23,6 +23,12 @@ type Props = {
   label: string;
 };
 
+function burstNote(metric: Metric) {
+  if (metric === 'peak') return 'Peak memory includes server startup and all 192 calls.';
+  if (metric === 'eps') return 'Each run delivered 12,288 updates. Throughput includes the time to receive all final replies.';
+  return 'Stream duration runs from the start of each call to the arrival of its final reply.';
+}
+
 function details({ current: { mode, system, task, metric }, results, label }: Props): Detail | null {
   if (isHttp(mode)) {
     return {
@@ -60,7 +66,7 @@ function details({ current: { mode, system, task, metric }, results, label }: Pr
     }),
     note: mixed
       ? 'Zero streams gives the baseline. The client checked that each greeting started and finished while every requested stream was sending progress.'
-      : 'Each run delivered 12,288 updates. Throughput includes the time to receive all final replies.',
+      : burstNote(metric),
   };
 }
 
