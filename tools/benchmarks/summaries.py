@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 import export as standard
-from inputs import digest, verify
+from inputs import NODE_VERSION, digest, verify
 from stream.results import require, schedule, summarize, validate
 
 HERE = Path(__file__).resolve().parent
@@ -32,7 +32,7 @@ def inspect(root, platform):
     require(re.fullmatch(r"[0-9a-f]{40}", meta["commit"]), "Invalid source commit")
     require((build["host"], build["arch"]) == PLATFORMS[platform], "Mismatched OS or architecture")
     require(
-        build["node"] == "v26.13.0" and build["inputs"] == digest(root / "inputs.json"),
+        build["node"] == NODE_VERSION and build["inputs"] == digest(root / "inputs.json"),
         "Mismatched build",
     )
     for f in (
@@ -111,9 +111,7 @@ def ordinary(root, platform, build, smoke):
         "servers/python/stream.py": "stream.py",
         "servers/typescript/stream.mjs": "stream.mjs",
     }
-    bins = {
-        "bin/" + name: sha for name, sha in build["binaries"].items() if name.startswith("bench_")
-    }
+    bins = {"bin/" + name: sha for name, sha in build["binaries"].items() if name.startswith("bench_")}
     found = {k: v for k, v in plan["inputs"].items() if k.startswith("bin/")}
     require(found == bins, "Unexpected standard binaries")
     for k, value in plan["inputs"].items():

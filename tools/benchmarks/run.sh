@@ -53,6 +53,16 @@ if [ "$mode" = build ]; then
 fi
 
 [ -f "$base/build.json" ] || fail "Run bash run.sh build before measuring."
+# Check both halves of a combined run before the first server starts.
+case "$mode" in
+  verify|smoke) folders=("$mode" "stream-$mode") ;;
+  standard) folders=(standard) ;;
+  stream) folders=(stream-full) ;;
+  all) folders=(standard stream-full) ;;
+esac
+for folder in "${folders[@]}"; do
+  [ ! -e "$base/results/$folder" ] || fail "Found results/$folder. Stage a fresh directory to repeat the suite."
+done
 . ./profile
 export NODE_BIN="$(command -v node)" NODE_ENV=production HOME="$BENCH/home"
 python3 ../stream/matrix.py check

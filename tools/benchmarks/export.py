@@ -5,7 +5,7 @@ from pathlib import Path
 
 src = Path(__file__).resolve().parent / "compare"
 sys.path.insert(0, str(src / "commands"))
-from plan import filename, matrix, plan_id
+from plan import LABELS as labels, filename, matrix, plan_id
 from run_matrix import digest, validate
 
 
@@ -13,14 +13,6 @@ def at(ms, p):
     return sorted(ms)[int((len(ms) - 1) * p)]
 
 
-labels = {
-    "pascal-3.2.4": "pascal324",
-    "pascal-3.3.1": "pascal331",
-    "rust-3.15.0": "rust",
-    "go-1.9.1": "go",
-    "python-2.3.0": "python",
-    "typescript-2.5.0": "typescript",
-}
 jobs = {
     "greet": "greet",
     "search": "search",

@@ -11,6 +11,4 @@ export UV_CACHE_DIR="$BENCH/tmp/uv" UV_PYTHON_INSTALL_DIR="$BENCH/toolchains/pyt
 if [ "$(uname -s)" = Linux ]; then
   export HOME="$BENCH/home" XDG_CACHE_HOME="$BENCH/home/cache" XDG_CONFIG_HOME="$BENCH/home/config" TMPDIR="$BENCH/tmp"
   export PATH="$BENCH/toolchains/rust/bin:$BENCH/toolchains/go/bin:$BENCH/b18/bin:$PATH"
-else
-  export PATH="$BENCH/toolchains/node/bin:$PATH"
 fi

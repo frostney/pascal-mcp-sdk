@@ -12,8 +12,9 @@ name: PR
 #            build-and-test jobs: one per OS and a second Linux one on
 #            FPC 3.2.4. The linux-x64 leg alone adds
 #            format --check, agents --check, the reference-docs check,
-#            health, duplication and the full FPC 3.3.1 suite. Each platform
-#            checks the optional record API under FPC 3.3.1.
+#            health, duplication, offline benchmark tests and the full
+#            FPC 3.3.1 suite. Each platform checks the optional record API
+#            under FPC 3.3.1.
 #   ci.yml — push to main and manual dispatch: the wider per-arch
 #            matrix as the post-merge confirmation signal.
 #

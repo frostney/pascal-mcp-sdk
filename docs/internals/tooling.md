@@ -136,6 +136,11 @@ The checks a PR needs to merge are listed in
   pins both the action commit and compiler build, verifies `3.3.1+18`,
   runs the unit suites and smoke-tests all apps in development and
   release mode. Update both pins and the expected identity together.
+  The [benchmark installer](../../tools/benchmarks/compare/setup-linux)
+  and [checksum](../../tools/benchmarks/compare/b18-sums.sha) pin the
+  compiler separately so earlier comparisons remain reproducible.
+  When changing the benchmark compiler, update both files, the expected
+  version in `compare/compile` and the benchmark instructions together.
   For the optional record API the same action runs the unit suite and
   the `mcprecords` example in checked and optimized builds on Linux x64,
   macOS arm64 and Windows x64. Post-merge CI adds Linux arm64, macOS
@@ -143,7 +148,9 @@ The checks a PR needs to merge are listed in
   `LC_ALL=C`. The 3.2.x Linux jobs check the diagnostic when a
   consumer imports `MCP.RecordSchema` on an older compiler.
   The `linux-x64` job also runs `lwpt format --check` and
-  `lwpt agents --check`. It uses `bash .github/scripts/test-lwpt-version.sh`
+  `lwpt agents --check`. It tests benchmark staging and CSV calculations
+  offline with `python3 -B -m unittest discover -s tools/benchmarks`.
+  It uses `bash .github/scripts/test-lwpt-version.sh`
   to check the updater can read the current manifest and handle CLI
   and library versions that differ. The reference check in
   `.github/scripts/test-reference-docs.sh` exercises
@@ -314,7 +321,7 @@ here.
 
 ## Server benchmarks
 
-[Run the benchmarks locally](https://github.com/frostney/pascal-mcp-sdk/tree/main/tools/benchmarks)
+[Run the benchmarks locally](../../tools/benchmarks/)
 against a release tag with one Pascal compiler or all six builds.
 The scripts stage the SDK outside the checkout. For a website update,
 use the full results from both machines. Keep the raw traces local.

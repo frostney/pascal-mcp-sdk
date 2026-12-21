@@ -3,7 +3,15 @@
 import hashlib
 import json
 
-TARGETS = ("pascal-3.2.4", "pascal-3.3.1", "rust-3.15.0", "typescript-2.5.0", "go-1.9.1", "python-2.3.0")
+LABELS = {
+    "pascal-3.2.4": "pascal324",
+    "pascal-3.3.1": "pascal331",
+    "rust-3.15.0": "rust",
+    "typescript-2.5.0": "typescript",
+    "go-1.9.1": "go",
+    "python-2.3.0": "python",
+}
+TARGETS = tuple(LABELS)
 WARM = {
     "greet": (50, 1000),
     "search": (50, 1000),
@@ -44,19 +52,20 @@ def matrix(smoke=False):
     for server, n in [("greet", 24), ("full", 12)]:
         for i in range(1 if smoke else n):
             add("cold", i, order(TARGETS, i, (i // 6) % 2), "cold", "greet", server=server)
-    for kind, targets, jobs in [("warm", TARGETS, WARM)]:
-        for i in range(1 if smoke else RUNS):
-            for j, (w, counts) in enumerate(order(list(jobs.items()), 3 * i, i % 2)):
-                wu, it = (2, 4) if smoke else counts
-                add(
-                    kind,
-                    i,
-                    order(targets, list(jobs).index(w) + i, list(jobs).index(w) % 2),
-                    kind,
-                    w,
-                    warmup=wu,
-                    iterations=it,
-                )
+    workloads = list(WARM)
+    for i in range(1 if smoke else RUNS):
+        for w in order(workloads, 3 * i, i % 2):
+            warmup, iterations = (2, 4) if smoke else WARM[w]
+            index = workloads.index(w)
+            add(
+                "warm",
+                i,
+                order(TARGETS, index + i, index % 2),
+                "warm",
+                w,
+                warmup=warmup,
+                iterations=iterations,
+            )
     cases = []
     for kind, loads in [("ramp", RAMP), ("rate", RATE)]:
         for w, levels in loads.items():
@@ -64,7 +73,7 @@ def matrix(smoke=False):
                 for conn in ("default", "fresh"):
                     cases.append((kind, w, level, conn))
     for i in range(1 if smoke else RUNS):
-        for j, case in enumerate(order(cases, 17 * i, i % 2)):
+        for case in order(cases, 17 * i, i % 2):
             kind, w, level, conn = case
             block = f"http-{i + 1}"
             if kind == "ramp":

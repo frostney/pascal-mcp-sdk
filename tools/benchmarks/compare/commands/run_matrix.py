@@ -34,20 +34,13 @@ def digest(path):
 
 def artifacts(bench):
     paths = [p for p in (bench / "bin").glob("bench_*") if p.is_file()]
-    for root in ["driver", "servers", "fixtures", "commands", "sdk"]:
-        for ref in (ROOT / root).rglob("*"):
-            if set(ref.parts) & {"node_modules", ".venv", ".git", "target", "__pycache__"}:
-                continue
-            if not ref.is_file() or "__pycache__" in ref.parts or ref.name.startswith("."):
-                continue
-            path = bench / ref.relative_to(ROOT)
-            check(
-                path.is_file() and digest(ref) == digest(path),
-                f"Build input differs from package: {ref.relative_to(ROOT)}",
-            )
-            paths.append(path)
-    binary = {str(p.relative_to(bench)): digest(p) for p in sorted(paths)}
-    return binary
+    for folder in ("driver", "servers", "fixtures", "commands", "sdk"):
+        for parent, dirs, names in os.walk(bench / folder):
+            dirs[:] = [
+                d for d in dirs if d not in {"node_modules", ".venv", ".git", "target", "__pycache__"}
+            ]
+            paths.extend(Path(parent) / name for name in names if not name.startswith("."))
+    return {str(p.relative_to(bench)): digest(p) for p in sorted(paths)}
 
 
 def utcnow():
@@ -175,12 +168,6 @@ def measure(bench, raw, cell, errorlog):
         )
         return json.loads(result.stdout)
 
-    if kind == "dispatch":
-        wu, it = str(cell["warmup"]), str(cell["iterations"])
-        counts = (
-            ["--dispatch-warmup", wu, "--dispatch-iters", it] if name.startswith("go-") else [wu, it]
-        )
-        return run(server + ["--dispatch-bench", w] + counts)
     if kind in ("warm", "cold"):
         sizes = (
             ["--reps", "1"]
@@ -226,7 +213,10 @@ def validate(cell, m):
     )
     n, kind = m["ok"], cell["kind"]
     if kind in ("ramp", "rate"):
-        check(m["acquisitions"] >= n and 0 <= m["reused"] <= m["acquisitions"], "connection accounting")
+        check(
+            m["acquisitions"] >= n and 0 <= m["reused"] <= m["acquisitions"],
+            "connection accounting",
+        )
         check(cell["conn"] != "fresh" or m["reused"] == 0, "fresh connection reused")
         for phase in (m, m["warmup"]):
             types = phase["error_types"]
@@ -249,12 +239,6 @@ def validate(cell, m):
         check(
             m["samples"][0]["total_ttfr_ms"] > 0 and m["samples"][0]["idle_rss_kb"] > 0,
             "invalid cold timing or RSS",
-        )
-    elif kind == "dispatch":
-        check(n == cell["iterations"] == len(m["latencies_us"]), "dispatch count")
-        check(
-            abs(sum(m["latencies_us"]) / 1000 - m["elapsed_dispatch_ms"]) < n * 0.00001 + 0.02,
-            "dispatch counter",
         )
     elif kind == "rate":
         check(n + m["errors"] == round(cell["load"] * cell["duration_s"]), "incomplete schedule")
@@ -310,9 +294,13 @@ def main():
     )
     check(not (a.smoke and a.block), "split only the full run")
     bench, raw = a.bench_dir.resolve(), (a.out_dir / "raw").resolve()
-    check(ROOT not in raw.parents or ROOT / "output" in raw.parents, "use isolated outputs")
     check(
-        Path(os.environ["HOME"]).is_relative_to(bench), "use the isolated environment in run_matrix.sh"
+        bench == ROOT and not raw.is_relative_to(bench),
+        "use the staged benchmark directory and separate outputs",
+    )
+    check(
+        Path(os.environ["HOME"]).is_relative_to(bench),
+        "use the isolated environment in bash run.sh",
     )
     contract = json.loads((raw / "contracts.json").read_text())
     check(

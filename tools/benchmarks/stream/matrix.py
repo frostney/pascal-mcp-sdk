@@ -14,10 +14,10 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 ROOT = BASE / "compare"
 sys.path[:0] = [str(BASE), str(ROOT / "commands")]
-from results import BUILDS, require, schedule, validate
+from stream.results import BUILDS, require, schedule, validate
 from run_matrix import machine
 
-from inputs import digest, verify
+from inputs import NODE_VERSION, digest, verify
 
 
 def commands():
@@ -62,7 +62,7 @@ def snapshot():
             "edited staged server",
         )
     node = subprocess.check_output([commands()["typescript"][0], "-v"], text=True).strip()
-    require(node == "v26.13.0", "wrong Node runtime")
+    require(node == NODE_VERSION, "wrong Node runtime")
     return dict(
         host=host[0], arch=host[1], node=node, inputs=digest(BASE / "inputs.json"), binaries=hashes
     )
@@ -72,6 +72,21 @@ def write(path, payload):
     with path.open("x") as f:
         json.dump(payload, f, indent=2, allow_nan=False)
         f.write("\n")
+
+
+def stop_trial(proc):
+    """Terminate the driver and its server, draining both pipes after a timeout."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        if sig == signal.SIGTERM:
+            try:
+                return proc.communicate(timeout=6)
+            except subprocess.TimeoutExpired:
+                continue
+    return proc.communicate()
 
 
 def trial(folder, plan, smoke):
@@ -88,19 +103,20 @@ def trial(folder, plan, smoke):
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+    timed_out = False
     try:
         raw, err = proc.communicate(timeout=105)
-    finally:
-        if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-                proc.communicate(timeout=6)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        raw, err = stop_trial(proc)
+        err += b"\nStreaming trial timed out after 105 seconds.\n"
+    except BaseException:
+        stop_trial(proc)
+        raise
     if err:
         target.with_suffix(".stderr").write_bytes(err)
     try:
+        require(not timed_out, f"Streaming trial timed out. See {target.name}.stderr")
         data = json.loads(raw)
         require(proc.returncode == 0, str(data.get("error", "missing output")))
         validate(plan, data, smoke)

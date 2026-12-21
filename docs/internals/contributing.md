@@ -109,8 +109,10 @@ Three ground rules bound every change (the full set lives in
 the ADRs under
 [docs/adr/](https://github.com/frostney/pascal-mcp-sdk/tree/main/docs/adr)):
 
-- **FreePascal only** — FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode, flags centralised in
-  `MCP.inc`; no second compiled language, no per-unit directives.
+- **Free Pascal for the SDK** — FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode.
+  Keep compiler directives in `MCP.inc`. Other compiled languages are
+  allowed only in the [optional benchmarks](../../tools/benchmarks/)
+  under [ADR-0003](../adr/0003-zero-third-party-runtime-dependencies.md).
 - **Zero third-party runtime dependencies** — FPC-shipped packages
   only: RTL, fpjson, fcl-base (`base64`), and fcl-web confined to
   `MCP.Transport.HTTP`.
@@ -186,7 +188,7 @@ registry.
 
 | Required check | Proves |
 | --- | --- |
-| `build-and-test (…)`, all four | Frozen install, build, tests and smoke checks. Linux also checks both stable releases in the C locale and via plain FPC. The required `linux-x64` job checks formatting, generated docs, pins, reference coverage, health and duplication. It also tests FPC 3.3.1 and runs the smoke checks in both build modes. See [CI](tooling.md#ci). |
+| `build-and-test (…)`, all four | Frozen install, build, tests and smoke checks. Linux also checks both stable releases in the C locale and via plain FPC. The required `linux-x64` job checks formatting, generated docs, pins, reference coverage, health, duplication and the offline benchmark tests. It also tests FPC 3.3.1 and runs the smoke checks in both build modes. See [CI](tooling.md#ci). |
 | `docs` | markdownlint: docs follow `.markdownlint-cli2.jsonc` |
 | `interop` | the official TypeScript clients drive `mcpdemo` and the Tasks tools on `mcpconformance` over stdio and Streamable HTTP |
 | `conformance` | the official conformance suite's 2026-07-28 requirement set, run against `mcpconformance`, still matches `tools/conformance/baseline.json` |

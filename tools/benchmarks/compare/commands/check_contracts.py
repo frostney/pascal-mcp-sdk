@@ -7,8 +7,9 @@ import math
 import sys
 from pathlib import Path
 
+from plan import TARGETS
+
 root = Path(__file__).resolve().parents[1]
-targets = ("pascal-3.2.4", "pascal-3.3.1", "rust-3.15.0", "go-1.9.1", "typescript-2.5.0", "python-2.3.0")
 transports = ("stdio", "http")
 video_variants = {
     "clip_info": "clip_info_dense",
@@ -305,7 +306,7 @@ def main():
     index = {}
     total = 0
     oracle = None
-    for target in targets:
+    for target in TARGETS:
         data = json.loads((a.raw / f"verify_{target}.json").read_text())
         require(data["failed"] == 0 and data["passed"] == 74, target + " failed the driver gate")
         require(len(data["observations"]) == 102, "missing or extra exchange")

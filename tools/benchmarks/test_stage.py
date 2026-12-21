@@ -73,6 +73,27 @@ class BenchmarkInputs(unittest.TestCase):
                 stage.stage(self.repo, version, path, commit)
         self.assertFalse(self.dest.exists())
 
+    def test_repeated_suite_reports_recovery_before_starting_servers(self):
+        stage.stage(self.repo, "6.0.0", self.dest, self.commit)
+        (self.dest / "build.json").write_text("{}")
+        for directory, modes in [
+            ("stream-full", ["stream", "all"]),
+            ("standard", ["standard", "all"]),
+            ("stream-smoke", ["smoke"]),
+            ("verify", ["verify"]),
+        ]:
+            prior = self.dest / "results" / directory
+            prior.mkdir(parents=True)
+            for mode in modes:
+                proc = subprocess.run(
+                    ["bash", "run.sh", mode], cwd=self.dest, capture_output=True, text=True
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("fresh directory", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(list(prior.parent.iterdir()), [prior])
+            prior.rmdir()
+
     def test_invalid_checkout_is_distinct_from_a_missing_tag(self):
         empty = self.root / "empty"
         empty.mkdir()

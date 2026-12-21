@@ -5,6 +5,11 @@ import json
 from pathlib import Path
 
 
+NODE_VERSION = json.loads(
+    (Path(__file__).resolve().parent / "compare/protocol/ENVIRONMENT.json").read_bytes()
+)["node"]
+
+
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
@@ -18,4 +23,5 @@ def verify(base):
 
 
 if __name__ == "__main__":
-    print("Verified inputs for", verify(Path(__file__).resolve().parent)["release"])
+    inputs = verify(Path(__file__).resolve().parent)
+    print("Verified inputs for", inputs["release"], inputs["commit"])

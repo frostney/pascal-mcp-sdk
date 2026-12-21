@@ -61,6 +61,7 @@ cd "$stage"
   Set `FPC324` and `FPC331` to the absolute paths of your FPC 3.2.4 and
   [3.3.1+18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
   launchers with `export`. Each launcher must find its own units.
+  Go, Cargo and npm use their usual download and build caches on macOS.
 
 ### Build and run
 
@@ -88,10 +89,21 @@ working directory. The short run uses separate files. Keep other work off
 the machine during full measurements. On macOS the client waits between
 batches for local ports to become available.
 
+If a run fails or you stop it, keep its logs and any `.failed` or `.stderr`
+files for diagnosis. Repeat the setup in a fresh directory, including
+`provision` on Linux. The exporter rejects incomplete runs.
+
 ### Export the results
 
 Use `--mac` on macOS or `--linux` on Linux. Set `--suite` to the mode you ran.
 Use a new destination each time.
+
+The two CSVs follow different schedules. The standard file measures
+startup and complete calls. The streaming file also records the first
+event, gaps between updates and what happened after a disconnect.
+In cancellation rows, `p99_ms` measures the time from disconnect to
+handler exit. The Pascal handler checks cancellation between 20 ms
+pauses. The other handlers can wake during a pause.
 
 ```sh
 python3 -B "$tools/summaries.py" --suite smoke --mac "$stage/results" \
@@ -124,7 +136,7 @@ directory. Raw results can contain local paths and machine information.
 
 Change `--version` for the short run or set `version` for the full suite.
 Use a fresh directory for each comparison. Fetch a missing tag with
-`git fetch origin tag "$version"`. Each runner prints the resolved commit.
+`git fetch origin tag "$version"`. Each run prints the resolved commit.
 To require a specific commit, pass `--commit` with its full SHA to
 `stage.py` or `quick_pascal.py`. For SDK 6.0.0 the commit is
 `c84cb9b9edfcaf6a1b043252dc164e737383f00f`.
