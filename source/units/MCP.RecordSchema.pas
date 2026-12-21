@@ -1213,15 +1213,14 @@ var
 begin
   if AForInput and ((ATypeInfo = nil) or (ATypeInfo^.Kind <> tkRecord)) then
     raise EMCPSchema.Create('Input schema requires a Pascal record type');
-  // FPC_FULLVERSION cannot distinguish development builds. Probe a
-  // specialization private to this unit so the check cannot determine
-  // field RTTI for a caller's first use of TMCPOptional<T>.
-  if GetAttributeTable(TypeInfo(TMCPOptional<TMCPFieldDesc>)) = nil then
-    raise EMCPSchema.Create('Record tools require generic type attributes. ' +
-      'Use FPC 3.3.1+18 or newer and rebuild all units.');
   HasStrict := False;
   Ctx := TRttiContext.Create;
   try
+    // FPC_FULLVERSION cannot distinguish development builds. A private
+    // type keeps the probe from specializing a caller's optional first.
+    if not HasOptionalMarker(Ctx.GetType(TypeInfo(TMCPOptional<TMCPFieldDesc>))) then
+      raise EMCPSchema.Create('Record tools require generic type attributes. ' +
+        'Use FPC 3.3.1+18 or newer and rebuild all units.');
     Root := CompileValueDesc(Ctx, ATypeInfo, 'root', 0, AForInput,
       AForInput, False, HasStrict);
   finally

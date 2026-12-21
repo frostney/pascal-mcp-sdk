@@ -1204,6 +1204,15 @@ begin
 
     Client := TMCPTestClient.Create(Server);
     try
+      Resp := Client.ListTools;
+      try
+        Expect<string>(FindToolDef(Resp, 'matrix')
+          .FindPath('inputSchema.properties.maxQWordDef.default').AsJSON)
+          .ToBe('18446744073709551615');
+      finally
+        Resp.Free;
+      end;
+
       // Omit all defaulted fields (including full 64-bit MCPUnsignedDefault)
       Resp := Client.CallTool('matrix',
         '{"short5":"ab123","uni":"' + Utf8Payload + '","wide":"' + Utf8Payload +
@@ -1352,7 +1361,9 @@ begin
       ExpectToolText(Client, 'strict_root',
         '{"query":"hi","loose":{"source":"web","ignoredKey":123}}',
         'hi:18446744073709551615:10:1');
-      Expect<Integer>(HandlerCalls).ToBe(1);
+      ExpectToolText(Client, 'strict_root',
+        '{"query":"hi","mask":0}', 'hi:0:10:0');
+      Expect<Integer>(HandlerCalls).ToBe(2);
 
       // Strict root: rejects unknown root key, bad bounds, wrong types, null
       HandlerCalls := 0;
