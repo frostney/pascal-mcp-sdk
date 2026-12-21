@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+. ./profile
+export NODE_BIN="$(command -v node)" PYTHONDONTWRITEBYTECODE=1
+export HOME="$BENCH/home"
+dir="$BENCH/../results/$1"
+case "$2" in
+  verify) python3 commands/verify_fixtures.py "$BENCH/fixtures"; python3 commands/verify_current.py "$dir";;
+  *) python3 commands/run_matrix.py --bench-dir "$BENCH" --out-dir "$dir" --block "$2";;
+esac

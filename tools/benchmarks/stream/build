@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run in a fresh, staged compare/ directory, after the peer dependencies are installed.
+set -euo pipefail
+. ./profile
+src="$BENCH/../stream"
+python3 "$src/matrix.py" prepare
+(cd servers/go && go build -buildvcs=false -mod=readonly -trimpath -ldflags="-s -w" -o "$BENCH/bin/stream_go" ./cmd/stream)
+(cd servers/rust && cargo build -j 4 --release --locked --bin stream && cp "$CARGO_TARGET_DIR/release/stream" "$BENCH/bin/stream_rust")
+(cd "$src/driver" && go test -mod=readonly ./... && go build -buildvcs=false -mod=readonly -trimpath -o "$BENCH/bin/stream_driver" .)

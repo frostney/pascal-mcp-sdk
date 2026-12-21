@@ -3,15 +3,16 @@
 ## Hard Constraints
 
 - **FreePascal only.** FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode, flags centralised in
-  `source/units/MCP.inc`. Do not introduce another compiled language or
-  repeat compiler directives per unit.
+  `source/units/MCP.inc`. Keep compiler directives in that include.
+  The sole exception for other compiled languages is the optional
+  benchmark tooling under `tools/benchmarks/` (ADR-0003).
 - **Zero third-party runtime dependencies.** The library uses only
   packages that ship inside FPC 3.2.2: the RTL, fcl-json (fpjson) and
   fcl-base (`base64`), plus fcl-web, admitted on the same footing and
   confined to `MCP.Transport.HTTP` (ADR-0003 is the authoritative
-  list). lwpt's `testing` package is dev-time;
-  anything beyond that needs explicit maintainer approval with a recorded
-  justification.
+  list). lwpt's `testing` package is dev-time only. ADR-0003 records the
+  approved benchmark dependencies. Further additions require explicit
+  maintainer approval with a recorded justification.
 - **lwpt is the only toolchain entry point** — install, build, test, format
   all go through it. Do not add another build system (no Make/CMake for
   builds) and do not invoke `fpc` directly except as `fpc @lwpt.cfg`.
@@ -59,6 +60,7 @@ then mcpconformance, the way a real client does).
 | `source/apps/` | Programs: `mcpdemo` (example stdio server), `mcpsmoke` (subprocess E2E battery), `mcpconformance` (conformance fixture: the official suite's reference surface, registered through the public API) |
 | `scripts/` | Self-contained `lwpt run` wrappers (`smoke.pas` → runs the built `mcpsmoke`; `conformance.pas` → runs `tools/conformance/run.mjs`) |
 | `tools/` | Cross-implementation checks: `interop-ts/` (official MCP TypeScript clients vs `mcpdemo` and `mcpconformance` over stdio and Streamable HTTP, including legacy and Tasks coverage); `conformance/` (official MCP conformance suite vs `mcpconformance --http`, blocking) |
+| `tools/benchmarks/` | Optional Go clients and Pascal, Go, Rust, TypeScript and Python servers for the benchmark explorer. Stage tagged releases outside the checkout. |
 | `docs/` | Consumer-first tree rendered by the website: `guides/` (introduction, quick start, first conversation, tools, images, schemas, prompts, resources, MCP Apps, Skills, Events, Tasks, configuration, progress and logging, testing, shipping, deployment, troubleshooting, cookbook), `reference/` (public API, gated by `.github/scripts/check-reference-docs.sh`), `internals/` (architecture, contributing, tooling, code style, releasing — contributor pages), `adr/` (decision records, repo-only — excluded from the website), `casts/` (committed terminal recordings served by the site) |
 | `website/` | GitHub Pages homepage, benchmark explorer and CSV downloads, and Fumadocs static export of `docs/`. The site ships separately from the library. |
 

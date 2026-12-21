@@ -40,11 +40,14 @@ lwpt run smoke         # E2E battery
 lwpt format --check    # formatter gate
 ```
 
-Ground rules (the load-bearing ones — reasoning in `docs/adr/`):
-FreePascal only (FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), flags centralised in
-`source/units/MCP.inc`); zero third-party runtime dependencies
-(FPC-shipped packages only: RTL, fpjson, fcl-base, and fcl-web for
-the HTTP transport); `MCP.Server` owns the protocol surface, transports
-move lines only; spec facts are verified against
-[modelcontextprotocol.io](https://modelcontextprotocol.io), never
-recalled.
+Write SDK code in Free Pascal 3.2.2, 3.2.4 or
+[3.3.1 build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
+Keep compiler flags in `source/units/MCP.inc`. Only the optional
+[benchmarks](tools/benchmarks/) use other compiled languages
+([ADR-0003](docs/adr/0003-zero-third-party-runtime-dependencies.md)).
+
+The SDK uses only packages that ship with FPC (RTL, fpjson, fcl-base
+and fcl-web for HTTP). Keep protocol logic in `MCP.Server` and let
+transports move lines. Verify protocol details against
+[modelcontextprotocol.io](https://modelcontextprotocol.io). Never rely
+on memory. See the [architecture decisions](docs/adr/) for the reasoning.

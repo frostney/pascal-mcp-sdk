@@ -14,6 +14,11 @@ consumer our supply chain.
 
 - lwpt's `testing` package is dev-time only; anything beyond needs
   explicit maintainer approval with a recorded justification.
+- The maintainer approved a narrow exception for `tools/benchmarks/`.
+  Reproducing the comparisons requires the same Go clients for all
+  servers and the official Go, Rust, TypeScript and Python SDKs alongside
+  Pascal. Keep the peer dependencies locked there. Build the comparison
+  in a separate directory, outside SDK installation, builds and tests.
 - The Node toolchains in the repo (`tools/interop-ts`, `website/`)
   are contributor/CI tooling and never touch the shipped library.
 - Features that would require a heavier dependency (full JSON-Schema

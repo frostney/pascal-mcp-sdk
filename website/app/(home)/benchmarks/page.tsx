@@ -26,7 +26,10 @@ export default function BenchmarksPage() {
       <div className={styles.intro}>
         <p>
           Compare two Free Pascal builds with TypeScript, Python, Go and Rust.
-          Each machine ran all six servers with the same client and inputs.
+          All six used the same client and inputs on each machine.{' '}
+          <a href={`https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${gitConfig.branch}/tools/benchmarks`}>
+            Run the benchmarks
+          </a>{' '}locally.
         </p>
         <div className={styles.downloads}>
           <a href={`${basePath}${benchmarkCsv}`} download>
@@ -70,6 +73,12 @@ export default function BenchmarksPage() {
             The other servers used TypeScript {builds.typescript[1]} on Node.js 26.13.0,
             Python {builds.python[1]} on Python 3.13.18, Go {builds.go[1]} with Go 1.27.5
             and {builds.rust[1]} with Rust 1.100.1 in release mode.
+          </p>
+          <p>
+            Python ran synchronous tools on worker threads in the standard suite.
+            The streaming suite used async handlers on the event loop.
+            The Python runs disabled bytecode cache writes. Startup includes compiling
+            uncached imports. A server with precompiled dependencies can start faster.
           </p>
           <p>
             The TypeScript HTTP handler reused server instances. The Rust handler checked

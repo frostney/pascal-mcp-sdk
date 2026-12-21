@@ -605,6 +605,13 @@ describe('exported site interactive UI (Playwright)', () => {
         const page = await context.newPage();
         if (javaScriptEnabled) await page.route('**/*.js', route => route.abort());
         await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
+        assert.ok(fs.statSync(path.resolve(websiteDir, '../tools/benchmarks/README.md')).isFile());
+        const runner = page.getByRole('link', { name: 'Run the benchmarks', exact: true });
+        assert.ok(await runner.isVisible());
+        assert.equal(
+          await runner.getAttribute('href'),
+          'https://github.com/frostney/pascal-mcp-sdk/tree/main/tools/benchmarks',
+        );
         assert.equal(await page.locator('[data-server]:visible').count(), 6);
         assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
         assert.ok(await page.getByRole('link', { name: /Standard runs/ }).isVisible());

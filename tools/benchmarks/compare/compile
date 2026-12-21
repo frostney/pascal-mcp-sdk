@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+. ./profile
+if [ "$(uname -s)" = Linux ]; then
+  f324=("$BENCH/toolchains/fpc-3.2.4/bin/fpc" -n @"$BENCH/toolchains/fpc-3.2.4/fpc.cfg")
+  f331=("$BENCH/b18/bin/fpc-3.3.1")
+else
+  f324=("${FPC324:?Set FPC324 to the absolute path of the 3.2.4 launcher}")
+  f331=("${FPC331:?Set FPC331 to the absolute path of the 3.3.1+18 launcher}")
+fi
+build_server(){
+ local name=$1 expected=$2
+ shift 2
+ cd "$BENCH/sdk"
+ actual=$("$@" @lwpt.cfg -iW)
+ if [ "$actual" != "$expected" ]; then
+   printf 'Expected FPC %s, found %s\n' "$expected" "$actual" >&2
+   exit 2
+ fi
+ mkdir -p "$BENCH/tmp/pas-$name"
+ "$@" @lwpt.cfg -B -dPRODUCTION -O3 -CX -XX -Xs -FU"$BENCH/tmp/pas-$name" -o"$BENCH/bin/bench_pascal_$name" "$BENCH/servers/pascal/bench_server.pas" >"$BENCH/logs/build-$name" 2>&1 || { tail -12 "$BENCH/logs/build-$name"; exit 1; }
+ mkdir -p "$BENCH/tmp/stream-$name"
+ "$@" @lwpt.cfg -B -dPRODUCTION -O3 -CX -XX -Xs -FU"$BENCH/tmp/stream-$name" -o"$BENCH/bin/stream_pascal_$name" "$BENCH/../stream/servers/stream.pas" >"$BENCH/logs/stream-$name" 2>&1 || { tail -14 "$BENCH/logs/stream-$name"; exit 1; }
+ echo "$expected OK"
+}
+build_server 324 3.2.4 "${f324[@]}"
+build_server 331 3.3.1+18 "${f331[@]}"
+cd "$BENCH/driver"
+go test -buildvcs=false -mod=readonly ./...
+go build -buildvcs=false -mod=readonly -trimpath -o "$BENCH/bin/bench_driver" .

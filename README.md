@@ -43,6 +43,7 @@ For a larger example, see [mcpdemo](source/apps/mcpdemo.pas) and the
 
 - [Guides and API reference](https://frostney.github.io/pascal-mcp-sdk/docs/)
 - [Compare MCP server performance on macOS and Linux](https://frostney.github.io/pascal-mcp-sdk/benchmarks/)
+- [Run the benchmarks locally](tools/benchmarks/README.md) with one Pascal compiler or all six builds
 - [Protocol coverage](docs/reference/protocol-coverage.md) — both transports
   support `2026-07-28`. Stdio also accepts the classic `initialize` handshake.
 - [Deploy over HTTPS](docs/guides/deployment.md) — deploy a Docker image
