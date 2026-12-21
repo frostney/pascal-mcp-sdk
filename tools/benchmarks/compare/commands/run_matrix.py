@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from plan import BLOCKS, TARGETS, filename, matrix, plan_id
+from plan import BLOCKS, DRIVER_CHECKS, LABELS, NATIVE, TARGETS, filename, matrix, plan_id
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,12 +70,12 @@ def machine():
 
 
 def cmd(bench, t):
-    if t.startswith("typescript"):
+    label = LABELS[t]
+    if label == "typescript":
         return [os.environ["NODE_BIN"], bench / "servers/typescript/server.mjs"]
-    if t.startswith("python"):
+    if label == "python":
         return [bench / "servers/python/.venv/bin/python", bench / "servers/python/server.py"]
-    name = {"pascal-3.2.4": "pascal_324", "pascal-3.3.1": "pascal_331"}.get(t, t.split("-")[0])
-    return [bench / "bin" / ("bench_" + name)]
+    return [bench / "bin" / ("bench_" + NATIVE[label])]
 
 
 def wait_ready(port, proc):
@@ -169,11 +169,9 @@ def measure(bench, raw, cell, errorlog):
         return json.loads(result.stdout)
 
     if kind in ("warm", "cold"):
-        sizes = (
-            ["--reps", "1"]
-            if kind == "cold"
-            else ["--iters", str(cell["iterations"]), "--warmup", str(cell["warmup"])]
-        )
+        sizes = []
+        if kind == "warm":
+            sizes = ["--iters", str(cell["iterations"]), "--warmup", str(cell["warmup"])]
         return run(
             driver + ["--mode", "local-" + kind] + sizes + ["--"] + server + ["--transport", "stdio"]
         )
@@ -213,6 +211,8 @@ def validate(cell, m):
     )
     n, kind = m["ok"], cell["kind"]
     if kind in ("ramp", "rate"):
+        media = m.get("content_type", "").partition(";")[0].strip().lower()
+        check(media == "application/json", "expected a complete HTTP JSON response")
         check(
             m["acquisitions"] >= n and 0 <= m["reused"] <= m["acquisitions"],
             "connection accounting",
@@ -277,6 +277,11 @@ def validate(cell, m):
         check(m["idle_rss_kb"] > 0 and m["peak_rss_kb"] > 0, "missing stdio RSS")
 
 
+def check_home(bench):
+    # A shell can keep /tmp in HOME even when macOS resolves it to /private/tmp.
+    check(Path(os.environ["HOME"]).resolve().is_relative_to(bench), "use the isolated environment in bash run.sh")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--bench-dir", required=True, type=Path)
@@ -298,13 +303,10 @@ def main():
         bench == ROOT and not raw.is_relative_to(bench),
         "use the staged benchmark directory and separate outputs",
     )
-    check(
-        Path(os.environ["HOME"]).is_relative_to(bench),
-        "use the isolated environment in bash run.sh",
-    )
+    check_home(bench)
     contract = json.loads((raw / "contracts.json").read_text())
     check(
-        contract["driver_assertions"] == 444 and set(contract["targets"]) == set(TARGETS),
+        contract["driver_assertions"] == DRIVER_CHECKS and set(contract["targets"]) == set(TARGETS),
         "verify all targets first",
     )
     plan = matrix(a.smoke)

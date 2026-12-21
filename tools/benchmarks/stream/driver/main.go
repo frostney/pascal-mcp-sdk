@@ -214,6 +214,7 @@ func run(ctx context.Context, server []string, r *result, smoke bool) (ret error
 	if err = proc.Start(); err != nil {
 		return err
 	}
+	var readErr error
 	go func() {
 		defer close(exits)
 		scan := bufio.NewScanner(out)
@@ -227,11 +228,22 @@ func run(ctx context.Context, server []string, r *result, smoke bool) (ret error
 			fmt.Sscanf(line, "exit %d %s", &x.id, &x.outcome)
 			exits <- x
 		}
+		readErr = scan.Err()
 	}()
 	defer func() {
 		// A newly spawned server owns no descendant processes.
 		proc.Process.Signal(syscall.SIGTERM)
 		kill := time.AfterFunc(3*time.Second, func() { proc.Process.Kill() })
+		// Wait closes StdoutPipe. Drain it first so a late acknowledgement
+		// cannot be lost, even if the channel filled during shutdown.
+		for range exits {
+			if ret == nil {
+				ret = errors.New("unexpected extra exit acknowledgement")
+			}
+		}
+		if readErr != nil && ret == nil {
+			ret = fmt.Errorf("read exit markers: %w", readErr)
+		}
 		proc.Wait()
 		kill.Stop()
 		if proc.ProcessState != nil {
@@ -243,9 +255,6 @@ func run(ctx context.Context, server []string, r *result, smoke bool) (ret error
 			if ret == nil && !proc.ProcessState.Success() && (!status.Signaled() || status.Signal() != syscall.SIGTERM) {
 				ret = fmt.Errorf("abnormal server exit %v", status)
 			}
-		}
-		if _, ok := <-exits; ok && ret == nil {
-			ret = errors.New("unexpected extra exit acknowledgement")
 		}
 	}()
 	client := &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true},

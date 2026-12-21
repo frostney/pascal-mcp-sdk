@@ -5,12 +5,12 @@ from pathlib import Path
 
 src = Path(__file__).resolve().parent / "compare"
 sys.path.insert(0, str(src / "commands"))
-from plan import LABELS as labels, filename, matrix, plan_id
+from plan import DRIVER_CHECKS, LABELS as labels, filename, matrix, plan_id
 from run_matrix import digest, validate
 
 
-def at(ms, p):
-    return sorted(ms)[int((len(ms) - 1) * p)]
+def at(ordered, p):
+    return ordered[int((len(ordered) - 1) * p)]
 
 
 jobs = {
@@ -34,7 +34,7 @@ def read(p, host, smoke):
     )
     assert len(list((raw / "cells").glob("*.gz"))) == len(plan)
     assert not list((raw / "cells").glob("*.failed"))
-    assert json.load(open(raw / "contracts.json"))["driver_assertions"] == 444
+    assert json.load(open(raw / "contracts.json"))["driver_assertions"] == DRIVER_CHECKS
     if not smoke:
         for k, v in proof["inputs"].items():
             if not k.startswith("bin/"):
@@ -83,7 +83,7 @@ def read(p, host, smoke):
             times = sorted(times)
             for n in (50, 95, 99, 100):
                 field = f"p{n}_ms" if n < 100 else "max_ms"
-                stats[field] = times[int(n / 100 * (len(times) - 1))] / 1e6
+                stats[field] = at(times, n / 100) / 1e6
                 assert abs(summary[field] - stats[field]) < 1e-8, (summary, stats)
             if domain:
                 stats.update(seconds=a["duration_s"], reused=a["reused"], acquisitions=a["acquisitions"])
@@ -92,8 +92,8 @@ def read(p, host, smoke):
                 )
                 if k == "rate":
                     stats.update(
-                        lag_p99_ms=at(a["raw_lag_ns"], 0.99) / 1e6,
-                        scheduled_p99_ms=at(a["raw_schedule_ns"], 0.99) / 1e6,
+                        lag_p99_ms=at(sorted(a["raw_lag_ns"]), 0.99) / 1e6,
+                        scheduled_p99_ms=at(sorted(a["raw_schedule_ns"]), 0.99) / 1e6,
                     )
             stats.update(
                 rss_kib=a["idle_rss_kb"], peak_kib=a["server_peak_kb" if domain else "peak_rss_kb"]

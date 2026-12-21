@@ -12,7 +12,8 @@ from pathlib import Path
 
 import export as standard
 from inputs import NODE_VERSION, digest, verify
-from stream.results import require, schedule, summarize, validate
+from plan import CHECKS_PER_BUILD, EXCHANGES, TRANSPORTS
+from stream.results import COPIES, require, schedule, summarize, validate
 
 HERE = Path(__file__).resolve().parent
 PLATFORMS = {"macos": ("Darwin", "arm64"), "linux": ("Linux", "x86_64")}
@@ -85,17 +86,17 @@ def check_verification(raw):
         require(
             report["mode"] == "verify"
             and report["failed"] == 0
-            and len({c["name"] for c in checks}) == len(checks) == report["passed"] == 74
+            and len({c["name"] for c in checks}) == len(checks) == report["passed"] == CHECKS_PER_BUILD
             and all(c["pass"] is True for c in checks),
             f"Failed driver verification for {name}",
         )
         rows = report["observations"]
-        require(len(rows) == 102, f"Incomplete exchanges for {name}")
-        for transport in ("stdio", "http"):
+        require(len(rows) == EXCHANGES * len(TRANSPORTS), f"Incomplete exchanges for {name}")
+        for transport in TRANSPORTS:
             ids = [row["id"] for row in rows if row["transport"] == transport]
             count = by_transport[transport]["requests"]
             require(
-                count == len(ids) and ids == list(range(1, len(ids) + 1)),
+                EXCHANGES == count == len(ids) and ids == list(range(1, len(ids) + 1)),
                 f"Incomplete {transport} checks for {name}",
             )
 
@@ -105,18 +106,12 @@ def ordinary(root, platform, build, smoke):
     check_verification(path / "raw")
     plan = load(path / "raw/plan.json")
     files = load(root / "inputs.json")["files"]
-    copied = {
-        "servers/go/cmd/stream/main.go": "stream.go",
-        "servers/rust/src/bin/stream.rs": "stream.rs",
-        "servers/python/stream.py": "stream.py",
-        "servers/typescript/stream.mjs": "stream.mjs",
-    }
     bins = {"bin/" + name: sha for name, sha in build["binaries"].items() if name.startswith("bench_")}
     found = {k: v for k, v in plan["inputs"].items() if k.startswith("bin/")}
     require(found == bins, "Unexpected standard binaries")
     for k, value in plan["inputs"].items():
         if k not in bins:
-            name = "stream/servers/" + copied[k] if k in copied else "compare/" + k
+            name = "stream/servers/" + COPIES[k] if k in COPIES else "compare/" + k
             require(files[name] == value, "Mismatched source " + k)
     try:
         yield from standard.read(path, platform, smoke)

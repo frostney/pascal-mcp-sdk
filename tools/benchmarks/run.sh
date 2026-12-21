@@ -2,7 +2,7 @@
 # Launch from the directory made by stage.py.
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")"
+cd -P "$(dirname "$0")"
 base="$PWD"
 export PYTHONDONTWRITEBYTECODE=1
 unset PYTHONOPTIMIZE

@@ -48,5 +48,6 @@ Keep compiler flags in `source/units/MCP.inc`. Only the optional
 
 The SDK uses only packages that ship with FPC (RTL, fpjson, fcl-base
 and fcl-web for HTTP). Keep protocol logic in `MCP.Server` and let
-transports move lines. Check protocol details against
-[modelcontextprotocol.io](https://modelcontextprotocol.io).
+transports move lines. Verify protocol details against
+[modelcontextprotocol.io](https://modelcontextprotocol.io). Never rely
+on memory. See the [architecture decisions](docs/adr/) for the reasoning.

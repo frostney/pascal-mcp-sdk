@@ -2,7 +2,6 @@
 """Prepare a fresh benchmark directory from a local SDK release tag."""
 
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -15,8 +14,10 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from inputs import digest
+
 HERE = Path(__file__).resolve().parent
-# The SDK is archived separately. Never bring build caches or previous runs along.
+# List files explicitly so local helpers and macOS metadata never change a run's identity.
 SOURCES = (
     "run.sh",
     "export.py",
@@ -28,18 +29,26 @@ SOURCES = (
     "compare/setup-linux",
     "compare/profile",
     "compare/run",
-    "compare/commands/*.py",
-    "compare/driver/*.go",
+    "compare/commands/check_contracts.py",
+    "compare/commands/plan.py",
+    "compare/commands/run_matrix.py",
+    "compare/commands/verify_current.py",
+    "compare/commands/verify_fixtures.py",
+    "compare/driver/bench_driver.go",
+    "compare/driver/bench_driver_test.go",
     "compare/driver/go.mod",
-    "compare/servers/pascal/*.pas",
-    "compare/servers/go/*.go",
+    "compare/driver/stats_darwin.go",
+    "compare/driver/stats_linux.go",
+    "compare/servers/pascal/bench_server.pas",
+    "compare/servers/go/main.go",
     "compare/servers/go/go.mod",
     "compare/servers/go/go.sum",
     "compare/servers/python/server.py",
     "compare/servers/python/pyproject.toml",
     "compare/servers/python/uv.lock",
     "compare/servers/typescript/server.mjs",
-    "compare/servers/typescript/package*.json",
+    "compare/servers/typescript/package.json",
+    "compare/servers/typescript/package-lock.json",
     "compare/servers/rust/src/main.rs",
     "compare/servers/rust/Cargo.toml",
     "compare/servers/rust/Cargo.lock",
@@ -48,8 +57,10 @@ SOURCES = (
     "compare/fixtures/generate_fixtures.py",
     "compare/fixtures/manifest.json",
     "stream/build",
-    "stream/driver/*.go",
     "stream/driver/go.mod",
+    "stream/driver/http.go",
+    "stream/driver/http_test.go",
+    "stream/driver/main.go",
     "stream/matrix.py",
     "stream/results.py",
     "stream/servers/stream.pas",
@@ -58,10 +69,6 @@ SOURCES = (
     "stream/servers/stream.py",
     "stream/servers/stream.mjs",
 )
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def generate_fixtures(base):
@@ -117,7 +124,9 @@ def stage(repo, version, dest, expect=None):
         raise ValueError(
             f"Missing SDK tag {version}. Run git fetch origin tag {version} in your SDK checkout."
         ) from e
-    if expect and expect != commit:
+    if expect is not None and not re.fullmatch(r"[0-9a-f]{40}", expect):
+        raise ValueError("Use a full 40-character lowercase commit SHA with --commit")
+    if expect is not None and expect != commit:
         raise ValueError("Tag differs from the requested commit")
     package = tomllib.loads(git("show", commit + ":lwpt.toml").decode())["package"]
     if package["name"] != "pascal-mcp-sdk" or package["version"] != version:
@@ -127,16 +136,13 @@ def stage(repo, version, dest, expect=None):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         base = Path(tmp) / "staged"
-        for pattern in SOURCES:
-            files = [
-                path for path in HERE.glob(pattern) if path.is_file() and not path.is_symlink()
-            ]
-            if not files:
-                raise ValueError(f"Missing benchmark inputs for {pattern}")
-            for source in files:
-                target = base / source.relative_to(HERE)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+        for name in SOURCES:
+            source = HERE / name
+            if not source.is_file() or source.is_symlink():
+                raise ValueError(f"Missing benchmark input {name}")
+            target = base / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
 
         with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
             for part in tar:

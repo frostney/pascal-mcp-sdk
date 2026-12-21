@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 import export
 from stream import matrix, results
+from run_matrix import check_home, validate
 
 MS = 1_000_000
 
@@ -37,6 +39,7 @@ def standard_sample(cell):
     row.update(
         error_types={},
         timeout_samples=[],
+        content_type="application/json; charset=utf-8",
         acquisitions=count,
         reused=0,
         tree_size=1,
@@ -69,6 +72,26 @@ class Measurements(unittest.TestCase):
         self.assertEqual((len(export.matrix(True)), len(export.matrix())), (108, 1008))
         self.assertEqual((len(results.schedule("smoke")), len(results.schedule("full"))), (48, 288))
         self.assertEqual(set(export.labels.values()), set(results.BUILDS))
+        self.assertEqual(set(matrix.commands()), set(results.BUILDS))
+
+    def test_linked_work_directory_resolves_the_same_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            real = parent / "staged"
+            (real / "home").mkdir(parents=True)
+            alias = parent / "link"
+            alias.symlink_to(real, target_is_directory=True)
+            with patch.dict(os.environ, HOME=str(alias / "home")):
+                check_home(real.resolve())
+                with self.assertRaisesRegex(ValueError, "isolated environment"):
+                    check_home(parent / "other")
+
+    def test_standard_runs_reject_stream_framing(self):
+        cell = next(c for c in export.matrix(True) if c["kind"] == "ramp")
+        observed = standard_sample(cell)
+        observed["content_type"] = "text/event-stream"
+        with self.assertRaisesRegex(ValueError, "HTTP JSON"):
+            validate(cell, observed)
 
     def test_standard_csv(self):
         tmp = tempfile.TemporaryDirectory()
@@ -151,6 +174,17 @@ class Measurements(unittest.TestCase):
         stops[0]["event_ns"].pop()
         with self.assertRaisesRegex(ValueError, "invalid events"):
             row("cancel", 1, stops, recovery)
+
+    def test_full_stream_counts_and_handler_exit(self):
+        rows = [dict(stream(i, [1, 2, 3], 7), closed_ns=4 * MS, exit="cancelled") for i in range(24)]
+        calls = [dict(id=i + 24, start_ns=8 * MS, end_ns=MS) for i in range(24)]
+        data = dict(case="cancel", clients=1, streams=rows, greetings=calls, peak_kib=123)
+        plan = (1, "cancel", 1, "go")
+        row = results.summarize("linux", plan, data, False)
+        self.assertEqual((row["cancelled"], row["p99_ms"], row["events"]), (24, 3, 72))
+        rows.pop()
+        with self.assertRaisesRegex(ValueError, "incomplete request set"):
+            results.validate(plan, data, False)
 
     def test_hung_stream_keeps_diagnostics_and_no_success_file(self):
         plan = (1, "paced", 1, "go")

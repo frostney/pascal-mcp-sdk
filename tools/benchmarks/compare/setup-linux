@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Check prerequisites before creating toolchains or downloading archives.
+for tool in uv node npm curl tar sha256sum; do
+  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 2; }
+done
 . ./profile
 test "$(uname -sm)" = 'Linux x86_64'
 test "$(pwd)" = "$BENCH" && test -f ../inputs.json
@@ -85,4 +89,3 @@ mkdir -m 0700 -p "$RUST_STAGE"
 rm -rf "$RUST_STAGE" "$RUST_TAR"
 
 go version; rustc -V; cargo -V; node -v
-command -v uv; command -v npm

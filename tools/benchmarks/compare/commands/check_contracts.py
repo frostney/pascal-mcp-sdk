@@ -7,10 +7,9 @@ import math
 import sys
 from pathlib import Path
 
-from plan import TARGETS
+from plan import CHECKS_PER_BUILD, EXCHANGES, TARGETS, TRANSPORTS
 
 root = Path(__file__).resolve().parents[1]
-transports = ("stdio", "http")
 video_variants = {
     "clip_info": "clip_info_dense",
     "clip_info_precomputed": "clip_info_precomputed",
@@ -178,10 +177,10 @@ def verify_answers(calls, fix):
     images = []
     sizes = {}
     menus = {}
-    require(len(calls) == 51, "expected 51 responses")
+    require(len(calls) == EXCHANGES, f"expected {EXCHANGES} responses")
     compare(
         [r["method"] for r in calls],
-        ["server/discover", "tools/list"] + ["tools/call"] * 49,
+        ["server/discover", "tools/list"] + ["tools/call"] * (EXCHANGES - 2),
         "protocol sequence",
     )
     compare(
@@ -191,6 +190,9 @@ def verify_answers(calls, fix):
     )
     for row in calls:
         require(row["status"] == 200, "unexpected response status")
+        if row["transport"] == "http":
+            media = row.get("content_type", "").partition(";")[0].strip().lower()
+            require(media == "application/json", "expected HTTP JSON")
         name = row.get("name", "")
         args = row.get("args", {})
         kind = row["class"]
@@ -308,11 +310,11 @@ def main():
     oracle = None
     for target in TARGETS:
         data = json.loads((a.raw / f"verify_{target}.json").read_text())
-        require(data["failed"] == 0 and data["passed"] == 74, target + " failed the driver gate")
-        require(len(data["observations"]) == 102, "missing or extra exchange")
+        require(data["failed"] == 0 and data["passed"] == CHECKS_PER_BUILD, target + " failed the driver gate")
+        require(len(data["observations"]) == EXCHANGES * len(TRANSPORTS), "missing or extra exchange")
         total += data["passed"]
         index[target] = {}
-        for t in transports:
+        for t in TRANSPORTS:
             rows = [x for x in data["observations"] if x["transport"] == t]
             try:
                 require([r["id"] for r in rows] == list(range(1, len(rows) + 1)), "missing request")

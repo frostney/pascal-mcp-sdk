@@ -324,7 +324,9 @@ here.
 [Run the benchmarks locally](../../tools/benchmarks/)
 against a release tag with one Pascal compiler or all six builds.
 The scripts stage the SDK outside the checkout. For a website update,
-use the full results from both machines. Keep the raw traces local.
+use the full results from both machines. Update the tag, commit and
+commands in the [benchmark instructions](../../tools/benchmarks/README.md)
+for each new edition. Keep the raw traces local.
 
 ## Website — website/
 

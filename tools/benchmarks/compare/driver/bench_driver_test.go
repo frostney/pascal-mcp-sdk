@@ -83,3 +83,39 @@ func TestTimeoutClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestStandardFraming(t *testing.T) {
+	for _, ct := range []string{"application/json", "Application/JSON; charset=utf-8"} {
+		raw, err := extractJSONFromHTTP(ct, []byte(" {}\n"))
+		if err != nil || string(raw) != "{}" {
+			t.Fatalf("%q: %v", ct, err)
+		}
+	}
+	for _, ct := range []string{"text/event-stream", "application/jsonp", "text/plain", ""} {
+		if _, err := extractJSONFromHTTP(ct, []byte("data: {}\n\n")); err == nil {
+			t.Fatalf("accepted %q", ct)
+		}
+	}
+}
+
+func TestMalformedRecording(t *testing.T) {
+	r := toolResult{}
+	if validRecording("outside_frame", &r) {
+		t.Fatal("accepted empty result")
+	}
+	r.Content = []contentBlock{{Type: "text", Text: "recording"}}
+	r.StructuredContent = map[string]any{"clicks": 1.0, "usable_clicks": 0.0, "can_zoom_on_click": true}
+	if !validRecording("outside_frame", &r) {
+		t.Fatal("rejected valid recording")
+	}
+	for _, bad := range []any{nil, 1.5, "one", false, []any{}, map[string]any{}} {
+		r.StructuredContent["clicks"] = bad
+		if validRecording("outside_frame", &r) {
+			t.Fatalf("accepted clicks %v", bad)
+		}
+	}
+	r.StructuredContent = map[string]any{"has_sidecar": false, "raw": false, "can_draw_cursor": false, "can_zoom_on_click": false, "reason": 1.0}
+	if validRecording("missing_sidecar", &r) {
+		t.Fatal("accepted numeric reason")
+	}
+}

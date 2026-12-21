@@ -487,6 +487,7 @@ describe('exported site interactive UI (Playwright)', () => {
         const page = await context.newPage();
         if (javaScriptEnabled) await page.route('**/*.js', route => route.abort());
         await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
+        assert.ok(fs.statSync(path.resolve(websiteDir, '../tools/benchmarks/README.md')).isFile());
         const runner = page.getByRole('link', { name: 'Run the benchmarks', exact: true });
         assert.ok(await runner.isVisible());
         assert.equal(

@@ -12,6 +12,13 @@ LABELS = {
     "python-2.3.0": "python",
 }
 TARGETS = tuple(LABELS)
+# Dataset labels and executable stems differ for Pascal compiler versions.
+NATIVE = {"pascal324": "pascal_324", "pascal331": "pascal_331", "go": "go", "rust": "rust"}
+TRANSPORTS = ("stdio", "http")
+CHECKS_PER_BUILD = 37 * len(TRANSPORTS)
+DRIVER_CHECKS = CHECKS_PER_BUILD * len(TARGETS)
+EXCHANGES = 51  # discovery, listing and 49 calls per transport
+
 WARM = {
     "greet": (50, 1000),
     "search": (50, 1000),

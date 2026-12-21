@@ -20,7 +20,6 @@ use rmcp::{
     },
 };
 use serde_json::{Map, Value, json};
-use tokio_util::sync::CancellationToken;
 
 const SIDECAR_EXTENSION: &str = ".video.jsonl";
 const SIDECAR_FORMAT_NAME: &str = "video-events";
@@ -1580,11 +1579,9 @@ async fn main() -> Result<()> {
     let server = BenchServer { state };
 
     if transport == "http" {
-        let ct = CancellationToken::new();
         let mut cfg = StreamableHttpServerConfig::default();
         cfg.legacy_session_mode = false;
         cfg.json_response = true;
-        cfg.cancellation_token = ct.child_token();
         let srv_clone = server.clone();
         let service = StreamableHttpService::new(
             move || Ok(srv_clone.clone()),

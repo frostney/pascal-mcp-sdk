@@ -91,11 +91,8 @@ dependencies = [
  "axum",
  "base64",
  "rmcp",
- "schemars",
- "serde",
  "serde_json",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]

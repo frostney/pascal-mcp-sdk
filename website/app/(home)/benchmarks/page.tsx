@@ -67,6 +67,8 @@ export default function BenchmarksPage() {
             The other servers used TypeScript {builds.typescript[1]} on Node.js 26.13.0,
             Python {builds.python[1]} on Python 3.13.18, Go {builds.go[1]} with Go 1.27.5
             and {builds.rust[1]} with Rust 1.100.1 in release mode.
+            The Python runs disabled bytecode cache writes. Startup includes compiling
+            uncached imports. A server with precompiled dependencies can start faster.
           </p>
           <p>
             The TypeScript HTTP handler reused server instances. The Rust handler checked

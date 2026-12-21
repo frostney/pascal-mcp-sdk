@@ -35,20 +35,9 @@ const (
 
 type fixtureManifest struct {
 	Catalog struct {
-		Count         int `json:"count"`
 		PascalMatches int `json:"pascal_matches"`
-		StreamMatches int `json:"stream_matches"`
 	} `json:"catalog"`
-	Video map[string]struct {
-		MovieFile   string `json:"movie_file"`
-		MovieBytes  int64  `json:"movie_bytes"`
-		SidecarFile string `json:"sidecar_file"`
-	} `json:"video"`
 	Snapshot map[string]struct {
-		File   string `json:"file"`
-		Width  int    `json:"width"`
-		Height int    `json:"height"`
-		Bytes  int    `json:"bytes"`
 		SHA256 string `json:"sha256"`
 	} `json:"snapshot"`
 }
@@ -198,43 +187,12 @@ type contentBlock struct {
 	MimeType string `json:"mimeType"`
 }
 
+// The standard suite measures complete JSON responses. Only the streaming
+// driver accepts event streams, even if the final payload would be identical.
 func extractJSONFromHTTP(contentType string, body []byte) ([]byte, error) {
-	ct := strings.ToLower(contentType)
-	if strings.Contains(ct, "text/event-stream") {
-		// Parse SSE data lines; pick the last JSON-RPC message containing result or error
-		var lastData []byte
-		scanner := bufio.NewScanner(bytes.NewReader(body))
-		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-		var cur bytes.Buffer
-		flush := func() {
-			if cur.Len() > 0 {
-				b := bytes.TrimSpace(cur.Bytes())
-				if len(b) > 0 && b[0] == '{' {
-					cp := make([]byte, len(b))
-					copy(cp, b)
-					lastData = cp
-				}
-				cur.Reset()
-			}
-		}
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				flush()
-				continue
-			}
-			if strings.HasPrefix(line, "data:") {
-				if cur.Len() > 0 {
-					cur.WriteByte('\n')
-				}
-				cur.WriteString(strings.TrimSpace(line[5:]))
-			}
-		}
-		flush()
-		if len(lastData) == 0 {
-			return nil, fmt.Errorf("empty SSE body")
-		}
-		return lastData, nil
+	media, _, _ := strings.Cut(contentType, ";")
+	if !strings.EqualFold(strings.TrimSpace(media), "application/json") {
+		return nil, fmt.Errorf("expected application/json, got %q", contentType)
 	}
 	return bytes.TrimSpace(body), nil
 }
@@ -624,21 +582,22 @@ func summarizeNs(ns []int64) latSummary {
 // Cross-transport record for untimed conformance. Discard all image data
 // after hashing its decoded bytes. No measured latency includes this work.
 type observation struct {
-	Transport string `json:"transport"`
-	ID        int64  `json:"id"`
-	Method    string `json:"method"`
-	Name      string `json:"name,omitempty"`
-	Args      any    `json:"args,omitempty"`
-	HTTP      int    `json:"status"`
-	Size      int    `json:"reply_bytes"`
-	Output    any    `json:"output,omitempty"`
-	Class     string `json:"class"`
+	ContentType string `json:"content_type,omitempty"`
+	Transport   string `json:"transport"`
+	ID          int64  `json:"id"`
+	Method      string `json:"method"`
+	Name        string `json:"name,omitempty"`
+	Args        any    `json:"args,omitempty"`
+	HTTP        int    `json:"status"`
+	Size        int    `json:"reply_bytes"`
+	Output      any    `json:"output,omitempty"`
+	Class       string `json:"class"`
 }
 
 var records []observation
 var expected map[string]toolResult
 
-func capture(label string, id int64, method, name string, args any, raw []byte, code int) error {
+func capture(label, ct string, id int64, method, name string, args any, raw []byte, code int) error {
 	var env rpcEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return err
@@ -646,7 +605,10 @@ func capture(label string, id int64, method, name string, args any, raw []byte, 
 	if env.JSONRPC != "2.0" || env.ID != float64(id) {
 		return fmt.Errorf("reply id/version mismatch on %d", id)
 	}
-	r := observation{label, id, method, name, args, code, len(raw), nil, "success"}
+	r := observation{Transport: label, ID: id, Method: method, Name: name, Args: args, HTTP: code, Size: len(raw), Class: "success"}
+	if label == "http" {
+		r.ContentType = ct
+	}
 	switch {
 	case env.Error != nil:
 		if env.Error.Code != -32602 {
@@ -753,6 +715,39 @@ type checkResult struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// StructuredContent contains the JSON decoder's float64 values. Compare
+// directly so a missing, mistyped or fractional count fails the check.
+func validRecording(name string, result *toolResult) bool {
+	if result.IsError || len(result.Content) != 1 || result.Content[0].Type != "text" {
+		return false
+	}
+	sc := result.StructuredContent
+	switch name {
+	case "sparse":
+		gap, ok := sc["max_sample_gap_seconds"].(float64)
+		return ok && math.Abs(gap-3.5) < 1e-6 && sc["raw"] == true && sc["can_draw_cursor"] == true &&
+			sc["can_zoom_on_click"] == true && sc["clicks"] == 1.0 && sc["usable_clicks"] == 1.0 &&
+			strings.Contains(result.Content[0].Text, "Sample gap 3.5s exceeds 0.5s")
+	case "outside_frame":
+		return sc["clicks"] == 1.0 && sc["can_zoom_on_click"] == true && sc["usable_clicks"] == 0.0
+	case "dense":
+		return sc["pointer_samples"] == 600.0 && sc["clicks"] == 12.0 && sc["usable_clicks"] == 8.0 &&
+			sc["finished"] == true && sc["sidecar_skipped_lines"] == 0.0
+	case "missing_sidecar":
+		reason, _ := sc["reason"].(string)
+		return reason != "" && sc["has_sidecar"] == false && sc["raw"] == false &&
+			sc["can_draw_cursor"] == false && sc["can_zoom_on_click"] == false
+	case "incomplete":
+		return sc["finished"] == false && sc["sidecar_skipped_lines"] == 3.0
+	case "fixed_cursor":
+		return sc["raw"] == false && sc["can_draw_cursor"] == false &&
+			sc["cursor_already_baked"] == true && sc["can_zoom_on_click"] == true
+	case "no_clicks":
+		return sc["can_draw_cursor"] == true && sc["can_zoom_on_click"] == false && sc["clicks"] == 0.0
+	}
+	return false
+}
+
 func runVerifyTransport(label string, callFn func(req []byte, method, toolName string) ([]byte, string, int, error), fixturesDir string, manifest *fixtureManifest) []checkResult {
 	var checks []checkResult
 	var nextID int64 = 1
@@ -768,7 +763,7 @@ func runVerifyTransport(label string, callFn func(req []byte, method, toolName s
 		}
 		raw, ct, code, err := callFn(buildRPC(id, method, params), method, tName)
 		if err == nil {
-			err = capture(label, id, method, tName, params["arguments"], raw, code)
+			err = capture(label, ct, id, method, tName, params["arguments"], raw, code)
 		}
 		return raw, ct, code, err
 	}
@@ -950,46 +945,15 @@ func runVerifyTransport(label string, callFn func(req []byte, method, toolName s
 			rec("video_"+kc, false, fmt.Sprintf("decode errs=%v,%v,%v", d1, d2, d3))
 			continue
 		}
-		b1, _ := json.Marshal(t1.StructuredContent)
-		b2, _ := json.Marshal(t2.StructuredContent)
-		b3, _ := json.Marshal(t3.StructuredContent)
-		same := string(b1) == string(b2) && string(b1) == string(b3) &&
-			t1.Content[0].Text == t2.Content[0].Text && t1.Content[0].Text == t3.Content[0].Text
-
-		sc := t1.StructuredContent
-		semOk := true
-		switch kc {
-		case "sparse":
-			semOk = sc["raw"] == true && sc["can_draw_cursor"] == true && sc["can_zoom_on_click"] == true &&
-				int(sc["clicks"].(float64)) == 1 && int(sc["usable_clicks"].(float64)) == 1 &&
-				math.Abs(sc["max_sample_gap_seconds"].(float64)-3.5) < 1e-6 &&
-				strings.Contains(t1.Content[0].Text, "Sample gap 3.5s exceeds 0.5s")
-		case "outside_frame":
-			semOk = int(sc["clicks"].(float64)) == 1 && sc["can_zoom_on_click"] == true &&
-				int(sc["usable_clicks"].(float64)) == 0
-		case "dense":
-			semOk = int(sc["pointer_samples"].(float64)) == 600 && int(sc["clicks"].(float64)) == 12 &&
-				int(sc["usable_clicks"].(float64)) == 8 && sc["finished"] == true &&
-				int(sc["sidecar_skipped_lines"].(float64)) == 0
-		case "missing_sidecar":
-			semOk = sc["has_sidecar"] == false && sc["raw"] == false && sc["can_draw_cursor"] == false &&
-				sc["can_zoom_on_click"] == false && len(sc["reason"].(string)) > 0
-		case "incomplete":
-			semOk = sc["finished"] == false && int(sc["sidecar_skipped_lines"].(float64)) == 3
-		case "fixed_cursor":
-			semOk = sc["raw"] == false && sc["can_draw_cursor"] == false &&
-				sc["cursor_already_baked"] == true && sc["can_zoom_on_click"] == true
-		case "no_clicks":
-			semOk = sc["can_draw_cursor"] == true && sc["can_zoom_on_click"] == false &&
-				int(sc["clicks"].(float64)) == 0
-		}
-		rec("video_"+kc, same && semOk, fmt.Sprintf("same=%v semOk=%v", same, semOk))
+		same := reflect.DeepEqual(t1, t2) && reflect.DeepEqual(t1, t3)
+		semOK := validRecording(kc, t1)
+		rec("video_"+kc, same && semOK, fmt.Sprintf("same=%v semOk=%v", same, semOK))
 	}
 	// Missing movie -> isError=true
 	raw, _, _, err = doTool("clip_info", map[string]any{"path": filepath.Join(fixturesDir, "video", "does_not_exist.mp4")})
 	if err == nil {
 		tr, _, derr := decodeToolResult(raw)
-		rec("video_missing_movie", derr == nil && tr.IsError && strings.Contains(tr.Content[0].Text, "no such file"), "")
+		rec("video_missing_movie", derr == nil && tr.IsError && len(tr.Content) == 1 && tr.Content[0].Type == "text" && strings.Contains(tr.Content[0].Text, "no such file"), "")
 	} else {
 		rec("video_missing_movie", false, err.Error())
 	}
@@ -1058,128 +1022,65 @@ type coldSample struct {
 	Error            string  `json:"error,omitempty"`
 }
 
-func runLocalCold(cmdArgs []string, workload, fixturesDir string, manifest *fixtureManifest, reps int) map[string]any {
-	samples := make([]coldSample, 0, reps)
-	var discNs, listNs, callNs, totalNs []int64
-	var idleRSS, peakRSS []int64
-	okCount, errCount := 0, 0
-
-	for r := 0; r < reps; r++ {
-		cs := coldSample{Run: r + 1}
-		t0 := time.Now()
-		sess, err := startStdio(cmdArgs)
+// The schedule rotates builds between observations, so each invocation
+// starts exactly one process and records one first result.
+func runLocalCold(cmdArgs []string, workload, fixturesDir string, manifest *fixtureManifest) map[string]any {
+	cs := coldSample{Run: 1}
+	finish := func(err error) map[string]any {
+		ok := 1
 		if err != nil {
+			ok = 0
 			cs.Error = err.Error()
-			errCount++
-			samples = append(samples, cs)
-			continue
 		}
+		cs.OK = err == nil
+		return map[string]any{"mode": "local-cold", "workload": workload, "ok": ok, "errors": 1 - ok, "samples": []coldSample{cs}}
+	}
 
-		// 1. server/discover (zero /proc scanning inside the timed cold-start window)
-		rawDisc, err := sess.call(buildRPC(1, "server/discover", nil), 30*time.Second)
-		tDisc := time.Now()
-		if err != nil {
-			cs.Error = "discover: " + err.Error()
-			sess.close()
-			errCount++
-			samples = append(samples, cs)
-			continue
-		}
-
-		// 2. tools/list
-		tList0 := time.Now()
-		rawList, err := sess.call(buildRPC(2, "tools/list", nil), 30*time.Second)
-		tList1 := time.Now()
-		if err != nil {
-			cs.Error = "list: " + err.Error()
-			sess.close()
-			errCount++
-			samples = append(samples, cs)
-			continue
-		}
-
-		// 3. first verified call
-		req := payloadForWorkload(3, workload, fixturesDir, "cold")
-		tCall0 := time.Now()
-		rawCall, err := sess.call(req, 30*time.Second)
-		tCall1 := time.Now()
-		if err != nil {
-			cs.Error = "call: " + err.Error()
-			sess.close()
-			errCount++
-			samples = append(samples, cs)
-			continue
-		}
-		afterStats := processUsage(sess.cmd.Process.Pid)
+	t0 := time.Now()
+	sess, err := startStdio(cmdArgs)
+	if err != nil {
+		return finish(err)
+	}
+	rawDisc, err := sess.call(buildRPC(1, "server/discover", nil), 30*time.Second)
+	tDisc := time.Now()
+	if err != nil {
 		sess.close()
-		afterStats.PeakRSSKB = peakAtExit(sess)
-
-		// Validate AFTER stopping all timers
-		mode := slices.Index(cmdArgs, "--mode")
-		minimal := mode >= 0 && mode+1 < len(cmdArgs) && cmdArgs[mode+1] == "greet"
-		if err := checkHandshake(rawDisc, rawList, minimal); err != nil {
-			cs.Error = err.Error()
-			errCount++
-			samples = append(samples, cs)
-			continue
-		}
-		if verr := validateWorkloadReply(workload, rawCall, manifest, 3); verr != nil {
-			cs.Error = "validate: " + verr.Error()
-			errCount++
-			samples = append(samples, cs)
-			continue
-		}
-
-		d1 := tDisc.Sub(t0).Nanoseconds()
-		d2 := tList1.Sub(tList0).Nanoseconds()
-		d3 := tCall1.Sub(tCall0).Nanoseconds()
-		dt := tCall1.Sub(t0).Nanoseconds()
-
-		cs.LaunchDiscoverMs = float64(d1) / 1e6
-		cs.ListMs = float64(d2) / 1e6
-		cs.FirstCallMs = float64(d3) / 1e6
-		cs.TotalTTFRMs = float64(dt) / 1e6
-		cs.IdleRSSKB = afterStats.RSSKB
-		cs.PeakRSSKB = afterStats.PeakRSSKB
-		if cs.PeakRSSKB < afterStats.RSSKB {
-			cs.PeakRSSKB = afterStats.RSSKB
-		}
-		cs.Procs = afterStats.Procs
-		cs.OK = true
-		okCount++
-
-		discNs = append(discNs, d1)
-		listNs = append(listNs, d2)
-		callNs = append(callNs, d3)
-		totalNs = append(totalNs, dt)
-		idleRSS = append(idleRSS, cs.IdleRSSKB)
-		peakRSS = append(peakRSS, cs.PeakRSSKB)
-		samples = append(samples, cs)
+		return finish(fmt.Errorf("discover: %w", err))
+	}
+	tList := time.Now()
+	rawList, err := sess.call(buildRPC(2, "tools/list", nil), 30*time.Second)
+	listTime := time.Since(tList)
+	if err != nil {
+		sess.close()
+		return finish(fmt.Errorf("list: %w", err))
 	}
 
-	sort.Slice(idleRSS, func(i, j int) bool { return idleRSS[i] < idleRSS[j] })
-	sort.Slice(peakRSS, func(i, j int) bool { return peakRSS[i] < peakRSS[j] })
-	med := func(a []int64) int64 {
-		if len(a) == 0 {
-			return 0
-		}
-		return a[len(a)/2]
+	req := payloadForWorkload(3, workload, fixturesDir, "cold")
+	tCall := time.Now()
+	rawCall, err := sess.call(req, 30*time.Second)
+	end := time.Now()
+	if err != nil {
+		sess.close()
+		return finish(fmt.Errorf("call: %w", err))
 	}
 
-	return map[string]any{
-		"mode":            "local-cold",
-		"workload":        workload,
-		"reps":            reps,
-		"ok":              okCount,
-		"errors":          errCount,
-		"launch_discover": summarizeNs(discNs),
-		"list":            summarizeNs(listNs),
-		"first_call":      summarizeNs(callNs),
-		"total_ttfr":      summarizeNs(totalNs),
-		"idle_rss_med_kb": med(idleRSS),
-		"peak_rss_med_kb": med(peakRSS),
-		"samples":         samples,
+	// Neither process inspection nor validation belongs in the startup time.
+	stats := processUsage(sess.cmd.Process.Pid)
+	sess.close()
+	cs.PeakRSSKB = max(peakAtExit(sess), stats.RSSKB)
+	cs.IdleRSSKB = stats.RSSKB
+	cs.Procs = stats.Procs
+	cs.LaunchDiscoverMs = float64(tDisc.Sub(t0)) / 1e6
+	cs.ListMs = float64(listTime) / 1e6
+	cs.FirstCallMs = float64(end.Sub(tCall)) / 1e6
+	cs.TotalTTFRMs = float64(end.Sub(t0)) / 1e6
+
+	mode := slices.Index(cmdArgs, "--mode")
+	minimal := mode >= 0 && mode+1 < len(cmdArgs) && cmdArgs[mode+1] == "greet"
+	if err := checkHandshake(rawDisc, rawList, minimal); err != nil {
+		return finish(err)
 	}
+	return finish(validateWorkloadReply(workload, rawCall, manifest, 3))
 }
 
 // ── Mode 3: Local Warm Stdio Calls (one process) ─────────────────────────────
@@ -1439,7 +1340,7 @@ func runHTTPRamp(url string, serverPID int, workload, fixturesDir string, manife
 					raw, perr := extractJSONFromHTTP(ct, body)
 					if perr != nil {
 						atomic.AddInt64(&errCnt, 1)
-						localErrs["sse_parse"]++
+						localErrs["content_type"]++
 						continue
 					}
 					if verr := validateWorkloadReply(workload, raw, manifest, id); verr != nil {
@@ -1585,7 +1486,7 @@ func runHTTPRate(url string, serverPID int, workload, fixturesDir string, manife
 				if perr != nil {
 					atomic.AddInt64(&errCnt, 1)
 					mu.Lock()
-					errTypes["sse_parse"]++
+					errTypes["content_type"]++
 					mu.Unlock()
 					return
 				}
@@ -1660,7 +1561,6 @@ func main() {
 	httpURL := flag.String("url", "", "HTTP endpoint URL")
 	serverPID := flag.Int("server-pid", 0, "server PID for /proc sampling")
 	connMode := flag.String("conn-mode", "default", "default|fresh")
-	reps := flag.Int("reps", 15, "repetitions for local-cold")
 	warmup := flag.Int("warmup", 20, "warmup calls for local-warm and http-ramp")
 	iters := flag.Int("iters", 200, "timed calls for local-warm and http-ramp")
 	concurrency := flag.Int("concurrency", 16, "HTTP ramp concurrency")
@@ -1668,7 +1568,6 @@ func main() {
 	maxInflight := flag.Int("max-inflight", 128, "max inflight requests for http-rate")
 	warmupSec := flag.Float64("warmup-sec", 1.5, "HTTP warmup seconds")
 	durSec := flag.Float64("dur-sec", 5.0, "HTTP measurement seconds")
-	httpPort := flag.Int("http-port", 0, "port for verify mode HTTP test")
 	oracle := flag.String("oracle", "", "optional validated reference file")
 	flag.Parse()
 	if *oracle != "" {
@@ -1742,7 +1641,6 @@ func main() {
 				failed++
 			}
 		}
-		_ = *httpPort
 		out = map[string]any{
 			"mode":   "verify",
 			"passed": passed,
@@ -1750,7 +1648,7 @@ func main() {
 			"checks": allChecks, "observations": records,
 		}
 	case "local-cold":
-		out = runLocalCold(cmdArgs, *workload, *fixturesDir, &manifest, *reps)
+		out = runLocalCold(cmdArgs, *workload, *fixturesDir, &manifest)
 	case "local-warm":
 		out = runLocalWarm(cmdArgs, *workload, *fixturesDir, &manifest, *warmup, *iters)
 	case "http-ramp":

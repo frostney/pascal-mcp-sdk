@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import signal
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,14 +15,15 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 ROOT = BASE / "compare"
 sys.path[:0] = [str(BASE), str(ROOT / "commands")]
-from stream.results import BUILDS, require, schedule, validate
+from stream.results import BUILDS, COPIES, require, schedule, validate
+from plan import NATIVE
 from run_matrix import machine
 
 from inputs import NODE_VERSION, digest, verify
 
 
 def commands():
-    items = {k: [str(ROOT / "bin" / ("stream_" + k.replace("pascal", "pascal_")))] for k in BUILDS}
+    items = {key: [str(ROOT / "bin" / ("stream_" + stem))] for key, stem in NATIVE.items()}
     items["python"] = [
         str(ROOT / "servers/python/.venv/bin/python"),
         str(ROOT / "servers/python/stream.py"),
@@ -30,6 +32,7 @@ def commands():
         os.environ.get("NODE_BIN", "node"),
         str(ROOT / "servers/typescript/stream.mjs"),
     ]
+    require(set(items) == set(BUILDS), "stream server list differs from schedule")
     return items
 
 
@@ -39,27 +42,13 @@ def snapshot():
     if host not in [("Darwin", "arm64"), ("Linux", "x86_64")]:
         raise RuntimeError("Run on native macOS arm64 or Linux x86-64")
     binaries = [
-        "stream_driver",
-        "bench_driver",
-        "bench_pascal_324",
-        "bench_pascal_331",
-        "bench_go",
-        "bench_rust",
-        "stream_pascal_324",
-        "stream_pascal_331",
-        "stream_go",
-        "stream_rust",
+        f"{prefix}_{stem}" for prefix in ("bench", "stream") for stem in ("driver", *NATIVE.values())
     ]
     hashes = {f: digest(ROOT / "bin" / f) for f in binaries}
-    for file, staged in [
-        ("stream.py", "python/stream.py"),
-        ("stream.mjs", "typescript/stream.mjs"),
-        ("stream.go", "go/cmd/stream/main.go"),
-        ("stream.rs", "rust/src/bin/stream.rs"),
-    ]:
+    for staged, file in COPIES.items():
         require(
-            digest(BASE / "stream/servers" / file) == digest(ROOT / "servers" / staged),
-            "edited staged server",
+            digest(BASE / "stream/servers" / file) == digest(ROOT / staged),
+            f"edited staged server {staged}",
         )
     node = subprocess.check_output([commands()["typescript"][0], "-v"], text=True).strip()
     require(node == NODE_VERSION, "wrong Node runtime")
@@ -143,6 +132,13 @@ def trial(folder, plan, smoke):
 
 
 def main(mode):
+    if mode == "prepare":
+        verify(BASE)
+        for staged, file in COPIES.items():
+            target = ROOT / staged
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(BASE / "stream/servers" / file, target)
+        return
     current = snapshot()
     build = BASE / "build.json"
     if mode == "built":

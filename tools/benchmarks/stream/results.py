@@ -14,6 +14,14 @@ CASES = (
     ("cancel", 1),
 )
 REPEATS = 6
+# Build the streaming servers with the same dependencies as the standard ones.
+# Keys are paths under compare/, values are relative to stream/servers/.
+COPIES = {
+    "servers/go/cmd/stream/main.go": "stream.go",
+    "servers/rust/src/bin/stream.rs": "stream.rs",
+    "servers/python/stream.py": "stream.py",
+    "servers/typescript/stream.mjs": "stream.mjs",
+}
 
 
 def schedule(mode):

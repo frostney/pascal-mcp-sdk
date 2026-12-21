@@ -71,10 +71,15 @@ bash run.sh smoke
 ```
 
 The build checks the compilers and resolves the locked versions of the Go,
-Rust, TypeScript and Python SDKs. Two Go clients drive the standard and
-streaming suites. Verification checks tool discovery, schemas, expected
-errors and payloads, including PNG bytes, progress order and recovery
-after disconnects.
+Rust, TypeScript and Python SDKs. The Python server uses Python 3.13.18
+through uv. The runner skips bytecode precompilation and disables cache
+writes. Each fresh process pays the cost of compiling uncached imports.
+A deployment with a warm bytecode cache can start faster.
+
+Two Go clients drive the standard and streaming suites. Verification checks
+tool discovery, schemas, expected errors and payloads, including PNG bytes,
+progress order and recovery after disconnects. The standard HTTP benchmark
+requires JSON replies. The streaming client checks each progress event.
 
 | Command | What it runs | CSV rows per machine |
 | --- | --- | ---: |

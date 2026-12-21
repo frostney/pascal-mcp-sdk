@@ -3,11 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 )
 
@@ -92,15 +94,64 @@ func TestVerifyProgress(t *testing.T) {
 					fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"isError\":%t,\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n\n", id, mutation == "error")
 				}
 				if mutation == "after" {
-					emit(4)
+					// The duplicate is otherwise a valid final response.
+					fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n\n", id)
 				}
 			}))
 			defer server.Close()
 			p := probe{url: server.URL, client: server.Client(), start: time.Now()}
 			s, err := p.do(call{tool: "progress", count: 3})
+			if mutation == "after" && (err == nil || err.Error() != "data after final reply") {
+				t.Fatalf("duplicate response: %v", err)
+			}
 			if (mutation == "ok") != (err == nil) {
 				t.Fatalf("%+v, %v", s, err)
 			}
+		})
+	}
+}
+
+// A local response lets synctest exercise the real five-second timeout
+// without a socket or a wall-clock sleep.
+type progressTransport struct{}
+
+func (progressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body strings.Builder
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(&body, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":%q,\"progress\":%d,\"total\":11,\"message\":\"tick\"}}\n\n", token(seq.Load()), i)
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body.String()))}, nil
+}
+
+func TestDisconnectAcknowledgement(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		id    int
+		delay time.Duration
+		want  string
+	}{
+		{"after close", 7, time.Millisecond, ""},
+		{"wrong trial", 8, time.Millisecond, "invalid exit marker"},
+		{"before close", 7, -time.Millisecond, "premature"},
+		{"missing", 0, 0, "no exit acknowledgement"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				exits := make(chan exitMarker, 1)
+				p := probe{url: "http://localhost/mcp", client: &http.Client{Transport: progressTransport{}}, start: time.Now(), exits: exits}
+				if tc.id != 0 {
+					at := p.start.Add(tc.delay)
+					exits <- exitMarker{id: tc.id, line: fmt.Sprintf("exit %d cancelled", tc.id), outcome: "cancelled", at: at}
+				}
+				s, err := p.do(call{tool: "progress", count: 11, trial: 7})
+				if tc.want != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("%+v: %v", s, err)
+					}
+				} else if err != nil || s.Outcome != "cancelled" || len(s.Events) != 3 || s.End-s.Closed != int64(tc.delay) {
+					t.Fatalf("%+v: %v", s, err)
+				}
+			})
 		})
 	}
 }

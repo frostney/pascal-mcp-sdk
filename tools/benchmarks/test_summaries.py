@@ -1,5 +1,6 @@
 """Check the release/host identity of exports without timing a server."""
 
+import gzip
 import json
 import subprocess
 import sys
@@ -32,7 +33,7 @@ class ExportIdentity(unittest.TestCase):
             }
             inputs = folder / "inputs.json"
             inputs.write_text(json.dumps({"release": "6.0.0", "commit": "c" * 40, "files": files}))
-            build = dict(host=host, arch=arch, inputs=summaries.digest(inputs), node="v26.13.0")
+            build = dict(host=host, arch=arch, inputs=summaries.digest(inputs), node=summaries.NODE_VERSION)
             (folder / "build.json").write_text(json.dumps(build))
         self.mac = self.root / "macos/results"
         self.linux = self.root / "linux/results"
@@ -71,8 +72,7 @@ class ExportIdentity(unittest.TestCase):
             summaries.combine(self.mac, self.linux, "stream", self.dest)
         self.assertFalse(self.dest.exists())
 
-    def test_verify_files_are_required_and_each_check_must_pass(self):
-        folder = self.linux / "smoke/raw"
+    def write_verification(self, folder):
         folder.mkdir(parents=True)
         targets = summaries.standard.labels
         proof = {
@@ -95,6 +95,45 @@ class ExportIdentity(unittest.TestCase):
         for name in targets:
             path = folder / f"verify_{name}.json"
             path.write_text(json.dumps(data))
+        return path, data
+
+    def test_full_standard_checks_staged_sources_and_binaries(self):
+        # One real cold cell exercises the full export path without timing servers.
+        raw = self.linux / "standard/raw"
+        self.write_verification(raw)
+        (raw / "cells").mkdir()
+        (raw / "oracle.json").write_text("{}")
+        export = summaries.standard
+        cell = export.matrix(False)[0]
+        sample = dict(ok=True, total_ttfr_ms=2.5, idle_rss_kb=10, peak_rss_kb=20)
+        with gzip.open(raw / "cells" / export.filename(cell), "wt") as f:
+            json.dump(dict(plan=cell, observed=dict(ok=1, errors=0, samples=[sample])), f)
+        files = summaries.load(self.linux / "inputs.json")["files"]
+        proof = dict(
+            mode="full", count=1, id=export.plan_id([cell]),
+            oracle_sha256=export.digest(raw / "oracle.json"),
+            contracts_sha256=export.digest(raw / "contracts.json"),
+            inputs={"commands/plan.py": files["compare/commands/plan.py"], "bin/bench_go": "a" * 64},
+        )
+        (raw / "plan.json").write_text(json.dumps(proof))
+        build = {"binaries": {"bench_go": "a" * 64}}
+        with patch.object(export, "matrix", return_value=[cell]):
+            def read():
+                return list(summaries.ordinary(self.linux, "linux", build, False))
+
+            self.assertEqual(read()[0]["first_ms"], 2.5)
+            with patch.object(export, "src", self.root):
+                (self.root / "commands").mkdir()
+                (self.root / "commands/plan.py").write_text("changed")
+                with self.assertRaisesRegex(ValueError, "Invalid results"):
+                    read()
+            build["binaries"]["bench_go"] = "b" * 64
+            with self.assertRaisesRegex(ValueError, "Unexpected standard binaries"):
+                read()
+
+    def test_verify_files_are_required_and_each_check_must_pass(self):
+        folder = self.linux / "smoke/raw"
+        path, data = self.write_verification(folder)
         summaries.check_verification(folder)
         data["checks"][0]["pass"] = False
         path.write_text(json.dumps(data))
