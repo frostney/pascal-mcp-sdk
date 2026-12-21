@@ -397,6 +397,39 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
+  test('Benchmark links catch up to the last choice when the browser limits history updates', async () => {
+    const context = await browser.newContext();
+    await wireRoutes(context);
+    try {
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(siteUrl + '/benchmarks/', { waitUntil: 'networkidle' });
+      await page.evaluate(() => {
+        const replace = window.history.replaceState.bind(window.history);
+        let limited = true;
+        window.history.replaceState = (...args) => {
+          if (limited) throw new DOMException('Too many changes', 'SecurityError');
+          replace(...args);
+        };
+        window.allowUpdates = () => { limited = false; };
+      });
+
+      await page.getByRole('button', { name: 'Linux', exact: true }).click();
+      await page.getByRole('button', { name: 'Tool calls' }).click();
+      await page.getByLabel('Workload').selectOption('large');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await page.evaluate(() => window.allowUpdates());
+      assert.deepEqual(errors, []);
+      await page.waitForURL(url => url.searchParams.get('task') === 'large', { timeout: 5000 });
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.getByLabel('Workload').inputValue(), 'large');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('The benchmark download and startup chart work without JavaScript', async () => {
     const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
     await wireRoutes(context);

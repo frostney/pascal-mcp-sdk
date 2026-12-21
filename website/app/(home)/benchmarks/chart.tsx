@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { builds, groupId, modes, systems, tests, type Metric, type Mode, type System } from './cases';
 import type { Results, Summary } from './measurements';
 import styles from './benchmarks.module.css';
@@ -70,11 +70,14 @@ function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: M
   const high = Math.max(...rows.map((row) => row[metric].high));
   const log = high / low > 10;
   const start = log ? Math.floor(Math.log10(low)) : 0;
-  const end = log ? Math.ceil(Math.log10(high)) : high;
+  // Round linear axes out to two significant digits so the middle label
+  // can show exactly half the endpoint at the chart's usual precision.
+  const step = 10 ** (Math.floor(Math.log10(high)) - 1);
+  const end = log ? Math.ceil(Math.log10(high)) : Math.ceil(high / step) * step;
   const position = (v: number) => 100 * ((log ? Math.log10(v) : v) - start) / (end - start);
   const ticks = log
     ? Array.from({length: end - start + 1}, (_, i) => 10 ** (start + i))
-    : [0, high / 2, high];
+    : [0, end / 2, end];
   const unit = more ? 'calls/s' : metric === 'rss' || metric === 'peak' ? 'MiB' : 'ms';
   const http = mode === 'ramp' || mode === 'rate';
   return (
@@ -86,7 +89,7 @@ function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: M
       <div className={styles.axis} aria-hidden="true">
         <span>Server</span>
         <div className={styles.scale}>
-          {ticks.map((t) => <span key={t} style={{ left: position(t) + '%' }}>{format(t)}</span>)}
+          {ticks.map((t) => <span key={t} style={{ left: position(t) + '%' }}>{t.toLocaleString('en-US', { maximumSignificantDigits: 3 })}</span>)}
         </div>
         <span>{unit}</span>
         <span>Range</span>
@@ -164,6 +167,7 @@ function taskNote(mode: Mode, task: string, metric: Metric) {
 
 export function Explorer({ results }: { results: Results }) {
   const [selection, setSelection] = useState(initial);
+  const pendingLink = useRef<number | undefined>(undefined);
   const { system, mode, task, metric, fresh } = selection;
   const host = systems[system];
   const launch = mode === 'cold' || (mode === 'memory' && (task === 'startup' || task === 'loaded'));
@@ -174,23 +178,45 @@ export function Explorer({ results }: { results: Results }) {
   );
 
   useEffect(() => {
-    const restore = () => setSelection(readSelection());
+    const restore = () => {
+      window.clearTimeout(pendingLink.current);
+      setSelection(readSelection());
+    };
     restore();
     window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    return () => {
+      window.clearTimeout(pendingLink.current);
+      window.removeEventListener('popstate', restore);
+    };
   }, []);
 
   function choose(change: Partial<Selection>) {
     const next = { ...selection, ...change };
     setSelection(next);
-    const url = new URL(window.location.href);
+    const previous = window.location.href;
+    const url = new URL(previous);
     url.searchParams.set('os', next.system);
     url.searchParams.set('view', next.mode);
     url.searchParams.set('task', next.task);
     url.searchParams.set('metric', next.metric);
     if (next.fresh && (next.mode === 'rate' || next.mode === 'ramp')) url.searchParams.set('connections', 'fresh');
     else url.searchParams.delete('connections');
-    window.history.replaceState(window.history.state, '', url);
+
+    // WebKit can reject rapid history writes. Keep the chart responsive and
+    // retry only the latest choice, backing off for up to 31 seconds.
+    window.clearTimeout(pendingLink.current);
+    function saveLink(delay: number) {
+      if (window.location.href !== previous) return;
+      try {
+        window.history.replaceState(window.history.state, '', url);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+        if (delay <= 16_000) {
+          pendingLink.current = window.setTimeout(() => saveLink(delay * 2), delay);
+        }
+      }
+    }
+    if (url.href !== previous) saveLink(1000);
   }
 
   return (
