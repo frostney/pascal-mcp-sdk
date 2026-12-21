@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to pascal-mcp-sdk are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are generated from Conventional Commits by git-cliff.
+## [6.0.0] - 2026-12-21
+
+### Breaking Changes
+
+- require FPC 3.3.1+18 for record tools and support generic inputs and QWord defaults (#182)
+
 ## [5.0.0] - 2026-12-20
 
 ### Breaking Changes

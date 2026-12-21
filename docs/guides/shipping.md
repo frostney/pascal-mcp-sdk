@@ -77,9 +77,20 @@ for the stream methods and when slots are released.
 
 ## Library versioning
 
-`lwpt add frostney/pascal-mcp-sdk@^5.0` selects compatible 5.x
+`lwpt add frostney/pascal-mcp-sdk@^6.0` selects compatible 6.x
 releases. Adding a protocol revision can be a minor release. Dropping
 a supported revision requires a [major release](../internals/releasing.md).
+
+### Upgrading from 5.x
+
+If you use `MCP.RecordSchema`, [switch to build 18](#switching-from-fpc-331-build-17)
+before upgrading the SDK. The builder and class APIs still work on
+FPC 3.2.2 and 3.2.4.
+
+- With lwpt, set the SDK requirement to `frostney/pascal-mcp-sdk@^6.0`
+  in `lwpt.toml`. Run `lwpt install`, then `lwpt build --clean` and your tests.
+- With plain FPC, check out the `6.0.0` tag and
+  [recompile with `-B`](#building-for-release).
 
 ### Switching from FPC 3.3.1 build 17
 
@@ -95,14 +106,14 @@ Existing decimal strings in `[MCPUnsignedDefault]` still work.
 
 ### Upgrading from 4.x
 
-SDK 5 keeps the 4.x tool APIs and protocol versions. It no longer
-installs LWPT's `testing` package for consumers. `MCP.Testing` still
-ships with the SDK. Annotated records are optional.
+SDK 6 keeps the 4.x tool APIs and protocol versions. It ships
+`MCP.Testing`. Since SDK 5, projects that use LWPT's `testing` package
+must declare it themselves.
 
-With plain FPC, switch your SDK checkout to the `5.0.0` tag.
+With plain FPC, switch your SDK checkout to the `6.0.0` tag.
 For LWPT projects, update the manifest before running the installer.
 
-1. In `lwpt.toml`, change the SDK requirement to `frostney/pascal-mcp-sdk@^5.0`.
+1. In `lwpt.toml`, change the SDK requirement to `frostney/pascal-mcp-sdk@^6.0`.
 2. If your tests import `TestingPascalLibrary`, add the
    [test dependency](testing.md#install-the-test-framework) in the
    **same edit**. Skip this step if you already declare it.

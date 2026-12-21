@@ -7,12 +7,12 @@ Put authentication and TLS in front of it. If your client needs
 
 ## The server program
 
-Create a plain FPC project pinned to SDK `5.0.0` and save `source/greeting.pas`.
+Create a plain FPC project pinned to SDK `6.0.0` and save `source/greeting.pas`.
 On Unix, put `cthreads` first because `TMCPHTTPServer` uses worker threads.
 
 ```sh
 mkdir -p greeting-http/source greeting-http/build && cd greeting-http
-git clone --depth 1 --branch 5.0.0 https://github.com/frostney/pascal-mcp-sdk.git sdk
+git clone --depth 1 --branch 6.0.0 https://github.com/frostney/pascal-mcp-sdk.git sdk
 ```
 
 ```pascal

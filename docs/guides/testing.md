@@ -19,7 +19,7 @@ sections and keep any other dependencies.
 
 ```toml
 [dependencies]
-pascal-mcp-sdk = "frostney/pascal-mcp-sdk@^5.0"
+pascal-mcp-sdk = "frostney/pascal-mcp-sdk@^6.0"
 
 [dev-dependencies]
 testing = { source = "frostney/lwpt", version = "0.12.1", include = ["packages/testing/**"], exclude = ["**/*.Test.pas"] }
