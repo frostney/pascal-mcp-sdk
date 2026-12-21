@@ -41,7 +41,7 @@ lwpt format --check    # formatter gate
 ```
 
 Ground rules (the load-bearing ones — reasoning in `docs/adr/`):
-FreePascal only (FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), flags centralised in
+FreePascal only (FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), flags centralised in
 `source/units/MCP.inc`); zero third-party runtime dependencies
 (FPC-shipped packages only: RTL, fpjson, fcl-base, and fcl-web for
 the HTTP transport); `MCP.Server` owns the protocol surface, transports

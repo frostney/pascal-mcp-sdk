@@ -14,7 +14,7 @@ Server.RegisterTool('greet', 'Greet someone by name',
 Mix [schema styles](schemas.md) on one server. Use a fluent builder,
 a `TMCPArgs` descendant, a JSON string or a `TJSONObject` definition
 with `name`, `description` and `inputSchema`. Each accepts a function
-or an `of object` method. On FPC `3.3.1+17`,
+or an `of object` method. On FPC `3.3.1+18`,
 [record tools](../reference/record-tools.md) also accept inline functions.
 Register before creating the first session. Late registrations raise
 `EMCPServer`.

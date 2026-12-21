@@ -81,6 +81,18 @@ for the stream methods and when slots are released.
 releases. Adding a protocol revision can be a minor release. Dropping
 a supported revision requires a [major release](../internals/releasing.md).
 
+### Switching from FPC 3.3.1 build 17
+
+Install [build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
+and check that `fpc -iW` prints `3.3.1+18`. Rebuild the project and all
+dependencies in a clean directory. Build 18 changed the
+[compiled unit format](https://github.com/frostney/fpc-toolchain/blob/3.3.1-b18/versions/3.3.1/patches/README.md#custom-attributes).
+
+[Record tools](../reference/record-tools.md) now require build 18.
+Build 17 drops attributes from generic records, so the SDK stops at
+registration to prevent a strict tool from accepting unknown keys.
+Existing decimal strings in `[MCPUnsignedDefault]` still work.
+
 ### Upgrading from 4.x
 
 SDK 5 keeps the 4.x tool APIs and protocol versions. It no longer
@@ -125,5 +137,5 @@ registers. These rules took effect in 4.x.
 
 On FPC 3.2.2, keep JSON object keys within 255 decoded UTF-8 bytes
 and URI template variable names within 255 bytes. FPC 3.2.4 and the
-[pinned 3.3.1 build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17)
+[pinned 3.3.1 build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
 preserve longer names.

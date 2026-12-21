@@ -7,11 +7,11 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: frostney/fpc-toolchain@710f83946e9392ed85dd3606b16b523730cf604a # 3.3.1-b17
+    - uses: frostney/fpc-toolchain@a343f7fbc25068322f9cb2486c76b175096f9f2a # 3.3.1-b18
       with:
         # Nested actions can receive an empty github.action_repository.
         repository: frostney/fpc-toolchain
-        version: 3.3.1-b17
+        version: 3.3.1-b18
         targets: ${{ inputs.platform == 'win32' && 'i386-win32' || '' }}
     - name: Test record tools with checks and optimizations
       shell: bash

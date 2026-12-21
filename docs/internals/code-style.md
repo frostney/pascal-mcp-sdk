@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), Delphi mode, one shared flags block (`MCP.inc`), `lwpt
+FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode, one shared flags block (`MCP.inc`), `lwpt
 format` as the only formatting authority. Namespaced units
 (`MCP.*.pas`) with co-located tests, `A`-prefixed parameters,
 `F`-prefixed fields, explicit ownership comments on every fpjson

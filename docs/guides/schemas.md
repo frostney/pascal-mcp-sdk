@@ -61,7 +61,7 @@ Server.RegisterTool('search', 'Search the catalog', TSearchArgs, Search);
 ### Search with records
 
 Use `SysUtils`, `MCP.RecordSchema` and `MCP.Server` with SDK 5 and
-FPC `3.3.1+17`. The handler reads named fields directly.
+FPC `3.3.1+18`. The handler reads named fields directly.
 
 ```pascal
 type
@@ -91,7 +91,7 @@ Tools.RegisterText<TSearchArgs>('search', 'Search the catalog', Search);
 ## Nested records and typed results
 
 Run [mcprecords.pas](../../source/apps/mcprecords.pas) from an SDK
-checkout with FPC `3.3.1+17`.
+checkout with FPC `3.3.1+18`.
 
 ```sh
 mkdir -p build

@@ -158,7 +158,7 @@ uses
   MCP.Numbers;
 
 // A valid ASCII escape can still decode to invalid UTF-8. In particular,
-// fpjson in 3.3.1+17 emits ED B0 80 for a lone \uDC00. Check strings
+// fpjson in 3.3.1+18 emits ED B0 80 for a lone \uDC00. Check strings
 // before a key, id or argument can reach the server or its reply.
 // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#messages
 // (UTF-8 requirement verified 2026-12-16).

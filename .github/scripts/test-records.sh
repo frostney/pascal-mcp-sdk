@@ -24,7 +24,7 @@ version=$(compiler -iW | tr -d '\r')
 cpu=$(compiler -iTP | tr -d '\r')
 os=$(compiler -iTO | tr -d '\r')
 echo "Free Pascal $version on $cpu-$os"
-test "$version" = '3.3.1+17'
+test "$version" = '3.3.1+18'
 test "$cpu-$os" = "$expected"
 
 for mode in checked optimized; do

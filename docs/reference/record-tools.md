@@ -1,9 +1,13 @@
 # Record tools
 
 `MCP.RecordSchema` is a supported, optional SDK 5 unit for
-[FPC 3.3.1 build 17](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17)
-in Delphi mode. Check `fpc -iW` for `3.3.1+17`. On 3.2.2 and 3.2.4 use
+[FPC 3.3.1 build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
+in Delphi mode. Check `fpc -iW` for `3.3.1+18`. On 3.2.2 and 3.2.4 use
 [the builder or typed classes](../guides/schemas.md#choose-a-schema-style).
+
+[Moving from build 17](../guides/shipping.md#switching-from-fpc-331-build-17)
+requires a clean rebuild. Generic input records are available on the
+SDK's main branch. SDK 5.0.0 accepts only nongeneric input records.
 
 ## Register a tool
 
@@ -27,7 +31,8 @@ string. Use `RegisterText` for plain text.
 ## Declare fields
 
 Enable `{$RTTI EXPLICIT FIELDS([vcPublic])}` before your record
-declarations and the **first** use of each `TMCPOptional<T>` specialization.
+declarations and the **first** specialization of each generic record,
+including `TMCPOptional<T>`.
 Restore `{$RTTI INHERIT}` afterwards. FPC fixes field metadata at that
 first use. A later declaration cannot restore missing metadata.
 
@@ -41,7 +46,7 @@ type
     [MCPHeader('Region')]
     regionCode: string;
     [MCPDescription('Bit mask of enabled categories')]
-    [MCPUnsignedDefault('18446744073709551615')]
+    [MCPUnsignedDefault(High(QWord))]
     mask: QWord;
     includeArchived: TMCPOptional<Boolean>;
   end;
@@ -53,8 +58,9 @@ values include strings, `Boolean`, integers and subranges, finite floating
 point numbers, enums, records and dynamic arrays. Use exact enum names.
 Enum values must be consecutive. A gap such as `(red = 0, blue = 2)`
 raises `EMCPSchema` at registration because FPC omits the gap from RTTI.
-Nesting stops at 16 levels. Use ordinary input records because the pinned
-compiler can drop attributes on generic record types.
+Nesting stops at 16 levels. Generic records work as inputs and results.
+For example, a `[MCPStrict]` declaration on `TFilter<T>` applies to both
+`TFilter<Integer>` and `TFilter<string>` wherever they appear in an input.
 
 | Declaration | Meaning |
 | --- | --- |
@@ -62,7 +68,7 @@ compiler can drop attributes on generic record types.
 | `[MCPName('region')]` | Use `region` on the wire even if the Pascal field changes name. |
 | `[MCPDescription('…')]` | Set the schema description. |
 | `[MCPDefault(20)]` | Seed an omitted input. Defaults must match the field type and bounds. |
-| `[MCPUnsignedDefault('…')]` | Seed an unsigned input with an exact decimal integer. The string form handles the full `QWord` range without a large compiler literal. The schema contains a JSON number. |
+| `[MCPUnsignedDefault(High(QWord))]` | Seed an unsigned input with an exact JSON integer. Decimal literals and decimal strings both work through `18446744073709551615`. |
 | `TMCPOptional<T>` | Read `HasValue` before `Value`. `Some(False)` represents an explicit false. `None` omits an output property. |
 | `[MCPHeader('Region')]` | Map the input to `Mcp-Param-Region` under the [HTTP routing rules](../guides/tools.md#routing-headers-x-mcp-header). |
 | `[MCPStrict]` on a record | Reject extra keys on that input type and advertise `additionalProperties: false`. |
