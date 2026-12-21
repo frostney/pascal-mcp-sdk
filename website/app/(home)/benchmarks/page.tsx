@@ -144,8 +144,8 @@ export default function BenchmarksPage() {
           </p>
           <p>
             For throughput, {loads.format(streamLoads('burst'))} clients shared {streamPlan.burst.calls} calls, each sending {streamPlan.burst.updates} updates
-            without a pause. For the greeting test, the client scheduled {streamPlan.mixed.greetings} calls at
-            {streamPlan.mixed.ratePerSecond} per second with {loads.format(streamLoads('mixed'))} streams open. Each stream sent {streamPlan.mixed.updates} updates
+            without a pause. For the greeting test, the client scheduled {streamPlan.mixed.greetings} calls
+            at {streamPlan.mixed.ratePerSecond} per second with {loads.format(streamLoads('mixed'))} streams open. Each stream sent {streamPlan.mixed.updates} updates
             with {streamPlan.pauseMs} ms pauses. Greeting latency starts at the actual send.
           </p>
           <p>
