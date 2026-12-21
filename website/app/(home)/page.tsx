@@ -132,7 +132,7 @@ export default async function HomePage() {
         <h2 className="text-xl font-semibold mb-3 text-center">Install the SDK</h2>
         <div className="rounded-lg border bg-fd-card p-4 text-sm flex flex-col gap-3">
           <p>
-            SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and{' '}
+            SDK 6.0.0 supports FPC 3.2.2, 3.2.4 and{' '}
             <a
               href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18"
               className="underline"
@@ -143,14 +143,15 @@ export default async function HomePage() {
           </p>
           <p>
             Add the SDK to an existing lwpt project.{' '}
-            <Link href="/docs/guides/shipping#upgrading-from-4x" className="underline">
-              Upgrading from 4.x?
-            </Link>
+            Upgrading from{' '}
+            <Link href="/docs/guides/shipping#upgrading-from-5x" className="underline">SDK 5.x</Link>
+            {' '}or{' '}
+            <Link href="/docs/guides/shipping#upgrading-from-4x" className="underline">SDK 4.x</Link>?
           </p>
           <code className="rounded bg-fd-muted p-2">
             lwpt add{' '}
             <span className="inline-block max-w-full [overflow-wrap:anywhere]">
-              {gitConfig.user}/{gitConfig.repo}@^5.0
+              {gitConfig.user}/{gitConfig.repo}@^6.0
             </span>
           </code>
           <Link href="/docs/guides/quick-start#get-the-library" className="underline">

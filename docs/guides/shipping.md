@@ -77,15 +77,37 @@ for the stream methods and when slots are released.
 
 ## Library versioning
 
-`lwpt add frostney/pascal-mcp-sdk@^5.0` selects compatible 5.x
+`lwpt add frostney/pascal-mcp-sdk@^6.0` selects compatible 6.x
 releases. Adding a protocol revision can be a minor release. Dropping
 a supported revision requires a [major release](../internals/releasing.md).
+
+### Upgrading from 5.x
+
+On FPC 3.3.1 build 17, [switch to build 18](#switching-from-fpc-331-build-17)
+before upgrading. Record tools require it. You can stay on FPC 3.2.2
+or 3.2.4 for the builder and class APIs.
+
+With **lwpt**, set the SDK requirement to `frostney/pascal-mcp-sdk@^6.0`
+in `lwpt.toml`. Run `lwpt install`, then `lwpt build --clean` and `lwpt test`.
+Commit the updated manifest, lockfile, compiler configuration and any
+tracked modules.
+
+With **plain FPC**, fetch the new tag explicitly. The Quick Start clones
+only one tag into `sdk`. From the project directory, run
+
+```sh
+git -C sdk fetch --depth 1 origin tag 6.0.0
+git -C sdk checkout --detach 6.0.0
+```
+
+Then [recompile with `-B`](#building-for-release).
 
 ### Switching from FPC 3.3.1 build 17
 
 Install [build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
-and check that `fpc -iW` prints `3.3.1+18`. Rebuild the project and all
-dependencies in a clean directory. Build 18 changed the
+and check that `fpc -iW` prints `3.3.1+18`. This is the supported 3.3.1
+build for SDK 6. Rebuild the project and all dependencies in a clean
+directory. Build 18 changed the
 [compiled unit format](https://github.com/frostney/fpc-toolchain/blob/3.3.1-b18/versions/3.3.1/patches/README.md#custom-attributes).
 
 [Record tools](../reference/record-tools.md) now require build 18.
@@ -95,20 +117,17 @@ Existing decimal strings in `[MCPUnsignedDefault]` still work.
 
 ### Upgrading from 4.x
 
-SDK 5 keeps the 4.x tool APIs and protocol versions. It no longer
-installs LWPT's `testing` package for consumers. `MCP.Testing` still
-ships with the SDK. Annotated records are optional.
+SDK 6 keeps the 4.x tool APIs, protocol versions and `MCP.Testing`.
+Since SDK 5, projects that use LWPT's `testing` package must declare it
+themselves.
 
-With plain FPC, switch your SDK checkout to the `5.0.0` tag.
-For LWPT projects, update the manifest before running the installer.
+If your tests import `TestingPascalLibrary` and `lwpt.toml` omits
+`testing`, add the [test dependency](testing.md#install-the-test-framework)
+in the **same edit** as the SDK requirement. Make both changes before
+running `lwpt install`.
 
-1. In `lwpt.toml`, change the SDK requirement to `frostney/pascal-mcp-sdk@^5.0`.
-2. If your tests import `TestingPascalLibrary`, add the
-   [test dependency](testing.md#install-the-test-framework) in the
-   **same edit**. Skip this step if you already declare it.
-3. Run `lwpt install`, then `lwpt build` and
-   `lwpt test`. Commit the updated manifest, lockfile, compiler
-   configuration and any tracked modules.
+Use the [5.x upgrade steps](#upgrading-from-5x) for the compiler,
+SDK version and clean rebuild.
 
 LWPT 0.12.1 can leave old files in `.lwpt/modules/testing` after an
 upgrade. Check `lwpt.lock` and `lwpt.cfg` to see whether the package
@@ -121,8 +140,9 @@ default to off.
 
 ### Upgrading from 3.x
 
-Also check the inputs your clients send and the schemas your server
-registers. These rules took effect in 4.x.
+Follow the [4.x upgrade steps](#upgrading-from-4x). Also check the inputs
+your clients send and the schemas your server registers. These rules
+took effect in 4.x.
 
 - Use a string or an integer for each [request ID](../reference/server.md#introspection-and-the-sans-io-seam).
   For [typed arguments](schemas.md#typed-argument-classes), match enum

@@ -30,12 +30,24 @@ documented on the consumer side in
 [Shipping your server](../guides/shipping.md); CI builds and tests
 natively on Linux, macOS, and Windows instead of cross-compiling.
 
-## Major-version selectors
+## Version references
 
-The major-version selectors in the installation instructions
-(`@^<major>.0`) are written by hand, so a major release updates each
-of them:
+For every release, set the package version in `lwpt.toml`. Check the
+full version in the README, on the homepage and in the guides. Update
+the plain FPC and Docker `--branch` commands in Quick Start and
+Deployment, plus the `git fetch` and `git checkout` steps in Shipping.
 
-- `README.md` (install command)
-- `docs/guides/quick-start.md` and `docs/guides/shipping.md`
-- `website/app/(home)/page.tsx` (install snippet)
+### Major-version selectors
+
+For a major release, also update the `@^<major>.0` selectors. Check
+the install commands, the sample manifest in `docs/guides/testing.md`
+and the compatibility notes in Schemas and Record tools.
+
+Search for the previous version before opening the release PR. For
+example, when moving from 5.x to 6.x, run
+
+```sh
+git grep -nE '5[.][0-9]+[.][0-9]+|@\^5[.]0|SDK 5([^0-9]|$)' -- README.md docs website/app
+```
+
+Keep historical references and upgrade links that still apply.

@@ -1,13 +1,13 @@
 # Record tools
 
-`MCP.RecordSchema` is a supported, optional SDK 5 unit for
+`MCP.RecordSchema` is a supported, optional SDK 6 unit for
 [FPC 3.3.1 build 18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
 in Delphi mode. Check `fpc -iW` for `3.3.1+18`. On 3.2.2 and 3.2.4 use
 [the builder or typed classes](../guides/schemas.md#choose-a-schema-style).
 
 [Moving from build 17](../guides/shipping.md#switching-from-fpc-331-build-17)
-requires a clean rebuild. Generic input records are available on the
-SDK's main branch. SDK 5.0.0 accepts only nongeneric input records.
+requires a clean rebuild. Existing record handlers and decimal string
+defaults still work on build 18.
 
 ## Register a tool
 
