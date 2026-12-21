@@ -14,7 +14,8 @@ Install [Free Pascal](https://www.freepascal.org/download.html) with its FCL
 packages (`apt install fpc` on Debian or `brew install fpc` on macOS).
 With SDK 5.0.0, use FPC 3.2.2, 3.2.4 or
 [3.3.1 build 18 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
-Run `fpc -iW` to check. Build 18 prints `3.3.1+18`.
+Run `fpc -iW` to check. Build 18 prints `3.3.1+18`. Switching from build 17?
+[Rebuild all units in a clean directory](shipping.md#switching-from-fpc-331-build-17).
 
 ## Get the library
 
@@ -87,7 +88,8 @@ end.
 ### Annotated records
 
 Use FPC `3.3.1+18`. The field name and its Pascal type define the input
-schema. Enable field RTTI before declaring the record.
+schema. Enable field RTTI before declaring the record and before the
+first use of each [generic record](../reference/record-tools.md#declare-fields).
 
 ```pascal
 program greeting;

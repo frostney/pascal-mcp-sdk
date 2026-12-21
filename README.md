@@ -12,8 +12,8 @@ plain FPC. Call `greet` from Claude Code, Codex, Grok Bot, Antigravity or T3 Cod
 SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and
 [3.3.1 build 18 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
 
-Already using 4.x? Follow the [upgrade steps](docs/guides/shipping.md#upgrading-from-4x)
-before changing test dependencies.
+See how to [switch from build 17](docs/guides/shipping.md#switching-from-fpc-331-build-17)
+or [upgrade from SDK 4.x](docs/guides/shipping.md#upgrading-from-4x).
 
 To add the SDK to a [lwpt](https://github.com/frostney/lwpt) project, run
 

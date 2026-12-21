@@ -57,7 +57,13 @@ type
     query: string;
   end;
 
-  // Generic wrapper first specialized outside {$RTTI EXPLICIT}.
+  // Declaration scope is shared. First use sets field RTTI per specialization.
+  [MCPStrict]
+  TScoped<T> = record
+  public
+    value: T;
+  end;
+  TOutsideByte = TScoped<Byte>;
   TOutsideOptWord = TMCPOptional<Word>;
 
   // Public and private RTTI enabled; private fields must still stay hidden.
@@ -71,6 +77,13 @@ type
   {$RTTI INHERIT}
 
   {$RTTI EXPLICIT FIELDS([vcPublic])}
+  TReusedByte = TScoped<Byte>;
+  TScopedArgs = record
+  public
+    count: TScoped<Integer>;
+    name: TScoped<string>;
+  end;
+
   TWithOutsideOptArgs = record
   public
     val: TOutsideOptWord;
@@ -393,6 +406,7 @@ type
     procedure TestRegisterResultAndOutputValidation;
     procedure TestOptionalOmissionZeroAndNull;
     procedure TestScalarMatrixUnsignedDefaultsAndUtf8;
+    procedure TestGenericFirstSpecialization;
     procedure TestPerRecordStrictnessAndRawUnchanged;
     procedure TestHeaderAnnotationsAndRouting;
     procedure TestDirectBindingWithoutSeeding;
@@ -1243,6 +1257,28 @@ begin
   end;
 end;
 
+procedure TRecordSchemaSuite.TestGenericFirstSpecialization;
+var
+  Schema: TJSONObject;
+begin
+  Schema := MCPRecordSchema(TypeInfo(TScopedArgs));
+  try
+    Expect<string>(Schema.FindPath('properties.count.properties.value.type')
+      .AsString).ToBe('integer');
+    Expect<Boolean>(Schema.FindPath('properties.count.additionalProperties')
+      .AsBoolean).ToBe(False);
+    Expect<string>(Schema.FindPath('properties.name.properties.value.type')
+      .AsString).ToBe('string');
+    Expect<Boolean>(Schema.FindPath('properties.name.additionalProperties')
+      .AsBoolean).ToBe(False);
+  finally
+    Schema.Free;
+  end;
+
+  // Reusing the earlier specialization inside the directive cannot repair it.
+  ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TReusedByte)).Free; end, 'rtti');
+end;
+
 procedure TRecordSchemaSuite.TestPerRecordStrictnessAndRawUnchanged;
 var
   Server, RawServer: TMCPServer;
@@ -1809,6 +1845,8 @@ begin
     TestOptionalOmissionZeroAndNull);
   Test('scalar types, full 64-bit unsigned defaults, MCPName aliases, and non-ASCII UTF-8',
     TestScalarMatrixUnsignedDefaultsAndUtf8);
+  Test('generic inputs retain strictness and need RTTI at first specialization',
+    TestGenericFirstSpecialization);
   Test('generic MCPStrict at the root and in nested, optional, and array fields; raw schema unchanged',
     TestPerRecordStrictnessAndRawUnchanged);
   Test('MCPHeader annotations emit x-mcp-header and populate ToolHeaderParameters',

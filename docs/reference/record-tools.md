@@ -5,9 +5,9 @@
 in Delphi mode. Check `fpc -iW` for `3.3.1+18`. On 3.2.2 and 3.2.4 use
 [the builder or typed classes](../guides/schemas.md#choose-a-schema-style).
 
-When switching from build 17, **rebuild the project and all dependencies
-in a clean unit directory**. The [compiled unit format](https://github.com/frostney/fpc-toolchain/blob/3.3.1-b18/versions/3.3.1/patches/README.md#custom-attributes)
-changed in build 18.
+[Moving from build 17](../guides/shipping.md#switching-from-fpc-331-build-17)
+requires a clean rebuild. Generic input records are available on the
+SDK's main branch. SDK 5.0.0 accepts only nongeneric input records.
 
 ## Register a tool
 

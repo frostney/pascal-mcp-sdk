@@ -31,7 +31,9 @@ flowchart LR
 
 - **[FPC 3.2.2 or 3.2.4](https://www.freepascal.org/download.html)**,
   or the [3.3.1 development build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
-  Check the full build with `fpc -iW`. See the [CI matrix](tooling.md#ci).
+  Check the full build with `fpc -iW`. When switching from build 17,
+  [rebuild all units](../guides/shipping.md#switching-from-fpc-331-build-17).
+  See the [CI matrix](tooling.md#ci).
 - **lwpt** — the canonical build/test/format entry point, at the
   release pinned in `.github/lwpt-version`. Run
   `bash .github/scripts/lwpt-version.sh` to print the CLI version.
