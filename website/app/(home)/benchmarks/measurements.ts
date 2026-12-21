@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { benchmarkCsv } from '@/lib/shared';
-import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System, type Metric } from './cases';
+import { builds, choices, systems, tests, groupId, isHttp, policies, runCount, type Build, type System } from './cases';
+import { distribution, type Results, type Summary } from './summary';
+import { streamMeasurements } from './stream-measurements';
 
 // One row per process. Only the summaries are sent to the interactive chart.
 // The CSV has a fixed order. Each numeric column is populated only for the runs that measure it.
@@ -70,34 +72,22 @@ function parseFile() {
   return groups;
 }
 
-function distribution(runs: Run[], metric: Metric) {
-  const v = runs.map((run) => run[metric]).sort((a, b) => a - b);
-  const mid = Math.floor(v.length / 2);
-  const median = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
-  return { median, low: v[0], high: v[v.length - 1] };
-}
-
-function summarize(id: Build, runs: Run[], mode: keyof typeof tests) {
+function summarize(id: Build, runs: Run[], mode: keyof typeof tests): Summary {
   const sum = (key: keyof Run) => runs.reduce((total, r) => total + r[key], 0);
   // The Memory view reuses measurements from the two stdio modes.
   const metrics = isHttp(mode) ? choices[mode] : [...choices[mode], ...choices.memory];
-  const values: Partial<Record<Metric, ReturnType<typeof distribution>>> = {};
-  for (const metric of metrics) values[metric] = distribution(runs, metric);
-  return {
-    id,
-    ok: sum('ok'),
-    failed: sum('failed'),
-    reuse: sum('acquired') ? 100 * sum('reused') / sum('acquired') : null,
-    ...values,
-  };
+  const row: Summary = { id };
+  for (const metric of metrics) row[metric] = distribution(runs.map((run) => run[metric]));
+  if (isHttp(mode)) {
+    row.http = { ok: sum('ok'), failed: sum('failed'),
+      reuse: sum('acquired') ? 100 * sum('reused') / sum('acquired') : null };
+  }
+  return row;
 }
-
-export type Summary = ReturnType<typeof summarize>;
-export type Results = Record<string, Summary[]>;
 
 export function measurements() {
   const groups = parseFile();
-  const results: Results = {};
+  const results: Results = streamMeasurements();
   for (const system of Object.keys(systems) as System[]) {
     for (const mode of Object.keys(tests) as (keyof typeof tests)[]) {
       for (const test of Object.keys(tests[mode])) {

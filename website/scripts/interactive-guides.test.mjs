@@ -335,7 +335,7 @@ describe('exported site interactive UI (Playwright)', () => {
       assert.equal(await link.getAttribute('href'), basePath + '/benchmarks/');
       await link.click();
       await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
-      const download = await page.getByRole('link', { name: /Download all runs/ }).getAttribute('href');
+      const download = await page.getByRole('link', { name: /Standard runs/ }).getAttribute('href');
       const file = served(download);
       const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
       const rows = lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
@@ -446,6 +446,67 @@ describe('exported site interactive UI (Playwright)', () => {
     }
   });
 
+  test('Streaming charts use the selected workload, concurrency and CSV, including after reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(siteUrl + '/benchmarks/?view=rate&connections=fresh&os=linux', { waitUntil: 'networkidle' });
+      const download = page.getByRole('link', { name: /Streaming runs/ });
+      const file = served(await download.getAttribute('href'));
+      const [fields, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
+      const csv = lines.map(line => Object.fromEntries(fields.map((f, i) => [f, line[i]])));
+      assert.equal(csv.length, 2 * 6 * 8 * 6);
+      const workload = page.getByRole('combobox', { name: 'Workload', exact: true });
+      const metric = page.getByRole('combobox', { name: 'Metric', exact: true });
+      await page.getByRole('button', { name: 'Streaming', exact: true }).click();
+      assert.equal(await workload.inputValue(), 'first');
+      assert.ok(!new URL(page.url()).searchParams.has('connections'));
+      const cell = page.locator('[data-server="pascal324"] strong');
+      const rows = (scenario, clients = '1') => csv.filter(r =>
+        r.platform === 'linux' && r.build === 'pascal324' && r.scenario === scenario && r.clients === clients);
+      const compare = async values => {
+        assert.equal(values.length, 6);
+        values.sort((a, b) => a - b);
+        const median = (values[2] + values[3]) / 2;
+        const printed = parseFloat((await cell.innerText()).replaceAll(',', ''));
+        const unit = median >= 100 ? 1 : median >= 10 ? .1 : median >= 1 ? .01 : .001;
+        assert.ok(Math.abs(median - printed) <= unit / 2 + 1e-9, printed + ' vs ' + median);
+      };
+      await compare(rows('paced').map(r => Number(r.first_p50_ms)));
+      await workload.selectOption('gap');
+      await metric.selectOption('p99');
+      await compare(rows('paced').map(r => Number(r.gap_p99_ms)));
+      assert.ok(await page.getByText(/Target interval/).isVisible());
+      await workload.selectOption('burst');
+      assert.equal(await metric.inputValue(), 'eps');
+      await compare(rows('burst', '32').map(r => r.events / r.seconds));
+      await page.getByRole('combobox', { name: 'Clients', exact: true }).selectOption('8');
+      await metric.selectOption('peak');
+      await compare(rows('burst', '8').map(r => r.peak_kib / 1024));
+      await workload.selectOption('mixed');
+      await page.getByRole('combobox', { name: 'Open streams', exact: true }).selectOption('0');
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.getByRole('combobox', { name: 'Open streams', exact: true }).inputValue(), '0');
+      await compare(rows('mixed', '0').map(r => Number(r.p99_ms)));
+      await workload.selectOption('cancel');
+      assert.ok(!new URL(page.url()).searchParams.has('clients'));
+      await compare(rows('cancel').map(r => Number(r.p50_ms)));
+      for (const tr of await page.locator('main tbody tr').all()) {
+        const values = await tr.locator('td').allTextContents();
+        assert.equal(values.map(Number).reduce((a, b) => a + b), 144);
+      }
+      await page.goto(siteUrl + '/benchmarks/?view=stream&task=gap&metric=eps&clients=32', { waitUntil: 'networkidle' });
+      assert.equal(await metric.inputValue(), 'p50');
+      assert.equal(await page.getByRole('combobox').count(), 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('Benchmark links catch up to the last choice when the browser limits history updates', async () => {
     const context = await browser.newContext();
     await wireRoutes(context);
@@ -489,7 +550,8 @@ describe('exported site interactive UI (Playwright)', () => {
         await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
         assert.equal(await page.locator('[data-server]:visible').count(), 6);
         assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
-        assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
+        assert.ok(await page.getByRole('link', { name: /Standard runs/ }).isVisible());
+        assert.ok(await page.getByRole('link', { name: /Streaming runs/ }).isVisible());
         assert.ok(await page.getByText(/startup on macOS/i).isVisible());
       } finally {
         await context.close();

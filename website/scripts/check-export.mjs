@@ -21,6 +21,7 @@ import { visit } from 'unist-util-visit';
 import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
 import { parseJsonDocument } from '../lib/json-tree.mjs';
+import edition from '../lib/benchmark.json' with { type: 'json' };
 
 // Mirrors basePath, siteUrl, benchmarksRoute and docsContentRoute in lib/shared.ts.
 const basePath = '/pascal-mcp-sdk';
@@ -224,6 +225,14 @@ function checkCanonical(html, where, expected) {
 const benchmarkPage = path.join(out, 'benchmarks/index.html');
 if (fs.existsSync(benchmarkPage)) checkCanonical(read(benchmarkPage), rel(out, benchmarkPage), benchmarksUrl);
 else fail('benchmarks/index.html: missing from the export');
+for (const suffix of ['.csv', '-streaming.csv']) {
+  const name = 'benchmarks/' + edition.version + suffix;
+  const file = path.join(out, name);
+  const input = path.resolve(here, '../public', name);
+  if (!fs.existsSync(file) || !fs.readFileSync(file).equals(fs.readFileSync(input))) {
+    fail(name + ' missing or changed in the export');
+  }
+}
 
 // The llms.txt section a page is listed under: the title in the
 // meta.json of its top-level docs/ folder, or of docs/ itself.
@@ -462,7 +471,8 @@ if (fs.existsSync(llms)) {
         (page) => `${sectionTitle(page.slug)}: ${page.title} -> ${siteOrigin}${page.copyPath}`,
       ),
       `${rootSection}: MCP server benchmarks -> ${benchmarksUrl}`,
-      `${rootSection}: Benchmark runs (CSV) -> ${benchmarksUrl}6.0.0.csv`,
+      `${rootSection}: Benchmark runs (CSV) -> ${benchmarksUrl}${edition.version}.csv`,
+      `${rootSection}: Streaming runs (CSV) -> ${benchmarksUrl}${edition.version}-streaming.csv`,
       `${rootSection}: All of the documentation in one file -> ${siteUrl}/llms-full.txt`,
     ]),
   );

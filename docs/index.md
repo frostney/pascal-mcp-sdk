@@ -14,7 +14,7 @@ one of five MCP clients. New to MCP? The
 | Add interactive or background work | [MCP Apps](guides/mcp-apps.md) · [Events](guides/events.md) · [Tasks](guides/tasks.md) |
 | Diagnose a request | [Progress and logging](guides/progress-and-logging.md) · [Testing](guides/testing.md) · [Troubleshooting](guides/troubleshooting.md) |
 | Run the server outside my editor | [Configuration](guides/configuration.md) · [Shipping](guides/shipping.md) · [HTTP deployment](guides/deployment.md) |
-| Compare startup, tool calls, HTTP and memory | [MCP server benchmarks on macOS and Linux](https://frostney.github.io/pascal-mcp-sdk/benchmarks/) |
+| Compare startup, tool calls, HTTP, streaming and memory | [MCP server benchmarks on macOS and Linux](https://frostney.github.io/pascal-mcp-sdk/benchmarks/) |
 
 ## Reference
 

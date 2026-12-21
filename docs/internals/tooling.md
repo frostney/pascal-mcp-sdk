@@ -325,13 +325,13 @@ record: landing page + docs site in one deployment, `basePath`
 - **The site renders `docs/` directly.** `website/lib/source.ts` excludes
   the repository's ADRs. The homepage and benchmark explorer live in
   `website/app/(home)/`.
-- **Benchmarks** use one row per server process in
-  `website/public/benchmarks/6.0.0.csv`. In `app/(home)/benchmarks/`,
-  `cases.ts` defines the builds, workloads and run counts.
-  `measurements.ts` checks the columns, values and coverage at build
-  time and rejects missing or unexpected runs. For a new edition, keep
-  the old CSV available, set `benchmarkEdition` in `website/lib/shared.ts`
-  and update the cases, methods, date and tests together.
+- **Benchmarks** use one row per server process. For a new edition, add
+  `<version>.csv` and `<version>-streaming.csv` to `website/public/benchmarks/`.
+  Keep earlier downloads available. Update the version, date, machines and
+  builds in `website/lib/benchmark.json`. In `app/(home)/benchmarks/`,
+  `cases.ts` defines the workloads and run counts. The two measurement
+  readers check columns, values and coverage at build time. If a workload
+  changes, update the reader, methods and tests together.
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading

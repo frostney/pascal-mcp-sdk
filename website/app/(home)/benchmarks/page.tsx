@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
-import { basePath, benchmarkCsv, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig } from '@/lib/shared';
+import { basePath, benchmarkCsv, benchmarkDate, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig, streamingCsv } from '@/lib/shared';
 import { builds, repeats } from './cases';
 import { Explorer } from './chart';
 import { measurements } from './measurements';
@@ -10,7 +10,7 @@ import styles from './benchmarks.module.css';
 export const metadata: Metadata = {
   title: 'MCP server benchmarks',
   description:
-    `Compare Pascal MCP SDK ${benchmarkEdition} on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup time, tool calls, HTTP and memory on macOS and Linux.`,
+    `Compare Pascal MCP SDK ${benchmarkEdition} on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup, tool calls, HTTP, streaming and memory on macOS and Linux.`,
   alternates: { canonical: benchmarksUrl },
 };
 
@@ -19,17 +19,21 @@ export default function BenchmarksPage() {
   const source = `https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${benchmarkEdition}`;
   return (
     <div className={styles.page}>
-      <p className={styles.edition}>Pascal MCP SDK {benchmarkEdition} · 21 December 2026</p>
+      <p className={styles.edition}>Pascal MCP SDK {benchmarkEdition} · {benchmarkDate}</p>
       <h1>MCP server benchmarks</h1>
       <div className={styles.intro}>
         <p>
           Compare two Free Pascal builds with TypeScript, Python, Go and Rust.
           Each machine ran all six servers with the same client and inputs.
         </p>
-        <a href={`${basePath}${benchmarkCsv}`} download>
-          <Download size={16} aria-hidden="true" />
-          Download all runs (CSV)
-        </a>
+        <div className={styles.downloads}>
+          <a href={`${basePath}${benchmarkCsv}`} download>
+            <Download size={16} aria-hidden="true" /> Standard runs (CSV)
+          </a>
+          <a href={`${basePath}${streamingCsv}`} download>
+            <Download size={16} aria-hidden="true" /> Streaming runs (CSV)
+          </a>
+        </div>
       </div>
       <Explorer results={results} />
       <section className={styles.methods} aria-labelledby="method">
@@ -85,7 +89,7 @@ export default function BenchmarksPage() {
             the three round trips. All warm stdio tests loaded the seven tools and fixtures.
           </p>
           <p>
-            Memory figures cover the server process. We measured resident size after
+            Memory figures cover the server process. For standard runs we measured resident size after
             the first greeting for startup and after discovery and listing for repeated
             calls. The two operating systems account for memory differently. On Linux
             some live readings exceeded the peak reported at exit. We show the largest
@@ -123,16 +127,51 @@ export default function BenchmarksPage() {
           </p>
         </details>
         <details>
-          <summary>How do I use the CSV?</summary>
+          <summary>How did we measure streaming?</summary>
           <p>
-            Group rows by platform, build, mode, task, connection policy and load.
+            Each tool call used a new loopback HTTP connection. The server sent
+            {' '}<a href="https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http">server-sent events</a> (SSE).
+            The client timed complete progress messages and checked their order, token, count and final reply.
+            Each build ran {repeats} times per setting after a greeting and a short progress call.
+          </p>
+          <p>
+            In each of 24 paced calls the handler sent 11 updates with a 20 ms pause after each.
+            Time to first progress includes connecting. Gaps measure time between arrivals
+            and include timer and scheduling delays on both sides.
+          </p>
+          <p>
+            For throughput, 1, 8 or 32 clients shared 192 calls, each sending 64 updates
+            without a pause. For the greeting test, the client scheduled 160 calls at
+            100 per second with 0, 8 or 32 streams open. Each stream sent 141 updates
+            with 20 ms pauses. Greeting latency starts at the actual send.
+          </p>
+          <p>
+            For cancellation the client closed 24 responses after the third update.
+            Each handler reported its exit through a separate pipe. The timer includes
+            delivery of that signal. A handler that checks cancellation between updates
+            may finish later than one whose sleep can be interrupted. The test measures
+            handler exit. It cannot tell when the OS freed the socket or memory.
+          </p>
+        </details>
+        <details>
+          <summary>How do I use the CSVs?</summary>
+          <p>
+            For <strong>streaming</strong>, group rows by platform, build, scenario and clients.
+            {' '}<code>paced</code> includes first-event times and gaps.
+            For <code>burst</code>, divide <code>events</code> by <code>seconds</code> to get throughput.
+            {' '}<code>mixed</code> measures greetings and lists scheduling delay separately.
+            {' '}<code>cancel</code> measures every handler exit, including calls that ran to completion.
+            Streaming peak memory is the OS high-water mark at process exit, including startup.
+          </p>
+          <p>
+            For <strong>standard runs</strong>, group rows by platform, build, mode, task, connection policy and load.
             The <code>cold</code> test measures launches and <code>warm</code> measures repeated stdio calls.
             Load means concurrent clients in <code>ramp</code> and scheduled calls per second
             in <code>rate</code>. For throughput, divide <code>ok</code> by <code>seconds</code> in
             each row, then take the median.
           </p>
           <p>
-            Times are in milliseconds and memory is in KiB. Divide by 1,024 for MiB.
+            Timings use milliseconds unless marked as seconds. Divide KiB by 1,024 for MiB.
             For startup, <code>peak_kib</code> is the larger of the reading after the
             first greeting and the OS high-water mark at exit.
             For repeated calls, it is the largest of the initial

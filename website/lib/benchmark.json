@@ -1,0 +1,42 @@
+{
+  "version": "6.0.0",
+  "date": "21 December 2026",
+  "systems": {
+    "macos": {
+      "name": "macOS",
+      "hardware": "Apple M5 Max · 18 cores · arm64",
+      "os": "macOS 27.0.1"
+    },
+    "linux": {
+      "name": "Linux",
+      "hardware": "AMD Ryzen AI Max+ 395 · 16 cores · x86-64",
+      "os": "Linux Mint 22.3"
+    }
+  },
+  "builds": {
+    "pascal324": [
+      "Pascal",
+      "FPC 3.2.4"
+    ],
+    "pascal331": [
+      "Pascal",
+      "FPC 3.3.1+18"
+    ],
+    "go": [
+      "Go",
+      "SDK 1.9.1"
+    ],
+    "python": [
+      "Python",
+      "SDK 2.3.0"
+    ],
+    "rust": [
+      "Rust",
+      "rmcp 3.15.0"
+    ],
+    "typescript": [
+      "TypeScript",
+      "SDK 2.5.0"
+    ]
+  }
+}
