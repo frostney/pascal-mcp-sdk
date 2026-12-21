@@ -10,5 +10,7 @@ export GOTOOLCHAIN=local CARGO_TARGET_DIR="$BENCH/tmp/ctarget"
 export UV_CACHE_DIR="$BENCH/tmp/uv" UV_PYTHON_INSTALL_DIR="$BENCH/toolchains/python" UV_LINK_MODE=copy UV_NO_PROGRESS=1
 if [ "$(uname -s)" = Linux ]; then
   export HOME="$BENCH/home" XDG_CACHE_HOME="$BENCH/home/cache" XDG_CONFIG_HOME="$BENCH/home/config" TMPDIR="$BENCH/tmp"
+  # Keep the module cache local and writable so the stage can be deleted.
+  export GOMODCACHE="$HOME/go/pkg/mod" GOFLAGS="${GOFLAGS:+$GOFLAGS }-modcacherw"
   export PATH="$BENCH/toolchains/rust/bin:$BENCH/toolchains/go/bin:$BENCH/b18/bin:$PATH"
 fi

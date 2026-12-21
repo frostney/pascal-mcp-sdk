@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check prerequisites before creating toolchains or downloading archives.
-for tool in uv node npm curl tar sha256sum; do
+for tool in uv node npm curl tar xz sha256sum; do
   command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 2; }
 done
 . ./profile

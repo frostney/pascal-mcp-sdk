@@ -72,9 +72,11 @@ bash run.sh smoke
 
 The build checks the compilers and resolves the locked versions of the Go,
 Rust, TypeScript and Python SDKs. The Python server uses Python 3.13.18
-through uv. The runner skips bytecode precompilation and disables cache
-writes. Each fresh process pays the cost of compiling uncached imports.
-A deployment with a warm bytecode cache can start faster.
+through uv. Its synchronous tools run on worker threads in the standard
+suite. The streaming suite uses async handlers on the event loop.
+The runner skips bytecode precompilation and disables cache writes.
+Each fresh process compiles uncached imports. A deployment with a warm
+bytecode cache can start faster.
 
 Two Go clients drive the standard and streaming suites. Verification checks
 tool discovery, schemas, expected errors and payloads, including PNG bytes,
@@ -107,8 +109,9 @@ The two CSVs follow different schedules. The standard file measures
 startup and complete calls. The streaming file also records the first
 event, gaps between updates and what happened after a disconnect.
 In cancellation rows, `p99_ms` measures the time from disconnect to
-handler exit. The Pascal handler checks cancellation between 20 ms
-pauses. The other handlers can wake during a pause.
+handler exit. The Pascal handler checks for cancellation between 20 ms
+pauses. In SDK 6.0.0 the HTTP transport checks the socket at most once
+every 50 ms. Other handlers can wake during a pause.
 
 ```sh
 python3 -B "$tools/summaries.py" --suite smoke --mac "$stage/results" \

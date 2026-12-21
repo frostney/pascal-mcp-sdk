@@ -112,14 +112,21 @@ class BenchmarkInputs(unittest.TestCase):
     def test_missing_tool_fails_before_creating_the_toolchain_directory(self):
         stage.stage(self.repo, "6.0.0", self.dest)
         compare = self.dest / "compare"
-        # Bash still has its builtins. No external tool can run.
-        proc = subprocess.run(
-            [shutil.which("bash"), "setup-linux"], cwd=compare, env={"PATH": str(self.root)},
-            text=True, capture_output=True,
-        )
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("Missing build tool: uv", proc.stderr)
-        self.assertFalse((compare / "toolchains").exists())
+        required = ("uv", "node", "npm", "curl", "tar", "xz", "sha256sum")
+        bash = shutil.which("bash")
+        # Only the names are available. No download or installation can run.
+        for missing in required:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as path:
+                for name in required:
+                    if name != missing:
+                        (Path(path) / name).symlink_to(bash)
+                proc = subprocess.run(
+                    [bash, "setup-linux"], cwd=compare, env={"PATH": path},
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn(f"Missing build tool: {missing}", proc.stderr)
+                self.assertFalse((compare / "toolchains").exists())
 
     def test_invalid_checkout_is_distinct_from_a_missing_tag(self):
         empty = self.root / "empty"
