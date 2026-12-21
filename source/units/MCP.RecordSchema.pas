@@ -92,11 +92,8 @@ type
     constructor Create(AValue: Boolean); overload;
   end;
 
-  // Unsigned 64-bit integer default covering the full QWord range
-  // (0..18446744073709551615). Pass values above High(Int64) as a
-  // decimal string (for example [MCPUnsignedDefault('18446744073709551615')])
-  // because FPC 3.3.1+17 cannot encode QWord attribute literals above
-  // High(Int64) directly (internal error 200706094, #180).
+  // Both a QWord literal and its decimal string form produce an exact
+  // unsigned JSON integer, including High(QWord).
   MCPUnsignedDefaultAttribute = class(TCustomAttribute)
   private
     FValue: QWord;
@@ -107,8 +104,8 @@ type
     constructor Create(const AValue: string); overload;
   end;
 
-  // Mark TMCPOptional<T>.HasValue because FPC 3.3.1+17 drops type-level
-  // attributes on generic record specializations (#180).
+  // A record named like an optional wrapper can still be a regular input.
+  // Identify optional fields by the attribute on their specialized type.
   MCPOptionalFieldMarkerAttribute = class(TCustomAttribute)
   public
     constructor Create;
@@ -120,9 +117,9 @@ type
   // records (HasValue = True). Explicit JSON null is rejected. First
   // specialize each concrete TMCPOptional<T> inside a scope with
   // {$RTTI EXPLICIT FIELDS([vcPublic])}.
+  [MCPOptionalFieldMarker]
   TMCPOptional<T> = record
   public
-    [MCPOptionalFieldMarker]
     HasValue: Boolean;
     Value: T;
     class function None: TMCPOptional<T>; static;
@@ -622,11 +619,11 @@ end;
 
 { ───────── RTTI Compilation ───────── }
 
-function HasOptionalMarker(AField: TRttiField): Boolean;
+function HasOptionalMarker(AType: TRttiType): Boolean;
 var
   Attr: TCustomAttribute;
 begin
-  for Attr in AField.GetAttributes do
+  for Attr in AType.GetAttributes do
     if Attr is MCPOptionalFieldMarkerAttribute then
       Exit(True);
   Result := False;
@@ -662,15 +659,14 @@ begin
   if ART = nil then
     Exit(False);
   RFields := ART.GetFields;
-  if Length(RFields) <> 2 then
+  if (Length(RFields) <> 2) or not HasOptionalMarker(ART) then
     Exit(False);
   for I := 0 to High(RFields) do
   begin
     if (RFields[I].Visibility <> mvPublic) or (RFields[I].FieldType = nil) then
       Continue;
     if (RFields[I].Name = 'HasValue') and
-      (RFields[I].FieldType.TypeKind = tkBool) and
-      HasOptionalMarker(RFields[I]) then
+      (RFields[I].FieldType.TypeKind = tkBool) then
       AHasField := RFields[I]
     else if RFields[I].Name = 'Value' then
       AValField := RFields[I];
@@ -1132,16 +1128,6 @@ begin
       'exposed RTTI fields; declare it under {$RTTI EXPLICIT FIELDS([vcPublic])} ' +
       'with public fields', [TypeName, TD^.TotalFieldCount]);
 
-  // FPC 3.3.1+17 drops type-level attributes on generic record
-  // specializations (mangled names contain '$', #180). Reject non-wrapper
-  // generic records in input schemas so [MCPStrict] is never silently
-  // lost; TMCPOptional<T> is already unwrapped before this routine.
-  if AForInput and (Pos('$', TypeName) > 0) then
-    raise EMCPSchema.CreateFmt('Generic record "%s" cannot be used as an ' +
-      'input record because FPC 3.3.1 drops type-level attributes such as ' +
-      '[MCPStrict] on generic specializations; declare an ordinary record',
-      [TypeName]);
-
   Result := TMCPRecordInfo.Create;
   try
     Result.RecSize := TD^.RecSize;
@@ -1227,6 +1213,11 @@ var
 begin
   if AForInput and ((ATypeInfo = nil) or (ATypeInfo^.Kind <> tkRecord)) then
     raise EMCPSchema.Create('Input schema requires a Pascal record type');
+  // FPC_FULLVERSION does not distinguish development builds. Fail before
+  // deriving a permissive schema if the compiler loses [MCPStrict].
+  if GetAttributeTable(TypeInfo(TMCPOptional<TMCPFieldDesc>)) = nil then
+    raise EMCPSchema.Create('Record tools require generic type attributes. ' +
+      'Use FPC 3.3.1+18 and rebuild all units.');
   HasStrict := False;
   Ctx := TRttiContext.Create;
   try

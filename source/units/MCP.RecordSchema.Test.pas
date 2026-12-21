@@ -126,7 +126,7 @@ type
     note: TMCPOptional<string>;
   end;
 
-  // Generic output record (valid in output; rejected in input).
+  // Generic output record.
   TGenericPage<T> = record
   public
     items: array of T;
@@ -134,12 +134,19 @@ type
   end;
   THitGenericPage = TGenericPage<THitItem>;
 
-  [MCPStrict]
-  TGenericStrictInput<T> = record
+  // An ordinary record with these two names must never act as a wrapper.
+  TLookalike<T> = record
   public
-    value: T;
+    HasValue: Boolean;
+    Value: T;
   end;
-  TIntGenericStrictInput = TGenericStrictInput<Integer>;
+
+  TEnvelope = record
+  public
+    contents: TLookalike<Integer>;
+    [MCPUnsignedDefault(18446744073709551615)]
+    mask: QWord;
+  end;
 
   // Strict record without defaults for output-reuse validation test.
   [MCPStrict]
@@ -151,7 +158,7 @@ type
 
   // Per-record strictness fixtures.
   [MCPStrict]
-  TStrictFilter = record
+  TFilter<T> = record
   public
     [MCPDescription('Category filter')]
     color: TMCPOptional<TColor>;
@@ -159,8 +166,9 @@ type
     includeArchived: Boolean;
     [MCPName('min-score')]
     [MCPDefault(0)]
-    minScore: TSignedSub;
+    minScore: T;
   end;
+  TStrictFilter = TFilter<TSignedSub>;
 
   TLooseMeta = record
   public
@@ -168,16 +176,18 @@ type
   end;
 
   [MCPStrict]
-  TStrictRootArgs = record
+  TQuery<T> = record
   public
     [MCPDescription('Required query')]
-    query: string;
-    [MCPUnsignedDefault('18446744073709551615')]
+    query: T;
+    [MCPUnsignedDefault(High(QWord))]
     mask: QWord;
     [MCPDefault(10)]
     limit: TLimit;
     loose: TMCPOptional<TLooseMeta>;
   end;
+
+  TStrictRootArgs = TQuery<string>;
 
   TMixedStrictArgs = record
   public
@@ -229,7 +239,7 @@ type
     bigU: QWord;
     [MCPUnsignedDefault(42)]
     smallUDef: Word;
-    [MCPUnsignedDefault('9223372036854775808')]
+    [MCPUnsignedDefault(9223372036854775808)]
     aboveInt64Def: QWord;
     [MCPUnsignedDefault('18446744073709551615')]
     maxQWordDef: QWord;
@@ -1245,6 +1255,12 @@ begin
   Server := TMCPServer.Create('strict', '1.0.0');
   try
     Tools := MCPTools(Server);
+    Tools.RegisterText<TEnvelope>('envelope', 'Ordinary payload',
+      function(const AArgs: TEnvelope): string
+      begin
+        Result := Format('%d:%d:%u', [Ord(AArgs.contents.HasValue),
+          AArgs.contents.Value, AArgs.mask]);
+      end);
     Tools.RegisterText<TStrictRootArgs>('strict_root', 'Strict root',
       function(const AArgs: TStrictRootArgs): string
       begin
@@ -1266,7 +1282,12 @@ begin
       // Verify advertised additionalProperties:false placement
       Resp := Client.ListTools;
       try
+        Def := FindToolDef(Resp, 'envelope');
+        Expect<string>(Def.FindPath('inputSchema.properties.mask.default')
+          .AsJSON).ToBe('18446744073709551615');
         Def := FindToolDef(Resp, 'strict_root');
+        Expect<string>(Def.FindPath('inputSchema.properties.mask.default')
+          .AsJSON).ToBe('18446744073709551615');
         Expect<Boolean>(Def.FindPath('inputSchema.additionalProperties')
           .AsBoolean).ToBe(False);
         Expect<Boolean>(Def.FindPath('inputSchema.properties.loose.additionalProperties') = nil)
@@ -1284,6 +1305,12 @@ begin
       finally
         Resp.Free;
       end;
+
+      ExpectToolText(Client, 'envelope',
+        '{"contents":{"HasValue":false,"Value":42,"extra":0}}',
+        '0:42:18446744073709551615');
+      ExpectToolError(Client, 'envelope', '{}',
+        'Missing required argument "contents"');
 
       // Strict root: defaults + non-strict child ignores unknown keys
       ExpectToolText(Client, 'strict_root',
@@ -1307,7 +1334,10 @@ begin
       ExpectToolText(Client, 'mixed_strict',
         '{"query":"q","rootExtra":true,"filter":{},"filters":[{"min-score":5}]}',
         'q:0:0:1');
-      Expect<Integer>(HandlerCalls).ToBe(1);
+      ExpectToolText(Client, 'mixed_strict',
+        '{"query":"p","filter":{"min-score":5},"optFilter":{},"filters":[]}',
+        'p:5:1:0');
+      Expect<Integer>(HandlerCalls).ToBe(2);
 
       HandlerCalls := 0;
       ExpectToolError(Client, 'mixed_strict',
@@ -1481,11 +1511,10 @@ begin
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TNameOnRecord)).Free; end, 'field');
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TDuplicateStrict)).Free; end, 'duplicate');
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TOverlapping)).Free; end, 'overlap');
-  // Missing RTTI / outside generic wrapper / private-only / generic input record
+  // Missing RTTI / outside generic wrapper / private-only
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TNoRttiArgs)).Free; end, 'rtti');
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TWithOutsideOptArgs)).Free; end, 'rtti');
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TOnlyPrivateArgs)).Free; end, 'publicly');
-  ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(TIntGenericStrictInput), True).Free; end, 'generic');
   ExpectRaises(EMCPSchema, procedure begin MCPRecordSchema(TypeInfo(Integer), True).Free; end, 'record');
 
   // Unsupported field types
@@ -1780,13 +1809,13 @@ begin
     TestOptionalOmissionZeroAndNull);
   Test('scalar types, full 64-bit unsigned defaults, MCPName aliases, and non-ASCII UTF-8',
     TestScalarMatrixUnsignedDefaultsAndUtf8);
-  Test('per-record MCPStrict across root, nested, optional, and array nodes; raw schema unchanged',
+  Test('generic MCPStrict at the root and in nested, optional, and array fields; raw schema unchanged',
     TestPerRecordStrictnessAndRawUnchanged);
   Test('MCPHeader annotations emit x-mcp-header and populate ToolHeaderParameters',
     TestHeaderAnnotationsAndRouting);
   Test('binding without seeding, partial failures and non-finite numbers',
     TestDirectBindingWithoutSeeding);
-  Test('registration guards reject missing RTTI, generic inputs, bad types, defaults, and headers',
+  Test('registration guards reject missing RTTI, bad types, defaults, and headers',
     TestRegistrationGuardsAndNegatives);
   Test('callbacks retain their captures until rejection or server destruction',
     TestCallbackOwnership);

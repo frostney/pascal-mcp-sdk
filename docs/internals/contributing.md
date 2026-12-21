@@ -30,7 +30,7 @@ flowchart LR
 ## Set up once
 
 - **[FPC 3.2.2 or 3.2.4](https://www.freepascal.org/download.html)**,
-  or the [3.3.1 development build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+  or the [3.3.1 development build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
   Check the full build with `fpc -iW`. See the [CI matrix](tooling.md#ci).
 - **lwpt** — the canonical build/test/format entry point, at the
   release pinned in `.github/lwpt-version`. Run
@@ -107,7 +107,7 @@ Three ground rules bound every change (the full set lives in
 the ADRs under
 [docs/adr/](https://github.com/frostney/pascal-mcp-sdk/tree/main/docs/adr)):
 
-- **FreePascal only** — FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), Delphi mode, flags centralised in
+- **FreePascal only** — FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode, flags centralised in
   `MCP.inc`; no second compiled language, no per-unit directives.
 - **Zero third-party runtime dependencies** — FPC-shipped packages
   only: RTL, fpjson, fcl-base (`base64`), and fcl-web confined to

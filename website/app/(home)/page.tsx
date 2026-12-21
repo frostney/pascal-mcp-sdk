@@ -134,10 +134,10 @@ export default async function HomePage() {
           <p>
             SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and{' '}
             <a
-              href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17"
+              href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18"
               className="underline"
             >
-              3.3.1 build 17 from fpc-toolchain
+              3.3.1 build 18 from fpc-toolchain
             </a>
             .
           </p>

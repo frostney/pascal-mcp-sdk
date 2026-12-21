@@ -13,8 +13,8 @@ and build there. A path on your laptop won't work there.
 Install [Free Pascal](https://www.freepascal.org/download.html) with its FCL
 packages (`apt install fpc` on Debian or `brew install fpc` on macOS).
 With SDK 5.0.0, use FPC 3.2.2, 3.2.4 or
-[3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
-Run `fpc -iW` to check. Build 17 prints `3.3.1+17`.
+[3.3.1 build 18 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
+Run `fpc -iW` to check. Build 18 prints `3.3.1+18`.
 
 ## Get the library
 
@@ -86,7 +86,7 @@ end.
 
 ### Annotated records
 
-Use FPC `3.3.1+17`. The field name and its Pascal type define the input
+Use FPC `3.3.1+18`. The field name and its Pascal type define the input
 schema. Enable field RTTI before declaring the record.
 
 ```pascal

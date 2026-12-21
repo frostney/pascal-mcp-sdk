@@ -133,9 +133,9 @@ The checks a PR needs to merge are listed in
   locale's code page is US-ASCII (#102); reproduce it with
   `LC_ALL=C lwpt test && LC_ALL=C ./build/mcpsmoke`.
   The required `linux-x64` job ends with a clean build under
-  [fpc-toolchain 3.3.1-b17](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+  [fpc-toolchain 3.3.1-b18](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
   The [shared check](../../.github/actions/test-fpc-331/action.yml)
-  pins both the action commit and compiler build, verifies `3.3.1+17`,
+  pins both the action commit and compiler build, verifies `3.3.1+18`,
   runs the unit suites and smoke-tests all apps in development and
   release mode. Update both pins and the expected identity together.
   For the optional record API the same action runs the unit suite and

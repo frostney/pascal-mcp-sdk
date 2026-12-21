@@ -10,7 +10,7 @@ plain FPC. Call `greet` from Claude Code, Codex, Grok Bot, Antigravity or T3 Cod
 ## Install
 
 SDK 5.0.0 supports FPC 3.2.2, 3.2.4 and
-[3.3.1 build 17 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17).
+[3.3.1 build 18 from fpc-toolchain](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18).
 
 Already using 4.x? Follow the [upgrade steps](docs/guides/shipping.md#upgrading-from-4x)
 before changing test dependencies.
@@ -34,7 +34,7 @@ RunMCPStdioServer(Server);
 ```
 
 The [Quick Start](docs/guides/quick-start.md) includes the complete program.
-With SDK 5 and FPC `3.3.1+17`, you can also define the schema and
+With SDK 5 and FPC `3.3.1+18`, you can also define the schema and
 handler input with one [annotated record](docs/reference/record-tools.md).
 For a larger example, see [mcpdemo](source/apps/mcpdemo.pas) and the
 [cookbook](docs/guides/cookbook.md).

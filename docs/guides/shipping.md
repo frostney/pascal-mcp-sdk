@@ -125,5 +125,5 @@ registers. These rules took effect in 4.x.
 
 On FPC 3.2.2, keep JSON object keys within 255 decoded UTF-8 bytes
 and URI template variable names within 255 bytes. FPC 3.2.4 and the
-[pinned 3.3.1 build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17)
+[pinned 3.3.1 build](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18)
 preserve longer names.

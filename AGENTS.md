@@ -2,7 +2,7 @@
 
 ## Hard Constraints
 
-- **FreePascal only.** FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b17), Delphi mode, flags centralised in
+- **FreePascal only.** FPC 3.2.2, 3.2.4 and [3.3.1](https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18), Delphi mode, flags centralised in
   `source/units/MCP.inc`. Do not introduce another compiled language or
   repeat compiler directives per unit.
 - **Zero third-party runtime dependencies.** The library uses only
