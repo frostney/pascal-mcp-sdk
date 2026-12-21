@@ -1,5 +1,5 @@
-// Automated unit and Playwright browser regression tests for the Quick
-// Start choice tabs and the interactive JSON viewer.
+// Unit and Playwright regression tests for benchmark charts, guide tabs,
+// Markdown exports and the interactive JSON viewer.
 //
 // Run after `npm run build` via:
 //   npm test
@@ -322,6 +322,180 @@ describe('exported site interactive UI (Playwright)', () => {
   after(async () => {
     await browser?.close();
   });
+
+  test('Benchmarks link to measured runs and preserve the selected comparison', async () => {
+    const context = await browser.newContext();
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(siteUrl + '/', { waitUntil: 'networkidle' });
+      const link = page.locator('section').filter({has: page.locator('h1')}).getByRole('link', { name: 'Benchmarks', exact: true });
+      assert.equal(await link.getAttribute('href'), basePath + '/benchmarks/');
+      await link.click();
+      await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
+      const download = await page.getByRole('link', { name: /Download all runs/ }).getAttribute('href');
+      const file = served(download);
+      const [columns, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => line.split(','));
+      const rows = lines.map(line => Object.fromEntries(columns.map((name, i) => [name, line[i]])));
+      assert.equal(rows.length, 2 * (24 + 12 + 6 * (6 + 2 * 8)) * 6);
+      // Each build must complete the workload sizes described in the methods.
+      const warm = { greet: 1000, search: 1000, events: 250, png: 150, large: 60, sequence: 50 };
+      const ramp = { greet: 5000, search: 3000, events: 1000, png: 500 };
+      for (const {platform, build, mode, task, load, run, ok, failed} of rows) {
+        const expected = { cold: 1, warm: warm[task], ramp: ramp[task], rate: Number(load) * 5 };
+        assert.equal(Number(ok) + Number(failed), expected[mode], [platform, build, mode, task, run].join('/'));
+      }
+      assert.equal(await page.getByRole('main').count(), 1);
+      const status = page.locator('main [aria-live="polite"]');
+      const workload = page.getByRole('combobox', { name: 'Workload', exact: true });
+      const connections = page.getByRole('combobox', { name: 'Connections', exact: true });
+      const metricChoice = page.getByRole('combobox', { name: 'Metric', exact: true });
+      const measure = name => page.getByRole('button', {name, exact: true}).click();
+      const valuesOnChart = () => page.locator('[data-server] strong').evaluateAll(cells =>
+        cells.map(cell => parseFloat(cell.innerText.replaceAll(',', ''))));
+      const assertValue = (displayed, expected) => {
+        const precision = expected >= 100 ? 1 : expected >= 10 ? 0.1 : expected >= 1 ? 0.01 : 0.001;
+        assert.ok(Math.abs(displayed - expected) <= precision / 2 + 1e-9, `${displayed} vs ${expected}`);
+      };
+      for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
+        await measure(os);
+        const values = rows.filter(row =>
+          row.platform === platform && row.build === 'pascal324' && row.mode === 'cold' && row.task === 'greet'
+        ).map(row => Number(row.first_ms)).sort((a,b) => a - b);
+        assert.equal(values.length, 24);
+        const cell = page.locator('[data-server="pascal324"] strong');
+        const median = (values[11] + values[12]) / 2;
+        const displayed = parseFloat((await cell.innerText()).replaceAll(',', ''));
+        assertValue(displayed, median);
+      }
+
+      await measure('Tool calls');
+      await workload.selectOption('large');
+      const times = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
+        r.mode === 'warm' && r.task === 'large').map(r => Number(r.p50_ms)).sort((a, b) => a - b);
+      assert.equal(times.length, 6);
+      const result = page.locator('[data-server="pascal324"]');
+      assertValue(parseFloat(await result.locator('strong').innerText()), (times[2] + times[3]) / 2);
+      const range = (await result.locator(':scope > span:last-child').textContent()).match(/[\d.]+/g).map(Number);
+      assert.equal(range.length, 2);
+      assertValue(range[0], times[0]);
+      assertValue(range[1], times[5]);
+      const durations = await valuesOnChart();
+      assert.equal(durations.length, 6);
+      assert.deepEqual(durations, [...durations].sort((a, b) => a - b));
+      await measure('Memory');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await measure('HTTP load');
+      const rates = await valuesOnChart();
+      assert.equal(rates.length, 6);
+      assert.deepEqual(rates, [...rates].sort((a, b) => b - a));
+      const rps = rows.filter(r => r.platform === 'linux' && r.build === 'pascal324' &&
+        r.mode === 'ramp' && r.task === 'greet' && r.load === '32' && r.policy === 'default')
+        .map(r => Number(r.ok) / Number(r.seconds)).sort((a, b) => a - b);
+      assert.equal(rps.length, 6);
+      assertValue(parseFloat((await result.locator('strong').innerText()).replaceAll(',', '')), (rps[2] + rps[3]) / 2);
+      await measure('HTTP latency');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await workload.selectOption('greet/1000');
+      await connections.selectOption('fresh');
+      await metricChoice.selectOption('p95');
+      assert.equal(await status.textContent(),
+        'Linux · HTTP latency · 1,000 greetings/s · 95th percentile · Always open new');
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await workload.inputValue(), 'greet/1000');
+      assert.equal(await connections.inputValue(), 'fresh');
+      assert.equal(await page.getByRole('button', {name: 'Linux', exact: true}).getAttribute('aria-pressed'), 'true');
+      assert.equal(await metricChoice.inputValue(), 'p95');
+      assert.deepEqual(await page.locator('main tbody tr td:last-child').allTextContents(), Array(6).fill('0%'));
+      for (const width of [769, 768, 767, 320]) {
+        await page.setViewportSize({ width, height: 720 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        const row = await page.locator('li[data-server]').first().ariaSnapshot();
+        assert.equal(row.match(/Median/g)?.length, 1);
+        assert.equal(row.match(/Range/g)?.length, 1);
+      }
+      for (const [mode, task, metric, title] of [
+        ['Tool calls', 'sequence', 'p95', '95th percentile response time'],
+        ['HTTP load', 'greet/32', 'rps', 'Successful calls per second'],
+        ['Memory', 'startup', 'rss', 'Memory after first greeting'],
+        ['Memory', 'large', 'peak', 'Peak resident memory'],
+      ]) {
+        await measure(mode);
+        await workload.selectOption(task);
+        await metricChoice.selectOption(metric);
+        assert.ok(await page.getByRole('heading', { name: title }).isVisible());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      }
+      await measure('Tool calls');
+      assert.equal(await workload.inputValue(), 'large');
+      await measure('Memory');
+      assert.equal(await workload.inputValue(), 'large');
+      assert.ok(!new URL(page.url()).searchParams.has('connections'));
+      await measure('HTTP load');
+      assert.equal(await connections.inputValue(), 'default');
+      await page.goto(siteUrl + '/benchmarks/?os=bad&view=bogus&task=zzz&metric=rps&connections=fresh',
+        { waitUntil: 'networkidle' });
+      assert.equal(await status.textContent(), 'macOS · Startup · One tool');
+      await measure('HTTP latency');
+      assert.equal(await connections.inputValue(), 'default');
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Benchmark links catch up to the last choice when the browser limits history updates', async () => {
+    const context = await browser.newContext();
+    await wireRoutes(context);
+    try {
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(siteUrl + '/benchmarks/', { waitUntil: 'networkidle' });
+      await page.evaluate(() => {
+        const replace = window.history.replaceState.bind(window.history);
+        let limited = true;
+        window.history.replaceState = (...args) => {
+          if (limited) throw new DOMException('Too many changes', 'SecurityError');
+          replace(...args);
+        };
+        window.allowUpdates = () => { limited = false; };
+      });
+
+      await page.getByRole('button', { name: 'Linux', exact: true }).click();
+      await page.getByRole('button', { name: 'Tool calls' }).click();
+      await page.getByLabel('Workload').selectOption('large');
+      assert.equal(await page.locator('[data-server]').count(), 6);
+      await page.evaluate(() => window.allowUpdates());
+      assert.deepEqual(errors, []);
+      await page.waitForURL(url => url.searchParams.get('task') === 'large', { timeout: 5000 });
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.getByLabel('Workload').inputValue(), 'large');
+    } finally {
+      await context.close();
+    }
+  });
+
+  for (const javaScriptEnabled of [false, true]) {
+    test('Benchmark startup chart and download work with ' + (javaScriptEnabled ? 'failed scripts' : 'JavaScript off'), async () => {
+      const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 390, height: 844 } });
+      await wireRoutes(context);
+      try {
+        const page = await context.newPage();
+        if (javaScriptEnabled) await page.route('**/*.js', route => route.abort());
+        await page.goto(siteUrl + '/benchmarks/?os=linux&view=warm&task=large');
+        assert.equal(await page.locator('[data-server]:visible').count(), 6);
+        assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
+        assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
+        assert.ok(await page.getByText(/startup on macOS/i).isVisible());
+      } finally {
+        await context.close();
+      }
+    });
+  }
 
   test('Copy Markdown and Open use the deployed project path exactly once', async () => {
     const context = await browser.newContext();

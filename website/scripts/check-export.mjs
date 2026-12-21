@@ -22,10 +22,11 @@ import { castSize, isLocalCast } from '../lib/remark-casts.mjs';
 import { isRepoOnlyDoc, repoOnlyDocDirs } from '../lib/remark-repo-links.mjs';
 import { parseJsonDocument } from '../lib/json-tree.mjs';
 
-// Mirrors basePath, siteUrl and docsContentRoute in lib/shared.ts.
+// Mirrors basePath, siteUrl, benchmarksRoute and docsContentRoute in lib/shared.ts.
 const basePath = '/pascal-mcp-sdk';
 const siteUrl = 'https://frostney.github.io/pascal-mcp-sdk';
 const docsContentRoute = '/llms.mdx/docs';
+const benchmarksUrl = `${siteUrl}/benchmarks/`;
 const siteOrigin = new URL(siteUrl).origin;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -208,6 +209,22 @@ if (homePlayers.join(', ') !== hero) {
 // measures.
 const playerPages = homePlayers.length > 0 ? [{ url: `${siteUrl}/`, where: 'index.html' }] : [];
 
+function checkCanonical(html, where, expected) {
+  // The canonical link names the page by the URL it is served at.
+  const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+  const canonicals = [...html.matchAll(/<link\s[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => attribute(tag, 'rel') === 'canonical')
+    .map((tag) => decode(attribute(tag, 'href') ?? ''));
+  if (canonicals.length !== 1 || canonicals[0] !== expected) {
+    fail(`${where}: canonical ${canonicals.join(', ') || '(none)'}, expected ${expected}`);
+  }
+}
+
+const benchmarkPage = path.join(out, 'benchmarks/index.html');
+if (fs.existsSync(benchmarkPage)) checkCanonical(read(benchmarkPage), rel(out, benchmarkPage), benchmarksUrl);
+else fail('benchmarks/index.html: missing from the export');
+
 // The llms.txt section a page is listed under: the title in the
 // meta.json of its top-level docs/ folder, or of docs/ itself.
 function sectionTitle(slug) {
@@ -316,15 +333,7 @@ for (const page of pages) {
     if (stray.length > 0) fail(`${where}: table of contents links to non-headings ${stray.join(', ')}`);
   }
 
-  // The canonical link names the page by the URL it is served at.
-  const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
-  const canonicals = [...html.matchAll(/<link\s[^>]*>/g)]
-    .map((m) => m[0])
-    .filter((tag) => attribute(tag, 'rel') === 'canonical')
-    .map((tag) => decode(attribute(tag, 'href') ?? ''));
-  if (canonicals.length !== 1 || canonicals[0] !== page.url) {
-    fail(`${where}: canonical ${canonicals.join(', ') || '(none)'}, expected ${page.url}`);
-  }
+  checkCanonical(html, where, page.url);
 
   // llmstxt.org's link relations: the page's Markdown copy as its
   // text/markdown alternate, and the llms.txt that describes it, as
@@ -452,6 +461,8 @@ if (fs.existsSync(llms)) {
       ...pages.map(
         (page) => `${sectionTitle(page.slug)}: ${page.title} -> ${siteOrigin}${page.copyPath}`,
       ),
+      `${rootSection}: MCP server benchmarks -> ${benchmarksUrl}`,
+      `${rootSection}: Benchmark runs (CSV) -> ${benchmarksUrl}6.0.0.csv`,
       `${rootSection}: All of the documentation in one file -> ${siteUrl}/llms-full.txt`,
     ]),
   );
@@ -473,13 +484,13 @@ if (fs.existsSync(full) && pages.every((page) => page.copyText !== undefined)) {
   }
 }
 
-// 9. The sitemap lists the home page and every docs page by the URL it
+// 9. The sitemap lists the home, benchmark and docs pages by the URL each
 // is served at.
 const sitemap = path.join(out, 'sitemap.xml');
 if (!fs.existsSync(sitemap)) fail('sitemap.xml: missing from the export');
 else {
   const locs = [...read(sitemap).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => decode(m[1]));
-  sameSet('sitemap.xml', new Set(locs), new Set([`${siteUrl}/`, ...pages.map((page) => page.url)]));
+  sameSet('sitemap.xml', new Set(locs), new Set([`${siteUrl}/`, benchmarksUrl, ...pages.map((page) => page.url)]));
   for (const loc of locs) checkSiteUrl(loc, 'sitemap.xml');
 }
 

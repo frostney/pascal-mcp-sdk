@@ -60,7 +60,7 @@ then mcpconformance, the way a real client does).
 | `scripts/` | Self-contained `lwpt run` wrappers (`smoke.pas` → runs the built `mcpsmoke`; `conformance.pas` → runs `tools/conformance/run.mjs`) |
 | `tools/` | Cross-implementation checks: `interop-ts/` (official MCP TypeScript clients vs `mcpdemo` and `mcpconformance` over stdio and Streamable HTTP, including legacy and Tasks coverage); `conformance/` (official MCP conformance suite vs `mcpconformance --http`, blocking) |
 | `docs/` | Consumer-first tree rendered by the website: `guides/` (introduction, quick start, first conversation, tools, images, schemas, prompts, resources, MCP Apps, Skills, Events, Tasks, configuration, progress and logging, testing, shipping, deployment, troubleshooting, cookbook), `reference/` (public API, gated by `.github/scripts/check-reference-docs.sh`), `internals/` (architecture, contributing, tooling, code style, releasing — contributor pages), `adr/` (decision records, repo-only — excluded from the website), `casts/` (committed terminal recordings served by the site) |
-| `website/` | GitHub Pages site: Fumadocs static export rendering `docs/` directly — contributor/CI tooling, not part of the library |
+| `website/` | GitHub Pages homepage, benchmark explorer and CSV, and Fumadocs static export of `docs/`. The site ships separately from the library. |
 
 Layering is strictly bottom-up: `MCP.JSONRPC` → `MCP.Protocol` →
 `MCP.Server` → `MCP.Transport.Stdio` / `MCP.Transport.HTTP`, with

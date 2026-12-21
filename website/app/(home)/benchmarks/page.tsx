@@ -1,0 +1,148 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { Download } from 'lucide-react';
+import { basePath, benchmarkCsv, benchmarkEdition, benchmarksUrl, docsRoute, gitConfig } from '@/lib/shared';
+import { builds, repeats } from './cases';
+import { Explorer } from './chart';
+import { measurements } from './measurements';
+import styles from './benchmarks.module.css';
+
+export const metadata: Metadata = {
+  title: 'MCP server benchmarks',
+  description:
+    `Compare Pascal MCP SDK ${benchmarkEdition} on two Free Pascal builds with TypeScript, Python, Go and Rust. Explore startup time, tool calls, HTTP and memory on macOS and Linux.`,
+  alternates: { canonical: benchmarksUrl },
+};
+
+export default function BenchmarksPage() {
+  const results = measurements();
+  const source = `https://github.com/${gitConfig.user}/${gitConfig.repo}/tree/${benchmarkEdition}`;
+  return (
+    <div className={styles.page}>
+      <p className={styles.edition}>Pascal MCP SDK {benchmarkEdition} · 21 December 2026</p>
+      <h1>MCP server benchmarks</h1>
+      <div className={styles.intro}>
+        <p>
+          Compare two Free Pascal builds with TypeScript, Python, Go and Rust.
+          Each machine ran all six servers with the same client and inputs.
+        </p>
+        <a href={`${basePath}${benchmarkCsv}`} download>
+          <Download size={16} aria-hidden="true" />
+          Download all runs (CSV)
+        </a>
+      </div>
+      <Explorer results={results} />
+      <section className={styles.methods} aria-labelledby="method">
+        <h2 id="method">How to read the results</h2>
+        <p>
+          On both machines Rust returned the large PNG fastest. Both Pascal builds
+          used less peak memory than any of the other servers for that call.
+          In <strong>Tool calls</strong>, choose <strong>Large PNG</strong>, then switch
+          to <strong>Memory</strong> to compare.
+        </p>
+        <p>
+          Compare builds on one machine at a time. Timings include the application and transport.
+          Both machines had other work running, especially the Linux host. Hardware and operating
+          systems differ, so the results cannot isolate an OS effect. Treat small differences
+          cautiously when ranges overlap.
+        </p>
+        <details>
+          <summary>What ran on each machine?</summary>
+          <p>
+            All six servers used MCP 2026-07-28. A native Go client checked discovery, tool
+            schemas, valid calls, expected errors and image bytes over stdio and local HTTP
+            before timing. It checked responses throughout the run.
+          </p>
+          <p>
+            Pascal used <a href={source}>SDK {benchmarkEdition}</a> with {builds.pascal324[1]}
+            {' '}and <a href="https://github.com/frostney/fpc-toolchain/releases/tag/3.3.1-b18">{builds.pascal331[1]}</a>,
+            both compiled with
+            {' '}<code>-O3 -dPRODUCTION -CX -XX -Xs</code>. We kept <code>-O3</code> to match
+            earlier measurements. The SDK <Link href={`${docsRoute}/guides/shipping`}>shipping guide</Link> uses <code>-O4</code>.
+          </p>
+          <p>
+            The other servers used TypeScript {builds.typescript[1]} on Node.js 26.13.0,
+            Python {builds.python[1]} on Python 3.13.18, Go {builds.go[1]} with Go 1.27.5
+            and {builds.rust[1]} with Rust 1.100.1 in release mode.
+          </p>
+          <p>
+            The TypeScript HTTP handler reused server instances. The Rust handler checked
+            inputs and outputs itself. The recording and image workloads used synthetic data
+            in memory. Image calls encoded existing PNGs without capturing a real screen.
+          </p>
+        </details>
+        <details>
+          <summary>How many runs and calls?</summary>
+          <p>
+            Each CSV row represents a new server process. We rotated the build order.
+            Startup measures a single launch through the first greeting, including discovery
+            and the tool list. Files could already be in the operating system cache.
+          </p>
+          <p>
+            Tool calls used {repeats} processes per build and workload. Each process handled
+            1,000 greetings or searches, 250 recording analyses, 150 medium images,
+            60 large images or 50 three-call sequences after warmup. Sequence time adds
+            the three round trips. All warm stdio tests loaded the seven tools and fixtures.
+          </p>
+          <p>
+            Memory figures cover the server process. We measured resident size after
+            the first greeting for startup and after discovery and listing for repeated
+            calls. The two operating systems account for memory differently. On Linux
+            some live readings exceeded the peak reported at exit. We show the largest
+            observed value and include both readings in the CSV for repeated calls.
+          </p>
+          <p>
+            For repeated calls, we sorted successful timings in each run and used the
+            observation at zero-based index <code>floor(p × (n − 1))</code> for percentile
+            {' '}<code>p</code>. The dot shows the median of the {repeats} run values.
+            For launch measurements it shows the median across all launches. We average the two middle values for
+            an even number of runs.
+          </p>
+        </details>
+        <details>
+          <summary>How did the HTTP tests work?</summary>
+          <p>
+            The client and server ran on the same machine over loopback HTTP without TLS.
+            Each HTTP load run kept the selected number of clients busy for a fixed batch
+            of 5,000 greetings, 3,000 searches, 1,000 recording analyses or 500 image calls.
+            Warmup added 10% before timing. We discarded incomplete HTTP runs when the
+            macOS client ran out of ports. Both machines then used equal batches.
+            On macOS we also spaced out batches to let client ports free up.
+          </p>
+          <p>
+            Each build ran {repeats} batches per setting. Throughput divides successful calls
+            by elapsed time including the last replies. These short batches measure bursts.
+            The client also spends time checking each reply between requests.
+          </p>
+          <p>
+            HTTP latency used a one-second warmup followed by five seconds at 200 or
+            1,000 scheduled greetings per second, with up to 128 requests in flight.
+            The chart measures from the actual request to the full reply. The CSV also
+            reports scheduling delay and time from the scheduled start at the 99th percentile.
+            Failed requests count separately and never enter latency percentiles.
+          </p>
+        </details>
+        <details>
+          <summary>How do I use the CSV?</summary>
+          <p>
+            Group rows by platform, build, mode, task, connection policy and load.
+            The <code>cold</code> test measures launches and <code>warm</code> measures repeated stdio calls.
+            Load means concurrent clients in <code>ramp</code> and scheduled calls per second
+            in <code>rate</code>. For throughput, divide <code>ok</code> by <code>seconds</code> in
+            each row, then take the median.
+          </p>
+          <p>
+            Times are in milliseconds and memory is in KiB. Divide by 1,024 for MiB.
+            For startup, <code>peak_kib</code> is the larger of the reading after the
+            first greeting and the OS high-water mark at exit.
+            For repeated calls, it is the largest of the initial
+            reading (<code>rss_kib</code>), the last reading (<code>after_kib</code>) and
+            the OS high-water mark (<code>exit_peak_kib</code>).
+            For HTTP reuse, divide the sum of <code>reused</code> by the sum of
+            {' '}<code>acquisitions</code>. Blank fields do not apply to that test.
+          </p>
+        </details>
+      </section>
+    </div>
+  );
+}

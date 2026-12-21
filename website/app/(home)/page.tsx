@@ -4,7 +4,7 @@ import { codeToHtml } from 'shiki';
 import { LogoMark } from '@/components/logo';
 import { TerminalCast } from '@/components/terminal-cast';
 import { castSize, docsCast } from '@/lib/remark-casts.mjs';
-import { basePath, gitConfig, siteUrl } from '@/lib/shared';
+import { basePath, benchmarksRoute, gitConfig, siteUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
   title: { absolute: 'pascal-mcp-sdk — Build an MCP server in Pascal' },
@@ -73,7 +73,7 @@ export default async function HomePage() {
     defaultColor: false,
   });
   return (
-    <main className="flex flex-col items-center px-4 py-12 gap-10">
+    <div className="flex flex-col items-center px-4 py-12 gap-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd()) }}
@@ -96,6 +96,9 @@ export default async function HomePage() {
           </Link>
           <Link href="/docs" className="rounded-full border px-5 py-2.5 font-medium">
             Documentation
+          </Link>
+          <Link href={benchmarksRoute} className="rounded-full border px-5 py-2.5 font-medium">
+            Benchmarks
           </Link>
           <a
             href={github}
@@ -185,6 +188,6 @@ export default async function HomePage() {
         project. Model Context Protocol and MCP are trademarks of LF
         Projects, LLC.
       </footer>
-    </main>
+    </div>
   );
 }

@@ -322,10 +322,16 @@ The project site (<https://frostney.github.io/pascal-mcp-sdk/>) is a
 record: landing page + docs site in one deployment, `basePath`
 `/pascal-mcp-sdk`, built-in search, **no analytics**.
 
-- **The site renders the repository's `docs/` tree directly** — no
-  curated second copy; only landing-page content and glue live under
-  `website/`. Repo-only records under `docs/` (the ADRs) are excluded
-  in `website/lib/source.ts`.
+- **The site renders `docs/` directly.** `website/lib/source.ts` excludes
+  the repository's ADRs. The homepage and benchmark explorer live in
+  `website/app/(home)/`.
+- **Benchmarks** use one row per server process in
+  `website/public/benchmarks/6.0.0.csv`. In `app/(home)/benchmarks/`,
+  `cases.ts` defines the builds, workloads and run counts.
+  `measurements.ts` checks the columns, values and coverage at build
+  time and rejects missing or unexpected runs. For a new edition, keep
+  the old CSV available, set `benchmarkEdition` in `website/lib/shared.ts`
+  and update the cases, methods, date and tests together.
 - **Markdown pipeline** (`website/lib/source.ts`): the Markdown
   options are wrapped in fumadocs-mdx's `applyMdxPreset` — the docs
   macro applies no preset by itself, and without it tables, heading
@@ -333,11 +339,12 @@ record: landing page + docs site in one deployment, `basePath`
   - `remark-casts` turns links to `.cast` files into the terminal
     player. It runs before `remark-repo-links`, which would otherwise
     route a `.cast` path as a page.
-  - `remark-repo-links` maps repo-relative links — links within
-    `docs/` become site routes, links leaving the rendered set
-    resolve to their GitHub URLs, images under `docs/images/` map to
-    the synced `public/docs-images/` copy, and a broken mapping
-    **fails the build**.
+  - `remark-repo-links` turns links between rendered docs and absolute
+    links to this site into site routes. For a page outside `docs/`,
+    such as Benchmarks, use its full site URL so it works on GitHub too.
+    Relative links to other repository files open on GitHub. Images under
+    `docs/images/` use the synced `public/docs-images/` copy. A broken
+    mapping **fails the build**.
   - `remark-term-links` auto-links the first occurrence per page of
     well-known tooling terms.
   - `rehype-mermaid-dual` renders ```` ```mermaid ```` fences to
@@ -372,11 +379,14 @@ record: landing page + docs site in one deployment, `basePath`
   served, its Mermaid fences rendered to SVG and its casts have their
   player, recording and reserved size, and its page actions, JSON-LD, sitemap entry,
   `llms.txt` entry and Markdown copy name its own URL, with only
-  absolute URLs in `llms.txt`, `llms-full.txt` and the copies. No ADR
-  reaches the export.
+  absolute URLs in `llms.txt`, `llms-full.txt` and the copies. The check
+  also covers the benchmark page's canonical URL, sitemap entry and
+  links to the page and CSV in `llms.txt`. No ADR reaches the export.
 - **Interaction tests** run after the static export. From `website/`,
   run `npm run build` and then `npm test` to check keyboard navigation,
   direct links, search, JSON copying and phone layouts in Chromium.
+  Benchmark tests compare chart values with the CSV and check that
+  the startup chart remains readable if scripts fail to load.
 - **Deployment** is `.github/workflows/pages.yml` (official
   `configure-pages` / `upload-pages-artifact` / `deploy-pages`
   actions): pushes to `main` touching `website/**` or `docs/**`

@@ -1,8 +1,8 @@
-// Link mapping for rendering the repository's docs/ tree directly
-// (issue #6): links that stay inside docs/ become site routes; links
-// that leave the rendered set (README.md, CONTRIBUTING.md, source
-// paths, ...) resolve to their GitHub URLs. Every mapped target is
-// checked against the working tree — a broken mapping fails the build.
+// Render the repository's docs/ tree directly (issue #6). Links between
+// rendered docs and absolute links to this site become site routes.
+// Relative links to other files (README.md, source, ...) open on GitHub.
+// Check repository paths against the working tree and site routes in
+// the static export. A broken mapping fails the build.
 // Each mapped node also records its absolute URL for the page's
 // Markdown copy (see stringifyAbsoluteLinks below).
 import path from 'node:path';
@@ -49,6 +49,9 @@ function pageRoute(file, docsRoot) {
 }
 
 function mapHref(href, filePath) {
+  // Same-site links also work on GitHub. In the site, let Next add the base path.
+  const siteUrl = siteOrigin + basePath;
+  if (href.startsWith(siteUrl + '/')) return href.slice(siteUrl.length);
   // A network-path reference (//host/path) names another site: link
   // it over HTTPS, as the Markdown copies need an absolute URL.
   if (href.startsWith('//')) return `https:${href}`;
