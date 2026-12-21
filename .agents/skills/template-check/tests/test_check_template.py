@@ -389,7 +389,7 @@ class RenderedHeadingTests(unittest.TestCase):
         finally:
             CHECK_TEMPLATE.cmarkgfm, CHECK_TEMPLATE.shutil.which = original
 
-    def test_a_check_with_no_template_renders_nothing(self):
+    def test_an_issue_check_with_no_template_renders_nothing(self):
         original = CHECK_TEMPLATE.render
 
         def unavailable(markdown):
@@ -398,8 +398,12 @@ class RenderedHeadingTests(unittest.TestCase):
         CHECK_TEMPLATE.render = unavailable
         try:
             with tempfile.TemporaryDirectory() as directory:
-                args = CHECK_TEMPLATE.parser().parse_args(["--root", directory, "--kind", "pr", "--body", os.devnull])
+                args = CHECK_TEMPLATE.parser().parse_args(["--root", directory, "--kind", "issue", "--body", os.devnull])
                 self.assertEqual(CHECK_TEMPLATE.run(args)["state"], "no-template")
+                # A pull request body is read even then: the description guide's limits hold without a template.
+                args = CHECK_TEMPLATE.parser().parse_args(["--root", directory, "--kind", "pr", "--body", os.devnull])
+                with self.assertRaisesRegex(AssertionError, "rendered without a template"):
+                    CHECK_TEMPLATE.run(args)
         finally:
             CHECK_TEMPLATE.render = original
 
@@ -1446,6 +1450,329 @@ class SelectTests(unittest.TestCase):
         self.assertTrue(problems)
 
 
+NOTE = "\n---\n\nEdit: `1a2b3c4` reviewed\n\n- Code review: none open.\n- CI: every run passed on `1a2b3c4`.\n"
+SECTIONS = "## Visual walkthrough\n\nA table.\n\n## How to test\n\n- Run the export. Expected: 40 rows.\n"
+LATER = CHECK_TEMPLATE.GUIDE_SECTIONS[1:]
+MISSING_DETAILS = (
+    "no <details> block with the summary line Details follows the summary; "
+    "write <details>, <summary>Details</summary> and </details> each on a line of its own"
+)
+UNCLOSED = "the Details block has no closing </details> tag before the body or its review note ends"
+NOT_SHOWN = (
+    "the Details block does not show as it is written; write <details>, <summary>Details</summary> "
+    "and </details> each on a line of its own, outside lists, quotes and paragraphs"
+)
+
+
+def over(part, count):
+    name, limit = ("the summary", 500) if part == "summary" else ("the Details block", 1200)
+    return f"{name} holds {count} characters, {count - limit} over the limit of {limit}"
+
+
+def pr_body(
+    summary="The export dropped the last order. It now writes every order.",
+    details="The page size was read before the filter.",
+    heading="## What changed",
+    closes="Closes #12\n\n",
+    sections=SECTIONS,
+    note=NOTE,
+):
+    block = "" if details is None else f"<details>\n<summary>Details</summary>\n\n{details}\n\n</details>\n\n"
+    return f"{heading}\n\n{summary}\n\n{closes}{block}{sections}{note}"
+
+
+def guide(text, expected=CHECK_TEMPLATE.GUIDE_SECTIONS):
+    """A body's two counts and what the guide check reports, read through the real renderer as run() reads it."""
+    text = CHECK_TEMPLATE.lines_of(text)
+    rendered = REAL_RENDER(text)
+    found = CHECK_TEMPLATE.headings(rendered, "pr", text, github=False)
+    limits, problems = CHECK_TEMPLATE.guide_check(text, rendered, found, expected)
+    return limits["summary"]["characters"], limits["details"]["characters"], [problem["detail"] for problem in problems]
+
+
+@needs_renderer
+class DescriptionGuideTests(unittest.TestCase):
+    """A pull request body against the description guide's limits and structure."""
+
+    def test_the_summary_and_the_details_block_are_counted(self):
+        self.assertEqual(guide(pr_body(summary="x" * 120, details="y" * 340)), (120, 340, []))
+
+    def test_a_part_at_its_limit_passes_and_one_character_more_is_a_problem(self):
+        self.assertEqual(guide(pr_body(summary="x" * 500, details="y" * 1200)), (500, 1200, []))
+        self.assertEqual(
+            guide(pr_body(summary="x" * 501, details="y" * 1201)),
+            (501, 1201, [over("details", 1201), over("summary", 501)]),
+        )
+
+    def test_every_line_of_a_part_is_counted(self):
+        self.assertEqual(guide(pr_body(summary="one\ntwo\n\nthree", details="- four\n- five\n\nsix")), (14, 18, []))
+        self.assertEqual(
+            guide(pr_body(summary="x\n" + "x" * 499, details="y\n\n" + "y" * 1198)),
+            (501, 1201, [over("details", 1201), over("summary", 501)]),
+        )
+
+    def test_the_first_lines_indentation_is_counted_and_the_empty_lines_around_a_part_are_not(self):
+        # Four spaces make the line code, so they are source like the text they indent.
+        self.assertEqual(guide(pr_body(summary="    " + "x" * 496, details="    " + "y" * 1196)), (500, 1200, []))
+        self.assertEqual(
+            guide(pr_body(summary="    " + "x" * 497, details="    " + "y" * 1197)),
+            (501, 1201, [over("details", 1201), over("summary", 501)]),
+        )
+        self.assertEqual(guide(pr_body(summary="\n \n  x  \n \n", details="\n\t\n  y\t\n")), (3, 3, []))
+        # What follows a tag on the tag's own line is not indented.
+        text = pr_body(summary="x", details="y").replace("<summary>Details</summary>\n\n", "<summary>Details</summary>    ")
+        self.assertEqual(guide(text), (1, 1, []))
+        # Code may stand right under the heading, and at the top of the body.
+        text = pr_body(summary="    " + "x" * 497).replace("## What changed\n\n", "## What changed\n")
+        self.assertEqual(guide(text), (501, 41, [over("summary", 501)]))
+        self.assertEqual(guide("    " + "x" * 30 + "\n\n" + pr_body(summary="x")), (35, 41, []))
+
+    def test_closing_lines_headings_tags_and_the_review_note_are_not_counted(self):
+        closes = "Closes #12\nFixes https://github.com/octocat/Hello-World/issues/8, resolves #4 and closes octocat/Hello-World#5\n\n"
+        self.assertEqual(guide(pr_body(summary="x" * 100, details="y" * 200, closes="", note="")), (100, 200, []))
+        self.assertEqual(guide(pr_body(summary="x" * 100, details="y" * 200 + "\n\nFixes #9", closes=closes)), (100, 200, []))
+
+    def test_a_sentence_that_opens_with_a_closing_keyword_is_counted(self):
+        sentence = "Fixes #12 by reading the page size after the filter."
+        self.assertEqual(guide(pr_body(summary=sentence, closes=""))[0], len(sentence))
+
+    def test_a_closing_keyword_shown_as_code_in_a_quote_a_list_or_a_comment_is_counted(self):
+        number = "#12345678901234567890"
+        fenced = "x" * 480 + f"\n\n```text\nCloses {number}\n```"
+        indented = "x" * 480 + f"\n\n    Closes {number}"
+        inline = "x" * 480 + f"\n\n`Closes {number}`"
+        spanning = "x" * 480 + f"\n\n`a\nCloses {number}\nb`\nplain text"
+        quoted = "x" * 480 + f"\n\n> A quote.\nCloses {number}"
+        listed = "x" * 480 + f"\n\n- A point.\n\n  Closes {number}"
+        comment = "y" * 1180 + f"\n\n<!--\nCloses {number}\n-->"
+        for summary in (fenced, indented, inline, spanning, quoted, listed):
+            with self.subTest(summary=summary[480:]):
+                self.assertEqual(
+                    guide(pr_body(summary=summary, details=comment)),
+                    (len(summary), len(comment), [over("details", len(comment)), over("summary", len(summary))]),
+                )
+
+    def test_a_templates_own_first_heading_stands_for_what_changed(self):
+        text = "<!-- markdownlint-disable MD041 -->\n" + pr_body(summary="x" * 77, heading="## Summary")
+        self.assertEqual(guide(text, LATER), (77, 41, []))
+        self.assertEqual(guide(text), (77, 41, ["## Summary should be ## What changed"]))
+
+    def test_text_above_the_first_heading_counts_toward_the_summary(self):
+        text = "w" * 60 + "\n\n<!-- a note for the author -->\n\n" + pr_body(summary="x" * 441)
+        self.assertEqual(guide(text), (501, 41, [over("summary", 501)]))
+
+    def test_a_body_without_a_first_section_counts_what_is_above_the_next(self):
+        text = "x" * 60 + "\n\n" + pr_body(summary="", heading="", closes="")
+        self.assertEqual(guide(text), (60, 41, ["## What changed is missing"]))
+        self.assertEqual(guide(text, LATER), (60, 41, []))
+
+    def test_windows_line_ends_count_as_one_character(self):
+        text = pr_body(summary="one\ntwo", details="three\nfour").replace("\n", "\r\n")
+        self.assertEqual(guide(text), (7, 10, []))
+
+    def test_a_subheading_stays_inside_the_summary(self):
+        summary = "Short.\n\n### Compatibility\n\nNothing changes for a caller."
+        self.assertEqual(guide(pr_body(summary=summary, details="y" * 40)), (len(summary), 40, []))
+
+    def test_a_setext_heading_opens_and_ends_the_summary_as_github_shows_it(self):
+        self.assertEqual(guide(pr_body(summary="x" * 30, heading="What changed\n------------")), (30, 41, []))
+        # A line of dashes right under text makes that text a heading, so the summary ends above it.
+        text = pr_body(summary="x" * 30 + "\n---\n\nMore.", note="")
+        self.assertEqual(guide(text), (0, None, [MISSING_DETAILS, "## What changed has no content; write None or the reason"]))
+
+    def test_text_after_the_details_block_counts_toward_the_summary(self):
+        text = pr_body(summary="x" * 6, details="y" * 4, closes="").replace(
+            "</details>\n\n", "</details> " + "w" * 100 + "\n\n" + "z" * 400 + "\n\n"
+        )
+        self.assertEqual(guide(text), (508, 4, [over("summary", 508)]))
+
+    def test_a_review_note_shown_as_code_or_in_a_comment_does_not_end_the_body(self):
+        example = "```markdown\n\n---\n\nEdit: `1a2b3c4` reviewed\n\n- CI: passed.\n```"
+        shown = f"## Visual walkthrough\n\n{example}\n\n## How to test\n\n- Run the export. Expected: 40 rows.\n"
+        comment = "Short.\n\n<!--\n\n---\n\nEdit: `1a2b3c4` reviewed\n-->"
+        details = "The note reads:\n\n" + example
+        self.assertEqual(guide(pr_body(summary=comment, details=details, sections=shown, note="")), (len(comment), len(details), []))
+
+    def test_a_review_note_inside_the_details_block_ends_the_body_as_it_does_for_the_headings(self):
+        inside = "Why.\n\n---\n\nEdit: `1a2b3c4` reviewed"
+        self.assertEqual(
+            guide(pr_body(summary="Short.", details=inside, note="")),
+            (6, 4, [UNCLOSED, "## Visual walkthrough is missing", "## How to test is missing"]),
+        )
+
+    def test_a_rule_that_opens_no_review_note_is_content(self):
+        prose = "x" * 30 + "\n\n---\n\nEdit: the page size, then the filter.\n\n" + "x" * 30
+        named = "x" * 30 + "\n\n---\n\nEdit: `config.yml` now takes the value.\n\n" + "x" * 30
+        close = "x" * 30 + "\n\n---\nEdit: `1a2b3c4` reviewed\n\n" + "x" * 30
+        code = "x" * 30 + "\n\n---\n\n```\nexport\n```\nEdit: `1a2b3c4` reviewed\n\n" + "x" * 30
+        for ruled in (prose, named, close, code):
+            with self.subTest(ruled=ruled):
+                self.assertEqual(guide(pr_body(summary=ruled, note="")), (len(ruled), 41, []))
+
+    def test_the_last_review_note_ends_the_body(self):
+        first = "---\n\nEdit: `0000` first"
+        text = pr_body(summary="Short.", sections="", note="") + first + "\n\n" + SECTIONS + NOTE
+        self.assertEqual(guide(text), (6 + len(first), 41, []))
+        self.assertEqual(guide(text + "\n## Extra\n\n" + "x" * 900 + "\n"), (6 + len(first), 41, []))
+        self.assertEqual(
+            guide(pr_body(summary="Short.", sections="", note=NOTE) + "\n" + SECTIONS),
+            (6, 41, ["## Visual walkthrough is missing", "## How to test is missing"]),
+        )
+
+    def test_a_comment_at_the_rule_or_in_its_opening_line_leaves_no_review_note(self):
+        between = "---\n\n<!-- for the reviewer -->\n\nEdit: `1a2b3c4` reviewed"
+        around = "--- <!--\n\nEdit: `1a2b3c4` reviewed\n-->"
+        commit = "---\n\nEdit: <!-- `1a2b3c4` --> reviewed"
+        for note in (between, around, commit):
+            with self.subTest(note=note):
+                text = pr_body(summary="Short.", sections="", note="") + note + "\n\n" + SECTIONS
+                self.assertEqual(guide(text), (6 + len(note), 41, []))
+
+    def test_a_body_that_is_only_a_review_note_has_no_summary(self):
+        counts = guide("---\n\nEdit: `1a2b3c4` reviewed\n\n" + "x" * 600 + "\n")
+        self.assertEqual(counts[:2], (0, None))
+        self.assertEqual(counts[2][0], MISSING_DETAILS)
+
+    def test_a_body_without_the_structure_names_each_missing_part(self):
+        text = "## Summary\n\n" + "x" * 2587 + "\n\nCloses #3\n" + NOTE
+        self.assertEqual(
+            guide(text, LATER),
+            (2587, None, [MISSING_DETAILS, over("summary", 2587), "## Visual walkthrough is missing", "## How to test is missing"]),
+        )
+
+    def test_a_template_with_sections_of_its_own_keeps_only_the_limits(self):
+        text = "## Summary\n\n" + "x" * 501 + "\n\n## Screenshot\n\nOne.\n\n## Testing\n\nSteps.\n"
+        block = "<details>\n<summary>Details</summary>\n\n" + "y" * 1201 + "\n\n</details>\n\n"
+        self.assertEqual(guide(text, ()), (501, None, [over("summary", 501)]))
+        self.assertEqual(
+            guide(text.replace("## Screenshot", block + "## Screenshot"), ()),
+            (501, 1201, [over("details", 1201), over("summary", 501)]),
+        )
+
+    def test_a_details_block_without_its_closing_tag_is_reported(self):
+        text = pr_body(details="Why.", note="").replace("</details>\n\n", "")
+        self.assertEqual(guide(text), (61, 4, [UNCLOSED]))
+
+    def test_sections_out_of_order_are_reported(self):
+        text = pr_body(sections="## How to test\n\n- A step.\n\n## Visual walkthrough\n\nA table.\n")
+        self.assertEqual(guide(text)[2], ["## Visual walkthrough belongs after ## What changed"])
+
+    def test_an_empty_section_is_reported(self):
+        text = pr_body(sections="## Visual walkthrough\n\n## How to test\n\n- A step.\n")
+        self.assertEqual(guide(text)[2], ["## Visual walkthrough has no content; write None or the reason"])
+
+    def test_a_section_heading_inside_a_list_item_is_content(self):
+        text = pr_body(sections="- ## Visual walkthrough\n\n  A table.\n\n## How to test\n\n- A step.\n")
+        self.assertEqual(guide(text)[2], ["## Visual walkthrough is missing"])
+
+    def test_another_collapsed_block_in_the_summary_counts_toward_it(self):
+        summary = "x" * 100 + "\n\n<details>\n<summary>More</summary>\n\n" + "z" * 600 + "\n\n</details>"
+        self.assertEqual(guide(pr_body(summary=summary)), (len(summary), 41, [over("summary", len(summary))]))
+
+    def test_a_collapsed_block_inside_the_details_block_is_part_of_it(self):
+        details = "Why.\n\n<details>\n<summary>Log</summary>\n\nA line.\n\n</details>\n\nAfter."
+        self.assertEqual(guide(pr_body(details=details)), (61, len(details), []))
+
+    def test_a_heading_inside_the_details_block_is_its_content(self):
+        details = "## Rationale\n\nWhy.\n\n# Risks\n\nNone."
+        self.assertEqual(guide(pr_body(details=details)), (61, len(details), []))
+        # A section the block holds is collapsed with it, so the body does not show it as a section.
+        hidden = "Why.\n\n## Visual walkthrough\n\nA table."
+        text = pr_body(details=hidden, sections="## How to test\n\n- Run the export. Expected: 40 rows.\n")
+        self.assertEqual(guide(text), (61, len(hidden), ["## Visual walkthrough is missing"]))
+        # The summary goes on below the block, to the first heading outside it.
+        text = pr_body(summary="x" * 6, details=details, closes="").replace("</details>\n\n", "</details>\n\n" + "z" * 500 + "\n\n")
+        self.assertEqual(guide(text), (506, len(details), [over("summary", 506)]))
+
+    def test_an_unclosed_details_block_runs_to_the_first_section_heading(self):
+        text = pr_body(details="Why.\n\n### Rationale\n\nMore.", note="").replace("</details>\n\n", "")
+        self.assertEqual(guide(text), (61, len("Why.\n\n### Rationale\n\nMore."), [UNCLOSED]))
+        # A block inside it that closes does not close it.
+        inner = "Why.\n\n<details>\n<summary>Log</summary>\n\nA line.\n\n</details>"
+        text = pr_body(details=inner, note="").replace("</details>\n\n## Visual", "## Visual")
+        self.assertEqual(guide(text), (61, len(inner), [UNCLOSED]))
+
+    def test_a_quoted_attribute_value_may_hold_the_character_that_closes_a_tag(self):
+        for quote in ('"', "'"):
+            with self.subTest(quote=quote):
+                text = pr_body(details="y" * 1200).replace("<details>", f"<details title={quote}a>b{quote} open>")
+                self.assertEqual(guide(text), (61, 1200, []))
+                text = pr_body(details="y" * 1200).replace("<summary>", f"<summary title = {quote}a>b{quote}>")
+                self.assertEqual(guide(text), (61, 1200, []))
+        # A quote that opens no attribute value is a character of the tag like any other.
+        text = pr_body(details="y" * 1200).replace("<details>", "<details it's>")
+        self.assertEqual(guide(text), (61, 1200, []))
+        inner = "Why.\n\n<details data-note='a>b'>\n<summary>Log</summary>\n\nA line.\n\n</details>\n\nAfter."
+        self.assertEqual(guide(pr_body(details=inner)), (61, len(inner), []))
+
+    def test_a_details_block_in_a_later_section_is_not_the_details_block(self):
+        later = "## Visual walkthrough\n\n<details>\n<summary>Details</summary>\n\nA log.\n\n</details>\n\n## How to test\n\n- A step.\n"
+        self.assertEqual(guide(pr_body(details=None, sections=later)), (61, None, [MISSING_DETAILS]))
+
+    def test_structure_shown_as_code_or_in_a_comment_is_content(self):
+        fenced = "```markdown\n## Visual walkthrough\n<details>\n<summary>Details</summary>\n```"
+        summary = "Shown:\n\n" + fenced + "\n\n<!--\n## How to test\n-->"
+        self.assertEqual(guide(pr_body(summary=summary, details="y")), (len(summary), 1, []))
+
+    def test_tags_shown_as_text_neither_open_nor_close_the_block(self):
+        inline = "Close it with `</details>`, never `<details>`.\n\nThen more."
+        listed = "- The entry names `<!--` in code.\n- A second point, with `</details>`."
+        quoted = "> <details>\n> <summary>Details</summary>\n\nThen more."
+        for details in (inline, listed, quoted):
+            with self.subTest(details=details):
+                self.assertEqual(guide(pr_body(details=details)), (61, len(details), []))
+
+    def test_what_stands_between_the_opening_tag_and_the_summary_line_is_counted(self):
+        hint = "<!-- Example: <summary>Example</summary> -->"
+        text = pr_body(details="Why.").replace("<details>\n", "<details>\n" + hint + "\n")
+        self.assertEqual(guide(text), (61, len(hint) + 4, []))
+        text = pr_body(details="Why.").replace("<details>\n", "<details>\nBefore the line.\n")
+        self.assertEqual(guide(text), (61, len("Before the line.") + 4, []))
+
+    def test_a_summary_line_in_a_comment_names_no_details_block(self):
+        text = pr_body(details="Why.").replace("<summary>Details</summary>", "<!-- <summary>Details</summary> -->")
+        self.assertEqual(guide(text)[1:], (None, [MISSING_DETAILS]))
+
+    def test_a_details_block_inside_a_list_item_or_quote_is_not_the_details_block(self):
+        block = "<details>\n<summary>Details</summary>\n\nWhy.\n\n</details>"
+        listed = "- A point.\n\n  " + block.replace("\n", "\n  ").replace("\n  \n", "\n\n")
+        quoted = "> " + block.replace("\n", "\n> ")
+        for summary in (listed, quoted):
+            with self.subTest(summary=summary):
+                self.assertEqual(guide(pr_body(summary=summary, details=None)), (len(summary), None, [MISSING_DETAILS]))
+
+    def test_a_details_block_closed_early_by_a_tag_in_its_text_is_reported(self):
+        details = "- One point </details> and more.\n- A second point."
+        self.assertEqual(guide(pr_body(details=details)), (61, len(details), [NOT_SHOWN]))
+        # In a paragraph the rest of the text shows below the block, though the paragraph starts inside it.
+        for details in ("Why. </details> " + "y" * 600, "> Why. </details> " + "y" * 600, "Why.\n\nMore </details>"):
+            with self.subTest(details=details[:24]):
+                self.assertEqual(guide(pr_body(details=details)), (61, len(details), [NOT_SHOWN]))
+        # A closing tag on a line of its own closes a block inside the block, and the block still shows as written,
+        # also where it closes an element the block left open.
+        for details in ("Why.\n\n<div>\n\nA line.\n\n</div>\n\n<details>\n\nMore.\n\n</details>", "Why.\n\n<div>\n\nA line."):
+            with self.subTest(details=details[-12:]):
+                self.assertEqual(guide(pr_body(details=details)), (61, len(details), []))
+        # An opening tag in the text takes the closing tag for its own, so the block runs on over the sections below.
+        details = "Why. <details> more."
+        self.assertEqual(guide(pr_body(details=details)), (61, len(details), [NOT_SHOWN]))
+
+    def test_a_details_block_that_shows_under_another_label_is_reported(self):
+        # The page labels a block with its first summary line that is a direct child, here "Other".
+        text = pr_body(details="Why.").replace(
+            "<summary>Details</summary>", "<div><summary>Details</summary></div>\n<summary>Other</summary>"
+        )
+        held = len("<div>") + len("</div>\n<summary>Other</summary>\n\nWhy.")
+        self.assertEqual(guide(text), (61, held, [NOT_SHOWN]))
+
+    def test_a_first_heading_written_as_html_cannot_be_counted(self):
+        text = pr_body(heading="<h2>What changed</h2>")
+        self.assertEqual(
+            guide(text),
+            (None, None, ["the heading ## What changed is written as HTML, so the summary cannot be counted; write it as a Markdown heading"]),
+        )
+
+
 @needs_renderer
 class CommandTests(unittest.TestCase):
     def setUp(self):
@@ -1521,12 +1848,121 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((code, result["state"]), (2, "operational-error"))
 
     def test_checkout_without_a_template_has_nothing_to_compare(self):
-        code, result = self.run_check("--root", str(self.checkout), "--kind", "pr", "--body", "-", stdin="Prose.\n")
+        code, result = self.run_check("--root", str(self.checkout), "--kind", "issue", "--body", "-", stdin="Prose.\n")
         self.assertEqual((code, result["state"]), (0, "no-template"))
 
         prose = self.write("prose.md", "A template without headings.\n")
         code, result = self.run_check("--template", str(prose), "--body", "-", stdin="Prose.\n")
         self.assertEqual((code, result["state"]), (0, "no-template"))
+
+    def test_a_pull_request_without_a_template_is_checked_against_the_description_guide(self):
+        common = ("--root", str(self.checkout), "--kind", "pr", "--body", "-")
+        code, result = self.run_check(*common, stdin=pr_body(summary="x" * 472, details="y" * 1134))
+        self.assertEqual((code, result["state"], "template" in result), (0, "no-template", False))
+        self.assertEqual(
+            result["guide"],
+            {"summary": {"characters": 472, "limit": 500}, "details": {"characters": 1134, "limit": 1200}},
+        )
+        self.assertEqual(result["reason"], "no pr template with headings found; the body follows the description guide")
+
+        code, result = self.run_check(*common, stdin="Prose.\n")
+        self.assertEqual((code, result["state"], result["reason"]), (1, "mismatch", "4 description guide problem(s)"))
+        self.assertEqual(
+            [(problem["kind"], problem.get("expected"), problem["guide"]) for problem in result["problems"]],
+            [
+                ("details", None, True),
+                ("missing", "## What changed", True),
+                ("missing", "## Visual walkthrough", True),
+                ("missing", "## How to test", True),
+            ],
+        )
+
+    def test_a_one_heading_template_leaves_the_later_sections_to_the_description_guide(self):
+        self.write(".github/pull_request_template.md", "<!-- markdownlint-disable MD041 -->\n## Summary\n\n- Describe the change.\n")
+        common = ("--root", str(self.checkout), "--kind", "pr", "--body", "-")
+        code, result = self.run_check(*common, stdin=pr_body(heading="## Summary"))
+        self.assertEqual(
+            (code, result["state"], result["reason"]),
+            (0, "match", "headings match the template and the body follows the description guide"),
+        )
+
+        code, result = self.run_check(*common, stdin=pr_body(summary="x" * 5681, heading="## Summary", details=None, sections=""))
+        self.assertEqual((code, result["reason"]), (1, "4 description guide problem(s)"))
+        self.assertEqual([problem["kind"] for problem in result["problems"]], ["details", "over-limit", "missing", "missing"])
+        self.assertEqual(
+            {key: value for key, value in result["problems"][1].items() if key != "detail"},
+            {"kind": "over-limit", "guide": True, "section": "summary", "characters": 5681, "limit": 500},
+        )
+
+        code, result = self.run_check(*common, stdin=pr_body(summary="x" * 501, heading="## Overview"))
+        self.assertEqual((code, result["reason"]), (1, "1 heading problem(s), 1 description guide problem(s)"))
+        self.assertEqual([(problem["kind"], problem.get("guide", False)) for problem in result["problems"]], [("renamed", False), ("over-limit", True)])
+
+    def test_a_template_with_several_headings_keeps_its_own_sections_under_the_limits(self):
+        self.write(".github/pull_request_template.md", "## Summary\n\n## Testing\n")
+        common = ("--root", str(self.checkout), "--kind", "pr", "--body", "-")
+        code, result = self.run_check(*common, stdin="## Summary\n\nDone.\n\n## Testing\n\nSteps.\n")
+        self.assertEqual((code, result["state"], result["guide"]["summary"]["characters"]), (0, "match", 5))
+
+        code, result = self.run_check(*common, stdin="## Summary\n\n" + "x" * 501 + "\n\n## Testing\n\nSteps.\n")
+        self.assertEqual(
+            (code, [problem["kind"] for problem in result["problems"]], result["reason"]),
+            (1, ["over-limit"], "1 description guide problem(s)"),
+        )
+
+    def test_a_template_of_the_description_guides_own_headings_keeps_the_guides_structure(self):
+        common = ("--root", str(self.checkout), "--kind", "pr", "--body", "-")
+        without = pr_body(details=None)
+        for first in ("## What changed", "## Summary"):
+            with self.subTest(first=first):
+                self.write(".github/pull_request_template.md", f"{first}\n\n## Visual walkthrough\n\n## How to test\n")
+                code, result = self.run_check(*common, stdin=pr_body(heading=first))
+                self.assertEqual((code, result["state"]), (0, "match"))
+                code, result = self.run_check(*common, stdin=pr_body(heading=first, details=None))
+                self.assertEqual((code, [problem["detail"] for problem in result["problems"]]), (1, [MISSING_DETAILS]))
+        # Naming only one of the guide's later sections leaves the other to the guide.
+        self.write(".github/pull_request_template.md", "## Summary\n\n## How to test\n")
+        code, result = self.run_check(*common, stdin=pr_body(heading="## Summary", sections="## How to test\n\n- A step.\n"))
+        self.assertEqual(
+            (code, [(problem["kind"], problem["expected"], problem["guide"]) for problem in result["problems"]]),
+            (1, [("missing", "## Visual walkthrough", True)]),
+        )
+        # A later heading at another level, or one of the template's own, sets the body's sections.
+        for later in ("### Visual walkthrough", "## Screenshots"):
+            with self.subTest(later=later):
+                self.write(".github/pull_request_template.md", f"## Summary\n\n{later}\n")
+                code, result = self.run_check(*common, stdin=f"## Summary\n\nDone.\n\n{later}\n\nOne.\n")
+                self.assertEqual((code, result["state"], result["problems"]), (0, "match", []))
+
+    def test_an_issue_body_is_not_counted(self):
+        self.write(".github/ISSUE_TEMPLATE/default.md", ISSUE_TEMPLATE)
+        code, result = self.run_check("--root", str(self.checkout), "--kind", "issue", "--body", "-", stdin=body(*FULL) + "x" * 5000 + "\n")
+        self.assertEqual((code, result["state"], "guide" in result), (0, "match", False))
+
+    def test_the_text_result_shows_the_counts_and_marks_the_guides_problems(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "--root", str(self.checkout), "--kind", "pr", "--body", "-"],
+            cwd=self.root, env=self.env, input=pr_body(summary="x" * 501), capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stdout,
+            "summary: 501 of 500 characters\n"
+            "details: 41 of 1200 characters\n"
+            "guide over-limit: the summary holds 501 characters, 1 over the limit of 500\n"
+            "mismatch: 1 description guide problem(s)\n",
+        )
+
+    def test_a_live_pull_request_body_is_counted(self):
+        repo = "cli/cli"
+        self.scenario.write_text(json.dumps({
+            f"pr view 7 --json body --repo {repo}": json.dumps({"body": pr_body(summary="x" * 501).replace("\n", "\r\n")}),
+            f"api repos/{repo}/contents": json.dumps([{"name": "README.md", "type": "file"}]),
+        }), encoding="utf-8")
+
+        code, result = self.run_check("--pr", "7", "--repo", repo)
+
+        self.assertEqual((code, result["state"], result["guide"]["summary"]["characters"]), (1, "mismatch", 501))
 
     def test_a_named_template_without_headings_says_so(self):
         self.write(".github/ISSUE_TEMPLATE/default.md", ISSUE_TEMPLATE)

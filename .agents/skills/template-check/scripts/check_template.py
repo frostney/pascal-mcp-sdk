@@ -2,8 +2,11 @@
 """Compare an issue or pull request body's headings with the repository template.
 
 Reports template headings that are missing, renamed, out of order or left
-empty. Exits 0 when the headings match or no template exists, 1 on a
-mismatch and 2 on an operational error.
+empty. A pull request body is also counted against the description guide's
+limits, 500 characters for its first section and 1,200 for its Details block,
+and checked for the Details block and the sections the guide sets. Exits 0
+when the body matches or an issue has no template, 1 on a mismatch and 2 on an
+operational error.
 
 Markdown bodies and templates are rendered locally with cmark-gfm, the engine
 behind GitHub's Markdown, so a heading counts only where GitHub shows one. A heading
@@ -163,6 +166,8 @@ class TreeBuilder(HTMLParser):
         self.root = Node("root", {})
         self.stack = [self.root]
         self.joins = False  # Whether text continues the text before it, as across a dropped comment.
+        # Elements an end tag closed from inside a block Markdown rendered, such as a paragraph's text.
+        self.cut: list[Node] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.joins = False
@@ -192,6 +197,9 @@ class TreeBuilder(HTMLParser):
         self.joins = False
         for index in range(len(self.stack) - 1, 0, -1):
             if self.stack[index].tag == tag:
+                # The renderer closes every block it opens, so a block still open here holds the end tag in its text.
+                if any("data-sourcepos" in node.attrs for node in self.stack[index + 1 :]):
+                    self.cut.append(self.stack[index])
                 del self.stack[index:]
                 return
 
@@ -1344,6 +1352,315 @@ def select(
     return best, problems
 
 
+# The pull request description guide's limits and names: its first section, the
+# summary, holds at most 500 characters and its Details block at most 1,200.
+SUMMARY_LIMIT = 500
+DETAILS_LIMIT = 1200
+DETAILS_LABEL = "details"
+GUIDE_SECTIONS = ("What changed", "Visual walkthrough", "How to test")
+# A tag from its name to its closing `>`. An attribute's quoted value may hold a `>`, which closes nothing.
+TAG_REST = r"""(?=[\s>])(?:[^>=]|=\s*+(?:"[^"]*+"|'[^']*+')?+)*+>"""
+DETAILS_OPEN = re.compile(rf"^ {{0,3}}<details{TAG_REST}", re.IGNORECASE | re.MULTILINE)
+DETAILS_TAG = re.compile(rf"<details{TAG_REST}|</details\s*>", re.IGNORECASE)
+SUMMARY_ELEMENT = re.compile(rf"<summary{TAG_REST}(.*?)</summary\s*>", re.IGNORECASE | re.DOTALL)
+# A line that only closes issues, such as `Closes #12`, which the limits leave out.
+REFERENCE = r"(?:(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+)"
+KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+CLOSING_LINE = re.compile(
+    rf"\s*{KEYWORD}:?\s+{REFERENCE}(?:\s*(?:,|and)\s*(?:{KEYWORD}:?\s+)?{REFERENCE})*\s*\.?\s*",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class Block:
+    """A block the renderer placed in the source: the first and last line it names, and whether it sits in a list item, quote, table or code."""
+
+    node: Node
+    first: int
+    last: int
+    nested: bool
+
+
+def placed(children: list[Node | str], count: int, nested: bool = False) -> list[Block]:
+    """Every block that carries a source position naming lines of the source, in document order."""
+    found: list[Block] = []
+    for child in elements(children):
+        position = re.fullmatch(r"([1-9][0-9]*):[0-9]+-([1-9][0-9]*):[0-9]+", child.attrs.get("data-sourcepos", ""))
+        if position:
+            # A list, rule or code block that an empty line follows ends on that line, which holds nothing.
+            first, last = int(position.group(1)), int(position.group(2))
+            if last <= count:  # Raw HTML keeps a mark an author wrote; one that names no lines is none.
+                found.append(Block(child, first, last, nested))
+        found.extend(placed(child.children, count, nested or child.tag in NESTING or is_alert(child, False)))
+    return found
+
+
+def unrendered(lines: list[str], rendered: set[int]) -> list[str]:
+    """Each line as raw HTML holds it, character for character: spaces where
+    Markdown rendered the line and where an HTML comment covers it."""
+    seen: list[str] = []
+    comment = False
+    for number, line in enumerate(lines, 1):
+        if number in rendered:
+            seen.append(" " * len(line))
+            continue
+        parts: list[str] = []
+        position = 0
+        while position < len(line):
+            if comment:
+                end = line.find("-->", position)
+                stop = len(line) if end < 0 else end + 3
+                parts.append(" " * (stop - position))
+                comment = end < 0
+            else:
+                start = line.find("<!--", position)
+                stop = len(line) if start < 0 else start
+                parts.append(line[position:stop])
+                if start >= 0:
+                    # `<!-->` and `<!--->` are whole comments, so the closing `-->` may share the opening's dashes.
+                    end = line.find("-->", start + 2)
+                    stop = len(line) if end < 0 else end + 3
+                    parts.append(" " * (stop - start))
+                    comment = end < 0
+            position = stop
+        seen.append("".join(parts))
+    return seen
+
+
+def closing_lines(lines: list[str], blocks: list[Block]) -> set[int]:
+    """The lines that hold only a closing keyword and what it closes, such as `Closes #12`.
+
+    Each is a whole line of a paragraph outside lists, quotes and tables, shown as plain text.
+    """
+    found: set[int] = set()
+    for block in blocks:
+        if block.node.tag != "p" or block.nested:
+            continue
+        # Whether each line the paragraph shows is plain text; a bare URL the renderer linked is.
+        plain_text = [True]
+        for child in block.node.children:
+            if isinstance(child, str):
+                plain_text.extend([True] * child.count(BREAK))
+            elif not (child.tag == "a" and text_of(child) == child.attrs.get("href")):
+                plain_text[-1] = False
+                plain_text.extend([False] * text_of(child).count(BREAK))
+        # Code that spans lines shows as one, so the paragraph's lines no longer pair with the source's.
+        if len(plain_text) != block.last - block.first + 1:
+            continue
+        found.update(
+            block.first + index
+            for index, shown in enumerate(plain_text)
+            if shown and CLOSING_LINE.fullmatch(lines[block.first + index - 1])
+        )
+    return found
+
+
+def shows_details(children: list[Node | str], count: int, between: list[int], cut: list[Node]) -> bool:
+    """Whether the page shows a Details block that holds exactly the blocks starting on these lines.
+
+    A block in `cut` was closed by a tag in its own text, so part of a block it starts with shows outside it.
+    """
+    for node in elements(children):
+        if node.tag == "details" and not any(node is closed for closed in cut):
+            label = next((child for child in elements(node.children) if child.tag == "summary"), None)
+            held = sorted(block.first for block in placed(node.children, count))
+            if label is not None and words(label).casefold() == DETAILS_LABEL and held == between:
+                return True
+        if shows_details(node.children, count, between, cut):
+            return True
+    return False
+
+
+def guide_check(text: str, html: str, found: list[Heading], expected: tuple[str, ...]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A pull request body's counts against the description guide's limits, and where it departs from the guide.
+
+    The summary runs from the top of the body to the end of its first
+    section, at the next heading of the first one's level or above, without
+    the first heading, the Details block, closing-keyword lines and HTML
+    comments above the first heading. Headings and the review note are those
+    `headings()` reads, but a heading the Details block holds is that block's
+    content: it ends no section and is none. The `<details>`, `<summary>` and
+    `</details>` tags are read where the source holds them as raw HTML, on
+    lines Markdown did not render. `expected` names the guide's headings the
+    body must have; with any, it must have the Details block too.
+    """
+    lines = text.split("\n")
+    builder = TreeBuilder()
+    builder.feed(html)
+    builder.close()
+    top = [node for node in builder.root.children if not (isinstance(node, Node) and is_footnotes(node))]
+    blocks = placed(top, len(lines))
+    note = note_rule(top, lambda rule, following: spaced_rule(rule, following, text, "data-sourcepos" in html), False)
+    end = (source_line(note) if note is not None else None) or len(lines) + 1
+    problems: list[dict[str, Any]] = []
+
+    def problem(kind: str, detail: str, **facts: Any) -> None:
+        problems.append({"kind": kind, "guide": True, "detail": detail, **facts})
+
+    limits: dict[str, Any] = {
+        "summary": {"characters": None, "limit": SUMMARY_LIMIT},
+        "details": {"characters": None, "limit": DETAILS_LIMIT},
+    }
+
+    def heading_block(heading: Heading) -> Block | None:
+        return next(
+            (block for block in blocks if block.first == heading.line and HEADING_TAG.fullmatch(block.node.tag) and not block.nested),
+            None,
+        )
+
+    # The first section's own heading, and the headings that can end the summary:
+    # those of its level or above. A body that opens with one of the guide's later
+    # sections has no first section, so its first heading ends the summary.
+    head, unplaced = None, None
+    # Whether the body opens with a first section, which none of the guide's later sections is.
+    opens = bool(found) and found[0].text.casefold() not in {name.casefold() for name in GUIDE_SECTIONS[1:]}
+    ends = list(found)
+    if opens:
+        head = heading_block(found[0])
+        unplaced = None if head else found[0]
+        ends = [heading for heading in found[1:] if heading.level <= found[0].level]
+    hidden: list[Heading] = []  # The headings the Details block holds.
+
+    def outside(heading: Heading) -> bool:
+        return not any(heading is held for held in hidden)
+
+    def boundary() -> int:
+        """The line the summary stops at: the first heading outside the Details block that can end it, or the body's end."""
+        nonlocal unplaced
+        following = next((heading for heading in ends if outside(heading)), None)
+        block = heading_block(following) if following is not None else None
+        if following is not None and block is None:
+            unplaced = following
+        return block.first if block else end
+
+    stop = end if unplaced is not None else boundary()
+    details = None
+    if unplaced is None:
+        rendered = {number for block in blocks for number in range(block.first, block.last + 1)}
+        raw_lines = unrendered(lines, rendered)
+        raw = "\n".join(raw_lines)
+        closing = closing_lines(lines, blocks)
+        starts = [0]
+        for line in lines:
+            starts.append(starts[-1] + len(line) + 1)
+
+        def offset(number: int) -> int:
+            return min(starts[number - 1], len(text))
+
+        def counted(first: int, last: int, view: str = text) -> int:
+            """The characters between two offsets, without closing-keyword lines, the empty lines
+            around the rest and white space at its end. A first line keeps its indentation, which
+            is source: four spaces make the line code."""
+            if first >= last:
+                return 0
+            number = text.count("\n", 0, first) + 1
+            kept = [line for index, line in enumerate(view[first:last].split("\n")) if number + index not in closing]
+            part = "\n".join(kept).rstrip()
+            if first and text[first - 1] != "\n":
+                part = re.sub(r"\A[^\S\n]+", "", part)  # What follows a tag on its own line is not indented.
+            return len(re.sub(r"\A(?:[^\S\n]*\n)+", "", part))
+
+        def closing_tag(opening: re.Match[str], until: int) -> re.Match[str] | None:
+            """The tag that closes the block this tag opens, past the blocks inside it."""
+            depth = 1
+            for tag in DETAILS_TAG.finditer(raw, opening.end(), until):
+                depth += -1 if tag.group().startswith("</") else 1
+                if depth == 0:
+                    return tag
+            return None
+
+        finish = offset(stop)
+        position = 0
+        while details is None:
+            opening = DETAILS_OPEN.search(raw, position, finish)
+            if not opening:
+                break
+            closed = closing_tag(opening, finish)
+            label = SUMMARY_ELEMENT.search(raw, opening.end(), closed.start() if closed else finish)
+            if label and text[label.start(1) : label.end(1)].strip().casefold() == DETAILS_LABEL:
+                # A heading the block holds is its content, so its closing tag may stand below one.
+                closed = closed or closing_tag(opening, offset(end))
+                details = (opening, label, closed)
+            position = closed.end() if closed else finish
+        if details is not None and details[2] is not None:
+            first_line, last_line = text.count("\n", 0, details[0].start()) + 1, text.count("\n", 0, details[2].start()) + 1
+            hidden = [heading for heading in found if heading.line is not None and first_line < heading.line < last_line]
+            stop = boundary()
+            finish = offset(stop)
+
+    if unplaced is not None:
+        problem(
+            "uncountable",
+            f"the heading {unplaced} is written as HTML, so the summary cannot be counted; write it as a Markdown heading",
+        )
+    else:
+        # What sits above the first heading belongs to no section, so it counts
+        # too; an HTML comment there, such as a linter directive, shows nothing.
+        shown = "\n".join(line if number in rendered else seen for number, (line, seen) in enumerate(zip(lines, raw_lines), 1))
+        spans = [(0, finish, shown)] if head is None else [(0, offset(head.first), shown), (offset(head.last + 1), finish, text)]
+        if details is None:
+            if expected:
+                problem(
+                    "details",
+                    "no <details> block with the summary line Details follows the summary; "
+                    "write <details>, <summary>Details</summary> and </details> each on a line of its own",
+                )
+        else:
+            opening, label, closed = details
+            inner = closed.start() if closed else finish
+            after = closed.end() if closed else finish
+            spans = [part for first, last, view in spans for part in ((first, min(last, opening.start()), view), (max(first, after), last, view))]
+            held = counted(opening.end(), label.start()) + counted(label.end(), inner)
+            limits["details"]["characters"] = held
+            if held > DETAILS_LIMIT:
+                problem(
+                    "over-limit",
+                    f"the Details block holds {held} characters, {held - DETAILS_LIMIT} over the limit of {DETAILS_LIMIT}",
+                    section="details", characters=held, limit=DETAILS_LIMIT,
+                )
+            first_line, last_line = text.count("\n", 0, opening.start()) + 1, text.count("\n", 0, inner) + 1
+            between = sorted(block.first for block in blocks if first_line < block.first < last_line)
+            if closed is None:
+                problem("details", "the Details block has no closing </details> tag before the body or its review note ends")
+            elif not shows_details(top, len(lines), between, builder.cut):
+                problem(
+                    "details",
+                    "the Details block does not show as it is written; write <details>, <summary>Details</summary> "
+                    "and </details> each on a line of its own, outside lists, quotes and paragraphs",
+                )
+        summary = sum(counted(first, last, view) for first, last, view in spans)
+        limits["summary"]["characters"] = summary
+        if summary > SUMMARY_LIMIT:
+            problem(
+                "over-limit",
+                f"the summary holds {summary} characters, {summary - SUMMARY_LIMIT} over the limit of {SUMMARY_LIMIT}",
+                section="summary", characters=summary, limit=SUMMARY_LIMIT,
+            )
+
+    # Where a template names the first section, its heading stands for the guide's first and for none of the later ones.
+    own_first = expected[:1] == GUIDE_SECTIONS[:1]
+    sections = [heading for heading in (found if own_first or not opens else found[1:]) if outside(heading)]
+    for entry in compare([Heading(2, name) for name in expected], sections):
+        problems.append({**entry, "guide": True})
+    return limits, problems
+
+
+def guide_sections(template: Template | None) -> tuple[str, ...]:
+    """The description guide's headings a pull request body needs beside its template's.
+
+    Without a template, all three. A template's first heading stands for the
+    guide's first, and the other two are needed with it. A template that names
+    a heading of its own after its first sets the body's sections itself.
+    """
+    if template is None:
+        return GUIDE_SECTIONS
+    later = {name.casefold() for name in GUIDE_SECTIONS[1:]}
+    if all(heading.level == 2 and heading.text.casefold() in later for heading in template.headings[1:]):
+        return GUIDE_SECTIONS[1:]
+    return ()
+
+
 def run_present(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
     """subprocess.run(COMMAND), waiting up to MISSING_GRACE seconds while its program is missing from PATH.
 
@@ -1491,20 +1808,33 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             else f"no {kind} template with headings found"
         )
     templates = [template for template in templates if template.headings]
-    if not templates:
+    if not templates and kind != "pr":
         return {"state": "no-template", "body": source_label, "problems": [], "reason": absent}
 
     # Without a kind, as with --template alone, the body reads as a pull request's.
     text = lines_of(text.removeprefix("\ufeff"))
-    body = standalone(headings(render(text), kind or "pr", text, github=False), render, text)
-    template, problems = select(templates, body, args.template_name)
-    return {
-        "state": "mismatch" if problems else "match",
-        "body": source_label,
-        "template": {"path": template.path, "name": template.name, "headings": [str(h) for h in template.headings]},
-        "problems": problems,
-        "reason": f"{len(problems)} heading problem(s)" if problems else "headings match the template",
-    }
+    html = render(text)
+    body = standalone(headings(html, kind or "pr", text, github=False), render, text)
+    result: dict[str, Any] = {"body": source_label}
+    problems: list[dict[str, Any]] = []
+    template = None
+    if templates:
+        template, problems = select(templates, body, args.template_name)
+        result["template"] = {"path": template.path, "name": template.name, "headings": [str(h) for h in template.headings]}
+    reasons = [f"{len(problems)} heading problem(s)"] if problems else []
+    if kind == "pr":
+        result["guide"], departures = guide_check(text, html, body, guide_sections(template))
+        if departures:
+            reasons.append(f"{len(departures)} description guide problem(s)")
+            problems = [*problems, *departures]
+    if problems:
+        state, reason = "mismatch", ", ".join(reasons)
+    elif template is None:
+        state, reason = "no-template", f"{absent}; the body follows the description guide"
+    else:
+        state = "match"
+        reason = "headings match the template" + (" and the body follows the description guide" if kind == "pr" else "")
+    return {**result, "state": state, "problems": problems, "reason": reason}
 
 
 def main() -> int:
@@ -1523,8 +1853,11 @@ def main() -> int:
     else:
         if "template" in result:
             print(f"template: {result['template']['path']} ({result['template']['name']})")
+        for section, count in result.get("guide", {}).items():
+            if count["characters"] is not None:
+                print(f"{section}: {count['characters']} of {count['limit']} characters")
         for problem in result["problems"]:
-            print(f"{problem['kind']}: {problem['detail']}")
+            print(f"{'guide ' if problem.get('guide') else ''}{problem['kind']}: {problem['detail']}")
         print(f"{result['state']}: {result['reason']}")
     return {"match": 0, "no-template": 0, "mismatch": 1}.get(result["state"], 2)
 
