@@ -473,13 +473,13 @@ if (fs.existsSync(full) && pages.every((page) => page.copyText !== undefined)) {
   }
 }
 
-// 9. The sitemap lists the home page and every docs page by the URL it
+// 9. The sitemap lists the home, benchmark and docs pages by the URL each
 // is served at.
 const sitemap = path.join(out, 'sitemap.xml');
 if (!fs.existsSync(sitemap)) fail('sitemap.xml: missing from the export');
 else {
   const locs = [...read(sitemap).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => decode(m[1]));
-  sameSet('sitemap.xml', new Set(locs), new Set([`${siteUrl}/`, ...pages.map((page) => page.url)]));
+  sameSet('sitemap.xml', new Set(locs), new Set([`${siteUrl}/`, `${siteUrl}/benchmarks/`, ...pages.map((page) => page.url)]));
   for (const loc of locs) checkSiteUrl(loc, 'sitemap.xml');
 }
 

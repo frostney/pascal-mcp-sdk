@@ -323,6 +323,95 @@ describe('exported site interactive UI (Playwright)', () => {
     await browser?.close();
   });
 
+  test('Benchmarks link to measured runs and preserve the selected comparison', async () => {
+    const context = await browser.newContext();
+    await wireRoutes(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(siteUrl + '/', { waitUntil: 'networkidle' });
+      const link = page.locator('section').filter({has: page.locator('h1')}).getByRole('link', { name: 'Benchmarks', exact: true });
+      assert.equal(await link.getAttribute('href'), basePath + '/benchmarks/');
+      await link.click();
+      await page.getByRole('heading', { name: 'Time to first result' }).waitFor();
+      const download = await page.getByRole('link', { name: /Download all runs/ }).getAttribute('href');
+      const file = served(download);
+      const [, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => line.split(','));
+      assert.equal(rows.length, 2 * (24 + 12 + 6 * (6 + 2 * 8)) * 6);
+      // Each build must complete the workload sizes described in the methods.
+      const warm = { greet: 1000, search: 1000, events: 250, png: 150, large: 60, sequence: 50 };
+      const ramp = { greet: 5000, search: 3000, events: 1000, png: 500 };
+      for (const [platform, build, mode, task, , load, run, ok, failed] of rows) {
+        const expected = { cold: 1, warm: warm[task], ramp: ramp[task], rate: Number(load) * 5 };
+        assert.equal(Number(ok) + Number(failed), expected[mode], [platform, build, mode, task, run].join('/'));
+      }
+      assert.equal(await page.getByRole('main').count(), 1);
+      for (const [os, platform] of [['macOS', 'macos'], ['Linux', 'linux']]) {
+        await page.getByRole('button', { name: os, exact: true }).click();
+        const values = rows.filter(([system, build, mode, task]) =>
+          system === platform && build === 'pascal324' && mode === 'cold' && task === 'greet'
+        ).map(row => Number(row[10])).sort((a,b) => a - b);
+        assert.equal(values.length, 24);
+        const cell = page.locator('[data-server="pascal324"] strong');
+        const median = (values[11] + values[12]) / 2;
+        const displayed = parseFloat((await cell.innerText()).replaceAll(',', ''));
+        const precision = median >= 100 ? 1 : median >= 10 ? 0.1 : median >= 1 ? 0.01 : 0.001;
+        assert.ok(Math.abs(displayed - median) <= precision / 2 + 1e-9);
+      }
+
+      for (const choice of ['Tool calls', 'Memory', 'HTTP load', 'HTTP latency']) {
+        await page.getByRole('button', { name: choice, exact: true }).click();
+        assert.equal(await page.locator('[data-server]').count(), 6);
+      }
+      await page.getByRole('combobox', { name: 'Workload', exact: true }).selectOption('greet/1000');
+      await page.getByRole('combobox', { name: 'Connections', exact: true }).selectOption('fresh');
+      await page.getByRole('combobox', { name: 'Metric', exact: true }).selectOption('p95');
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.getByRole('combobox', { name: 'Workload', exact: true }).inputValue(), 'greet/1000');
+      assert.equal(await page.getByRole('combobox', { name: 'Connections', exact: true }).inputValue(), 'fresh');
+      assert.equal(await page.getByRole('button', {name: 'Linux', exact: true}).getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.getByRole('combobox', { name: 'Metric', exact: true }).inputValue(), 'p95');
+      assert.deepEqual(await page.locator('main tbody tr td:last-child').allTextContents(), Array(6).fill('0%'));
+      await page.setViewportSize({ width: 320, height: 720 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      for (const [mode, task, metric, title] of [
+        ['Tool calls', 'sequence', 'p95', '95th percentile response time'],
+        ['HTTP load', 'greet/32', 'rps', 'Successful calls per second'],
+        ['Memory', 'startup', 'rss', 'Memory after first greeting'],
+        ['Memory', 'large', 'peak', 'Peak resident memory'],
+      ]) {
+        await page.getByRole('button', { name: mode, exact: true }).click();
+        await page.getByRole('combobox', { name: 'Workload', exact: true }).selectOption(task);
+        await page.getByRole('combobox', { name: 'Metric', exact: true }).selectOption(metric);
+        assert.ok(await page.getByRole('heading', { name: title }).isVisible());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      }
+      await page.getByRole('button', { name: 'Tool calls', exact: true }).click();
+      assert.equal(await page.getByRole('combobox', { name: 'Workload' }).inputValue(), 'large');
+      await page.getByRole('button', { name: 'Memory', exact: true }).click();
+      assert.equal(await page.getByRole('combobox', { name: 'Workload' }).inputValue(), 'large');
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('The benchmark download and startup chart work without JavaScript', async () => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+    await wireRoutes(context);
+    try {
+      const page = await context.newPage();
+      await page.goto(siteUrl + '/benchmarks/');
+      assert.equal(await page.locator('[data-server]:visible').count(), 6);
+      assert.equal(await page.getByRole('button', { name: 'Linux', exact: true }).count(), 0);
+      assert.ok(await page.getByRole('link', { name: /Download all runs/ }).isVisible());
+      assert.ok(await page.getByText(/With JavaScript off/).isVisible());
+    } finally {
+      await context.close();
+    }
+  });
+
   test('Copy Markdown and Open use the deployed project path exactly once', async () => {
     const context = await browser.newContext();
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin });

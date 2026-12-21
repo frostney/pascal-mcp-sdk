@@ -1,0 +1,264 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { builds, groupId, modes, systems, tests, type Metric, type Mode, type System } from './cases';
+import type { Results, Summary } from './measurements';
+import styles from './benchmarks.module.css';
+
+const metrics: Record<Metric, string> = {
+  p50: 'Median', p95: '95th percentile', p99: '99th percentile',
+  rps: 'Throughput', rss: 'After discovery', peak: 'Peak memory',
+};
+const choices: Record<Mode, Metric[]> = {
+  cold: ['p50'], warm: ['p50', 'p95', 'p99'], ramp: ['rps', 'p50', 'p95', 'p99', 'peak'],
+  rate: ['p99', 'p50', 'p95', 'peak'], memory: ['peak', 'rss'],
+};
+
+const tasks = {
+  ...tests,
+  memory: {
+    startup: 'Startup · one tool',
+    loaded: 'Startup · seven tools and fixtures',
+    ...tests.warm,
+  },
+};
+
+const description: Record<string, string> = {
+  greet: 'Call a tool that returns “Hello, Ada!”.',
+  search: 'Search 250 titles for “pascal” and return 20 structured matches.',
+  events: 'Parse a recording log with 600 cursor samples and 12 button events in memory.',
+  png: 'Return a 2,000 × 1,299 PNG (289 KiB) as Base64 in a tool result.',
+  large: 'Return a 3,600 × 2,338 PNG (1.30 MiB) as Base64 in a tool result.',
+  sequence: 'Request a screenshot, then click twice on a simulated desktop. Each call returns a 289 KiB PNG.',
+};
+
+type Selection = { system: System; mode: Mode; task: string; metric: Metric; fresh: boolean };
+const initial: Selection = { system: 'macos', mode: 'cold', task: 'greet', metric: 'p50', fresh: false };
+
+function selectMode(mode: Mode) {
+  return { mode, task: Object.keys(tasks[mode])[0], metric: choices[mode][0] };
+}
+
+function readSelection(): Selection {
+  const params = new URLSearchParams(window.location.search);
+  const system = params.get('os') === 'linux' ? 'linux' : 'macos';
+  const view = params.get('view') as Mode;
+  const mode = Object.hasOwn(modes, view) ? view : initial.mode;
+  const first = selectMode(mode);
+  const task = params.get('task') ?? '';
+  const metric = params.get('metric') as Metric;
+  return { system, mode, task: Object.hasOwn(tasks[mode], task) ? task : first.task,
+    metric: choices[mode].includes(metric) ? metric : first.metric,
+    fresh: params.get('connections') === 'fresh' };
+}
+
+function format(value: number) {
+  return value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 0 : value >= 10 ? 1 : value >= 1 ? 2 : 3 });
+}
+
+function title(mode: Mode, metric: Metric, launch: boolean) {
+  if (metric === 'peak') return 'Peak resident memory';
+  if (metric === 'rss') return launch ? 'Memory after first greeting' : 'Memory after discovery';
+  if (mode === 'cold') return 'Time to first result';
+  if (metric === 'rps') return 'Successful calls per second';
+  return metrics[metric] + ' response time';
+}
+
+function RangeChart({ rows, metric, mode, launch }: { rows: Summary[]; metric: Metric; mode: Mode; launch: boolean }) {
+  const more = metric === 'rps';
+  const low = Math.min(...rows.map((row) => row[metric].low));
+  const high = Math.max(...rows.map((row) => row[metric].high));
+  const log = high / low > 10;
+  const start = log ? Math.floor(Math.log10(low)) : 0;
+  const end = log ? Math.ceil(Math.log10(high)) : high;
+  const position = (v: number) => 100 * ((log ? Math.log10(v) : v) - start) / (end - start);
+  const ticks = log
+    ? Array.from({length: end - start + 1}, (_, i) => 10 ** (start + i))
+    : [0, high / 2, high];
+  const unit = more ? 'calls/s' : metric === 'rss' || metric === 'peak' ? 'MiB' : 'ms';
+  const http = mode === 'ramp' || mode === 'rate';
+  return (
+    <figure className={styles.figure}>
+      <figcaption className={styles.heading}>
+        <h2>{title(mode, metric, launch)}</h2>
+        <span>{more ? 'Higher' : 'Lower'} is better</span>
+      </figcaption>
+      <div className={styles.axis} aria-hidden="true">
+        <span>Server</span>
+        <div className={styles.scale}>
+          {ticks.map((t) => <span key={t} style={{ left: position(t) + '%' }}>{format(t)}</span>)}
+        </div>
+        <span>{unit}</span>
+        <span>Range</span>
+      </div>
+      <ol>
+        {rows.map((row) => {
+          const v = row[metric];
+          const left = position(v.low);
+          const [name, version] = builds[row.id];
+          return (
+            <li key={row.id} className={styles.row} data-server={row.id}>
+              <div className={styles.label}>{name} <small>{version}</small></div>
+              <div className={styles.track} aria-hidden="true">
+                <i style={{ left: left + '%', width: (position(v.high)-left) + '%' }} />
+                <b style={{ left: position(v.median) + '%' }} />
+              </div>
+              <strong>{format(v.median)} <span className="sr-only">{unit}</span></strong>
+              <span className={styles.range}><span className="sr-only">Range </span>{format(v.low)}–{format(v.high)} <span className="sr-only">{unit}</span></span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className={styles.caption}>
+        Each dot marks the median. Lines span the full range across {launch ? 'all launches' : 'the six runs'}.
+        {' '}{log ? 'Log scale. Each tick is 10× the previous value.' : 'Linear scale.'}
+        {http && ' Connection reuse and failures appear below.'}
+      </p>
+    </figure>
+  );
+}
+
+function percentage(value: number | null) {
+  if (value === null) return '—';
+  if (value > 99.9 && value < 100) return '>99.9%';
+  if (value < 0.1 && value > 0) return '<0.1%';
+  return format(value) + '%';
+}
+
+function Connections({ rows }: { rows: Summary[] }) {
+  return (
+    <table className={styles.connections}>
+      <caption>HTTP requests across six runs</caption>
+      <thead>
+        <tr><th scope="col">Server</th><th scope="col">Successful</th><th scope="col">Failed</th><th scope="col">Reused</th></tr>
+      </thead>
+      <tbody>
+        {rows.map(({ id, ok, failed, reuse }) => (
+          <tr key={id}>
+            <th scope="row">{builds[id][0]} {id.startsWith('pascal') && <small>{builds[id][1]}</small>}</th>
+            <td>{format(ok)}</td>
+            <td>{format(failed)}</td>
+            <td>{percentage(reuse)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function taskNote(mode: Mode, task: string, metric: Metric) {
+  if (mode === 'memory' && (task === 'startup' || task === 'loaded')) {
+    return task === 'startup' ? '24 launches with just the greeting tool.' :
+      '12 launches with the catalog, event logs, PNGs and all seven tools.';
+  }
+  if (mode === 'cold') {
+    return 'Start a new process, discover the server, list its tools and get the first greeting over stdio. ' +
+      (task === 'greet' ? '24 launches per build.' : '12 launches per build, including loading the catalog, event logs and PNGs.');
+  }
+  if (mode === 'memory' && metric === 'rss') {
+    return 'All seven tools are loaded. The client has listed them over stdio and has yet to call the selected tool.';
+  }
+  const prefix = mode === 'warm' || mode === 'memory' ? 'Warm stdio · ' : '';
+  return prefix + description[task.split('/')[0]];
+}
+
+export function Explorer({ results }: { results: Results }) {
+  const [selection, setSelection] = useState(initial);
+  const { system, mode, task, metric, fresh } = selection;
+  const host = systems[system];
+  const launch = mode === 'cold' || (mode === 'memory' && (task === 'startup' || task === 'loaded'));
+  const http = mode === 'ramp' || mode === 'rate';
+  const policy = fresh ? 'fresh' : 'default';
+  const rows = [...results[groupId(system, mode, task, policy)]].sort((a, b) =>
+    (metric === 'rps' ? -1 : 1) * (a[metric].median - b[metric].median)
+  );
+
+  useEffect(() => {
+    const restore = () => setSelection(readSelection());
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+
+  function choose(change: Partial<Selection>) {
+    const next = { ...selection, ...change };
+    setSelection(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('os', next.system);
+    url.searchParams.set('view', next.mode);
+    url.searchParams.set('task', next.task);
+    url.searchParams.set('metric', next.metric);
+    if (next.fresh && (next.mode === 'rate' || next.mode === 'ramp')) url.searchParams.set('connections', 'fresh');
+    else url.searchParams.delete('connections');
+    window.history.replaceState(window.history.state, '', url);
+  }
+
+  return (
+    <div className={styles.explorer}>
+      <div className={styles.platforms}>
+        <div className={styles.os} role="group" aria-label="Operating system">
+          {(Object.keys(systems) as System[]).map((key) => (
+            <button key={key} type="button" aria-pressed={system === key} onClick={() => choose({ system: key })}>
+              {systems[key].name}
+            </button>
+          ))}
+        </div>
+        <span>{host.os} · {host.hardware}</span>
+      </div>
+      <div className={styles.modes} role="group" aria-label="Measurement">
+        {(Object.keys(modes) as Mode[]).map((key) => (
+          <button key={key} type="button" aria-pressed={mode === key} onClick={() => {
+            if (key === mode) return;
+            const next = selectMode(key);
+            if ((mode === 'warm' && key === 'memory') || (mode === 'memory' && key === 'warm')) {
+              if (Object.hasOwn(tasks[key], task)) next.task = task;
+            }
+            choose(next);
+          }}>
+            {modes[key]}
+          </button>
+        ))}
+      </div>
+      <div className={styles.filters}>
+        <label>
+          Workload
+          <select value={task} onChange={e => choose({task: e.target.value})}>
+            {Object.entries(tasks[mode]).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          </select>
+        </label>
+        {choices[mode].length > 1 && (
+          <label>
+            Metric
+            <select value={metric} onChange={e => choose({metric: e.target.value as Metric})}>
+              {choices[mode].map((m) => <option key={m} value={m}>{m === 'rss' && launch ? 'After first greeting' : metrics[m]}</option>)}
+            </select>
+          </label>
+        )}
+        {http && (
+          <label>
+            Connections
+            <select value={policy} onChange={e => choose({fresh: e.target.value === 'fresh'})}>
+              <option value="default">Allow reuse</option>
+              <option value="fresh">Always open new</option>
+            </select>
+          </label>
+        )}
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <span className="sr-only">{host.name} · {modes[mode]} · {task} {http && policy}</span>
+        <p className={styles.note}>{taskNote(mode, task, metric)}</p>
+        <RangeChart rows={rows} metric={metric} mode={mode} launch={launch} />
+      </div>
+      {http && (
+        <>
+          <Connections rows={rows} />
+          <p className={styles.caption}>
+            Successful requests exclude warmup. Failures include warmup. Reuse shows how often the client
+            got an existing connection. A server can close each connection even when the client allows reuse.
+          </p>
+        </>
+      )}
+      <p className={styles.fallback}>With JavaScript off, this chart shows startup on macOS. The CSV includes both machines and every workload.</p>
+    </div>
+  );
+}

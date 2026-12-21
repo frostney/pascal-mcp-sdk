@@ -18,6 +18,11 @@ export function baseOptions(): BaseLayoutProps {
         url: docsRoute,
         active: 'nested-url',
       },
+      {
+        text: 'Benchmarks',
+        url: '/benchmarks',
+        active: 'url',
+      },
     ],
     githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
   };

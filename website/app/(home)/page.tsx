@@ -73,7 +73,7 @@ export default async function HomePage() {
     defaultColor: false,
   });
   return (
-    <main className="flex flex-col items-center px-4 py-12 gap-10">
+    <div className="flex flex-col items-center px-4 py-12 gap-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd()) }}
@@ -96,6 +96,9 @@ export default async function HomePage() {
           </Link>
           <Link href="/docs" className="rounded-full border px-5 py-2.5 font-medium">
             Documentation
+          </Link>
+          <Link href="/benchmarks" className="rounded-full border px-5 py-2.5 font-medium">
+            Benchmarks
           </Link>
           <a
             href={github}
@@ -185,6 +188,6 @@ export default async function HomePage() {
         project. Model Context Protocol and MCP are trademarks of LF
         Projects, LLC.
       </footer>
-    </main>
+    </div>
   );
 }
