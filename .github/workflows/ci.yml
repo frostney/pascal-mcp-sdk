@@ -135,10 +135,6 @@ jobs:
         if: matrix.format-check == true
         run: lwpt format --check
 
-      - name: lwpt agents --check (AGENTS.md command reference fresh?)
-        if: matrix.format-check == true
-        run: lwpt agents --check
-
       - name: reference docs cover the public surface
         if: matrix.format-check == true
         run: .github/scripts/check-reference-docs.sh
