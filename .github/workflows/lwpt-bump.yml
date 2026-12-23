@@ -6,9 +6,9 @@ name: lwpt weekly bump
 # only when neither would be downgraded and at least one advances.
 # The PR carries those two versions plus the regenerated
 # lwpt.cfg/lwpt.lock and committed zero-install trees
-# (.lwpt/modules + .lwpt/archives, replaced archives pruned by lwpt), and the
-# regenerated AGENTS.md command block. No workflow file changes, so
-# the publisher needs only contents and pull requests write access.
+# (.lwpt/modules + .lwpt/archives, replaced archives pruned by lwpt). No
+# workflow file changes, so the publisher needs only contents and pull
+# requests write access.
 #
 # Dependabot was evaluated and cannot do this (2026-08-15): it has no
 # custom/regex version managers, cannot track releases of an
@@ -93,7 +93,6 @@ jobs:
           bash .github/scripts/lwpt-version.sh --verify "$VERSION"
           lwpt install
           lwpt install --frozen
-          lwpt agents
 
       - id: changed
         env:
@@ -111,8 +110,7 @@ jobs:
         if: steps.changed.outputs.changed == 'true'
         run: |
           tar -cf lwpt-bump.tar \
-            .github/lwpt-version lwpt.toml lwpt.cfg lwpt.lock .lwpt/modules .lwpt/archives \
-            AGENTS.md
+            .github/lwpt-version lwpt.toml lwpt.cfg lwpt.lock .lwpt/modules .lwpt/archives
 
       - name: Upload the bump
         if: steps.changed.outputs.changed == 'true'
@@ -158,7 +156,7 @@ jobs:
           while IFS= read -r entry; do
             case "$entry" in
               /*|*..*) echo "::error::unsafe path in the artifact: $entry"; exit 1 ;;
-              .github/lwpt-version|lwpt.toml|lwpt.cfg|lwpt.lock|AGENTS.md) ;;
+              .github/lwpt-version|lwpt.toml|lwpt.cfg|lwpt.lock) ;;
               .lwpt/modules|.lwpt/modules/*|.lwpt/archives|.lwpt/archives/*) ;;
               *) echo "::error::unexpected path in the artifact: $entry"; exit 1 ;;
             esac
@@ -168,7 +166,7 @@ jobs:
           rm -rf .lwpt/modules .lwpt/archives
           cp -R "$UNPACKED/.lwpt/modules" "$UNPACKED/.lwpt/archives" .lwpt/
           cp "$UNPACKED/.github/lwpt-version" .github/lwpt-version
-          cp "$UNPACKED/lwpt.toml" "$UNPACKED/lwpt.cfg" "$UNPACKED/lwpt.lock" "$UNPACKED/AGENTS.md" .
+          cp "$UNPACKED/lwpt.toml" "$UNPACKED/lwpt.cfg" "$UNPACKED/lwpt.lock" .
           bash .github/scripts/lwpt-version.sh --verify "$VERSION"
           if [ -z "$(git status --porcelain=v1 --untracked-files=all)" ]; then
             echo "::error::the bump artifact contains no repository changes"
@@ -195,7 +193,6 @@ jobs:
             lwpt.toml
             lwpt.cfg
             lwpt.lock
-            AGENTS.md
             .lwpt/modules
             .lwpt/archives
           commit-message: "chore: bump lwpt to ${{ needs.bump.outputs.version }}"
@@ -203,8 +200,8 @@ jobs:
           body: |
             Update the CLI in `.github/lwpt-version` and the `testing` library in
             `lwpt.toml` to the tapped release `${{ needs.bump.outputs.version }}`.
-            Includes regenerated `lwpt.cfg`, `lwpt.lock`, committed modules,
-            archives and the AGENTS.md command block.
+            Includes regenerated `lwpt.cfg`, `lwpt.lock`, committed modules
+            and archives.
 
             The bump passed `lwpt install --frozen`. The repository App
             starts the pull request checks automatically. Review the

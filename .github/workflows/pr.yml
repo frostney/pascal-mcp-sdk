@@ -11,10 +11,9 @@ name: PR
 #            run the full battery pre-merge), in four required
 #            build-and-test jobs: one per OS and a second Linux one on
 #            FPC 3.2.4. The linux-x64 leg alone adds
-#            format --check, agents --check, the reference-docs check,
-#            health, duplication, offline benchmark tests and the full
-#            FPC 3.3.1 suite. Each platform checks the optional record API
-#            under FPC 3.3.1.
+#            format --check, the reference-docs check, health, duplication,
+#            offline benchmark tests and the full FPC 3.3.1 suite. Each
+#            platform checks the optional record API under FPC 3.3.1.
 #   ci.yml — push to main and manual dispatch: the wider per-arch
 #            matrix as the post-merge confirmation signal.
 #
@@ -108,10 +107,6 @@ jobs:
       - name: lwpt format --check (formatting drift?)
         if: matrix.name == 'linux-x64'   # platform-independent; one runner
         run: lwpt format --check
-
-      - name: lwpt agents --check (AGENTS.md command reference fresh?)
-        if: matrix.name == 'linux-x64'   # platform-independent; one runner
-        run: lwpt agents --check
 
       - name: Check benchmark staging and CSV export offline
         if: matrix.name == 'linux-x64'

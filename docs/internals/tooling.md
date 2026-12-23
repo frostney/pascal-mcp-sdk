@@ -6,12 +6,11 @@
 
 lwpt is the single toolchain entry point: `install` resolves the one
 dev-time dependency and regenerates `lwpt.cfg`/`lwpt.lock`, `build`
-compiles the apps the manifest's `[build]` table lists, `test` runs the co-located suites, `format` is
-the canonical formatter (wired into lefthook pre-commit), and
-`agents` writes the machine-managed AGENTS.md command reference.
+compiles the apps the manifest's `[build]` table lists, `test` runs the co-located suites, and `format` is
+the canonical formatter (wired into lefthook pre-commit).
 git-cliff generates CHANGELOG.md from Conventional Commits. CI gates
-markdown (markdownlint), formatting and the AGENTS.md block
-(`--check` modes), and reference-docs coverage. Everything also
+markdown (markdownlint), formatting (`--check` mode) and
+reference-docs coverage. Everything also
 works with plain `fpc @lwpt.cfg` because the dependency tree is
 committed.
 
@@ -27,8 +26,6 @@ lwpt test --inventory  # each test program's suite and case counts
 lwpt run smoke         # the built mcpsmoke E2E battery (scripts/smoke.pas)
 lwpt format            # rewrite in place (pre-commit does this)
 lwpt format --check    # CI gate: fail on drift
-lwpt agents            # refresh the AGENTS.md command-reference block
-lwpt agents --check    # CI gate: fail when that block is stale
 lwpt health            # CI gate: complexity vs the [health] ceilings
 lwpt duplication       # CI gate: clones vs the [duplication] ceiling
 ```
@@ -147,8 +144,7 @@ The checks a PR needs to merge are listed in
   x64 and Windows x86. Linux repeats both record suites under
   `LC_ALL=C`. The 3.2.x Linux jobs check the diagnostic when a
   consumer imports `MCP.RecordSchema` on an older compiler.
-  The `linux-x64` job also runs `lwpt format --check` and
-  `lwpt agents --check`. It tests benchmark staging and CSV calculations
+  The `linux-x64` job also runs `lwpt format --check`. It tests benchmark staging and CSV calculations
   offline with `python3 -B -m unittest discover -s tools/benchmarks`.
   It uses `bash .github/scripts/test-lwpt-version.sh`
   to check the updater can read the current manifest and handle CLI
@@ -181,8 +177,8 @@ The checks a PR needs to merge are listed in
 - **lwpt-bump.yml** runs weekly on Mondays and on demand. It proposes
   the Homebrew tap's lwpt release when it advances at least one of
   the CLI and `testing` versions and would downgrade neither.
-  The PR carries both pins, the regenerated lockfile, zero-install trees
-  and AGENTS.md command block. A failed build can mean the release
+  The PR carries both pins, the regenerated lockfile and zero-install
+  trees. A failed build can mean the release
   needs a migration by hand. Only the publish job uses the same App
   as the skills refresh, after checking the artifact. Its token is
   limited to this repository, with write access to contents and pull
@@ -206,8 +202,8 @@ conformance use the same wrapper through `linux-lwpt`.
 The `testing` library has its own exact release in `lwpt.toml`.
 Run `bash .github/scripts/lwpt-version.sh` for the CLI version or
 add `--testing` for the library version. For a manual CLI-only update,
-change `.github/lwpt-version`, run `lwpt install --frozen` and refresh
-the command block with `lwpt agents` using the new CLI.
+change `.github/lwpt-version` and run `lwpt install --frozen` using the
+new CLI.
 
 ## Cross-implementation check — tools/interop-ts
 
