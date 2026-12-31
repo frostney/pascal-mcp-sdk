@@ -2174,9 +2174,11 @@ class MissingGhTests(unittest.TestCase):
         gh.chmod(0o755)
 
     def test_gh_relinked_during_the_call_is_used(self):
-        with mock.patch.object(CHECK_TEMPLATE.time, "sleep", side_effect=self.link_gh) as sleep:
+        # Only the checker's own sleep: subprocess sleeps too while it reaps gh.
+        with mock.patch.object(CHECK_TEMPLATE, "time", wraps=time) as clock:
+            clock.sleep.side_effect = self.link_gh
             self.assertEqual(CHECK_TEMPLATE.gh_runner(["pr", "view", "7"]).strip(), '{"ok": true}')
-        sleep.assert_called_once_with(CHECK_TEMPLATE.MISSING_POLL)
+        clock.sleep.assert_called_once_with(CHECK_TEMPLATE.MISSING_POLL)
 
     def test_absent_gh_fails_after_the_grace(self):
         with mock.patch.multiple(CHECK_TEMPLATE, MISSING_GRACE=0.3, MISSING_POLL=0.05):
