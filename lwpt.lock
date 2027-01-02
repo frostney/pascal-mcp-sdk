@@ -3,11 +3,11 @@ version = 4
 
 [package.testing]
 source = "frostney/lwpt"
-resolvedRef = "0.12.1"
-resolvedCommit = "3e46bae177a2f9bf914c22997d1cd6e1c0c5af18"
+resolvedRef = "1.0.0"
+resolvedCommit = "cffc2eec13e97094ad36db6a908ec189bcaa259d"
 resolvedRefKind = "tag"
 sourceIdentity = "git|https://github.com/frostney/lwpt.git|exclude=**/*.Test.pas|include=packages/testing/**"
-constraintFingerprint = "sha256:392471c22ea7290d47f39768e28cfa27be2153084c63b2078960886a1135026c"
-resolvedURL = "https://github.com/frostney/lwpt/archive/3e46bae177a2f9bf914c22997d1cd6e1c0c5af18.tar.gz"
-computedHash = "sha256-tree2:a26ca96576255715dab44ade961ebd5627e1328c0c3e4eaeba3f6c566599aa42"
-archiveHash = "sha256:7cd1d71c95d18aa0271cb9e7b961d87981bb93ab7aa905c144f651598fd8ef31"
+constraintFingerprint = "sha256:2db7eb52af3097b411e3d72bbbee11f4877da467c49eb95db2fa99107f798df9"
+resolvedURL = "https://github.com/frostney/lwpt/archive/cffc2eec13e97094ad36db6a908ec189bcaa259d.tar.gz"
+computedHash = "sha256-tree2:6cc2404606810544deae0f9292bf6126bdd863c917c79bba89977af1942459f9"
+archiveHash = "sha256:ffbcd2eba09e412d3a5c84cb6c4c0d453b25111002108be4793404727542a802"
